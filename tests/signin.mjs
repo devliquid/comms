@@ -32,7 +32,7 @@ async function stopApp() { app.kill(); await sleep(600); }
 async function openPage(profile, url) {
   chrome = spawn(browser, ['--headless=new', '--remote-debugging-port=9321', `--user-data-dir=${path.join(scratch, profile)}`, '--window-size=1200,820', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   let target;
-  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch('http://127.0.0.1:9321/json/list')).json()).find((t) => t.type === 'page'); } catch (e) {} if (!target) await sleep(150); }
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch('http://127.0.0.1:9321/json/list')).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(150); }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   let id = 0; const waiting = new Map(); const errors = [];

@@ -22,7 +22,7 @@ procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', PHONE_HOST, '-
 
 async function connect(name, listUrl) {
   let target;
-  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(listUrl)).json()).find((t) => t.type === 'page'); } catch (e) {} if (!target) await sleep(200); }
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(listUrl)).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(200); }
   if (!target) throw new Error(name + ': no page to drive');
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));

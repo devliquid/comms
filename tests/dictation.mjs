@@ -58,7 +58,7 @@ try {
     `--use-file-for-fake-audio-capture=${wav}`, '--autoplay-policy=no-user-gesture-required', '--window-size=1300,860', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   procs.push(p);
   let target;
-  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch('http://127.0.0.1:9311/json/list')).json()).find((t) => t.type === 'page'); } catch (e) {} if (!target) await sleep(150); }
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch('http://127.0.0.1:9311/json/list')).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(150); }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   let id = 0; const waiting = new Map(); const errors = [];
