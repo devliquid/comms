@@ -78,6 +78,7 @@ cargo test
 node tests/e2e.mjs target/debug/comms(.exe) <scratch folder>      # two hosts: accounts, channels, threads, wiki, files, E2EE across hosts, calls, STUN
 node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real client in two headless Chrome windows: chat, wiki, E2EE, a live call, 1080p60 screen share
 node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing
+node tests/signin.mjs target/release/comms(.exe) <scratch folder>  # the app keeps its local address, your sign-in and settings across restarts; the sign-in box remembers host, name and (if ticked) password
 node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```
 

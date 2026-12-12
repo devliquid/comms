@@ -7,6 +7,7 @@ const INDEX: &str = include_str!("../ui/index.html");
 const APP_JS: &str = include_str!("../ui/app.js");
 const CRYPTO_JS: &str = include_str!("../ui/crypto.js");
 const VOICE_JS: &str = include_str!("../ui/voice.js");
+const KEEP_JS: &str = include_str!("../ui/keep.js");
 const STYLE: &str = include_str!("../ui/style.css");
 const ICON: &str = include_str!("../ui/icon.svg");
 
@@ -30,6 +31,9 @@ pub async fn app_js() -> impl IntoResponse {
 }
 pub async fn crypto_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", CRYPTO_JS)
+}
+pub async fn keep_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", KEEP_JS)
 }
 pub async fn voice_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", VOICE_JS)

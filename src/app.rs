@@ -19,6 +19,10 @@ pub struct Settings {
     pub host_name: Option<String>,
     #[serde(default)]
     pub host_address: Option<String>,
+    /// The app's page is served from the same local port every time: the window keeps what the
+    /// page saves (accounts, sign-in details, settings) per address, so a new port would start empty.
+    #[serde(default)]
+    pub app_port: Option<u16>,
 }
 
 struct Local {
@@ -190,6 +194,36 @@ async fn ptt(axum::extract::Query(q): axum::extract::Query<PttQ>) -> axum::respo
     }
 }
 
+/// A copy of everything the page saves, in the app's folder. If the page ever starts with nothing
+/// saved (a new local port, a cleared window profile), it puts this copy back.
+async fn get_store(State(l): State<Arc<Local>>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match std::fs::read_to_string(l.home.join("ui-store.json")) {
+        Ok(t) => ([(axum::http::header::CONTENT_TYPE, "application/json"), (axum::http::header::CACHE_CONTROL, "no-store")], t).into_response(),
+        Err(_) => axum::http::StatusCode::NO_CONTENT.into_response(),
+    }
+}
+async fn put_store(State(l): State<Arc<Local>>, body: axum::body::Bytes) -> axum::http::StatusCode {
+    if serde_json::from_slice::<serde_json::Map<String, Value>>(&body).is_err() {
+        return axum::http::StatusCode::BAD_REQUEST;
+    }
+    let tmp = l.home.join("ui-store.json.tmp");
+    if std::fs::write(&tmp, &body).is_ok() && std::fs::rename(&tmp, l.home.join("ui-store.json")).is_ok() {
+        restrict(&l.home.join("ui-store.json"));
+        axum::http::StatusCode::NO_CONTENT
+    } else {
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+/// Only this user may read the file (it holds sign-in tokens and keys).
+fn restrict(_p: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(_p, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
 /// The local helpers answer only the app's own page: a request another website makes from the
 /// browser carries that site's Origin and is turned away.
 async fn same_origin(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
@@ -290,13 +324,24 @@ pub fn run() {
     }
     let rt = tokio::runtime::Runtime::new().expect("tokio");
     let local = Arc::new(Local { settings: Mutex::new(load(&home)), home: home.clone(), hosting: Mutex::new(None), host_error: Mutex::new(None), show: Mutex::new(None) });
-    let fixed_port: u16 = std::env::var("COMMS_APP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", fixed_port))).expect("local port");
+    let env_port: Option<u16> = std::env::var("COMMS_APP_PORT").ok().and_then(|p| p.parse().ok());
+    let saved_port = local.settings.lock().unwrap().app_port;
+    let listener = match env_port.or(saved_port) {
+        Some(p) => rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", p))).or_else(|_| rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))),
+        None => rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0))),
+    }
+    .expect("local port");
     let port = listener.local_addr().unwrap().port();
+    if env_port.is_none() && saved_port != Some(port) {
+        let mut s = local.settings.lock().unwrap();
+        s.app_port = Some(port);
+        save(&home, &s);
+    }
     let _ = std::fs::write(home.join("app.port"), port.to_string());
     let app = Router::new()
         .route("/", get(crate::ui::index))
         .route("/app.js", get(crate::ui::app_js))
+        .route("/keep.js", get(crate::ui::keep_js))
         .route("/crypto.js", get(crate::ui::crypto_js))
         .route("/voice.js", get(crate::ui::voice_js))
         .route("/style.css", get(crate::ui::style_css))
@@ -307,6 +352,7 @@ pub fn run() {
         .route("/local/show", post(show))
         .route("/local/open", post(open_link))
         .route("/local/ptt", get(ptt))
+        .route("/local/store", get(get_store).put(put_store))
         .with_state(local.clone())
         .merge(
             Router::new()

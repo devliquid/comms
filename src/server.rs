@@ -194,6 +194,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
     let app = Router::new()
         .route("/", get(crate::ui::index))
         .route("/app.js", get(crate::ui::app_js))
+        .route("/keep.js", get(crate::ui::keep_js))
         .route("/crypto.js", get(crate::ui::crypto_js))
         .route("/voice.js", get(crate::ui::voice_js))
         .route("/style.css", get(crate::ui::style_css))

@@ -1256,21 +1256,49 @@ function checkName(name) {
   return '';
 }
 
-let authMode = 'in', authHost = null;
+let authMode = 'in', authHost = null, authName = null;
+// The sign-in box remembers the host and name you last used (as you type them), and the
+// password too when "Remember password" is ticked. Passwords stay on this device only.
+const loginKey = (host, name) => { try { return hostUrl(host.trim()) + '|' + name.trim().toLowerCase(); } catch (e) { return ''; } };
+const savedPassword = (host, name) => (store.get('passwords', {})[loginKey(host, name)] || '');
+function keepPassword(host, name, pw) {
+  const all = store.get('passwords', {}), k = loginKey(host, name); if (!k) return;
+  if (pw) all[k] = pw; else delete all[k];
+  store.set('passwords', all);
+}
 function renderAuth(root) {
-  const defHost = authHost || store.get('lastHost', '') || (Local.app ? '' : Android ? 'comms-host.onrender.com' : location.host);
+  const last = store.get('signin', {});
+  const defHost = authHost || last.host || store.get('lastHost', '') || (Local.app ? '' : Android ? 'comms-host.onrender.com' : location.host);
+  const defName = authMode === 'in' ? (authName || last.name || '') : '';
+  const defPw = authMode === 'in' && defName ? savedPassword(defHost, defName) : '';
   root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, voice and streaming with your people. Private by default.</div>
     <div class="tabs"><button data-mode="in" class="${authMode === 'in' ? 'on' : ''}">Sign in</button><button data-mode="up" class="${authMode === 'up' ? 'on' : ''}">Create account</button></div>
     <label>Host</label><input id="au-host" value="${esc(defHost)}" placeholder="chat.example.com or 192.168.1.5:8740"><div class="small faint" id="au-hostinfo"></div>
-    <label>Name</label><input id="au-name" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${authMode === 'up' ? 'e.g. bruce_85' : 'your-name'}">
+    <label>Name</label><input id="au-name" value="${esc(defName)}" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${authMode === 'up' ? 'e.g. bruce_85' : 'your-name'}">
     ${authMode === 'up' ? '<div class="small faint">Your sign-in name: 2–32 letters a–z, digits, and . - _ only (no spaces or @). Your display name below can be anything.</div>' : ''}
     ${authMode === 'up' ? '<label>Display name</label><input id="au-display" placeholder="How others see you">' : ''}
-    <label>Password</label><input id="au-pw" type="password" autocomplete="${authMode === 'up' ? 'new-password' : 'current-password'}">
+    <label>Password</label><input id="au-pw" type="password" value="${esc(defPw)}" autocomplete="${authMode === 'up' ? 'new-password' : 'current-password'}">
     ${authMode === 'up' ? '<label>Password again</label><input id="au-pw2" type="password" autocomplete="new-password"><div class="warnbox small">Your password also unlocks your encryption key. If you forget it, your old private messages cannot be recovered by anyone.</div>' : ''}
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="au-remember" ${defPw || last.remember ? 'checked' : ''}> Remember password on this device</label>
     <div class="err" id="au-err"></div><div class="row" style="margin-top:10px"><button class="primary grow" id="au-go">${authMode === 'up' ? 'Create account' : 'Sign in'}</button>${accounts.length ? '<button id="au-cancel">Cancel</button>' : ''}</div>
     ${Local.app ? '<div class="small faint" style="margin-top:14px">No host yet? Turn on hosting in Settings after signing in to one, or <a href="#" id="au-self">host one on this computer</a>.</div>' : ''}</div></div>`;
   root.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { authMode = b.dataset.mode; authHost = $('#au-host').value; renderAuth(root); }));
   const hostInput = $('#au-host');
+  // Host and name are kept as they are typed; a saved password fills in for the matching pair.
+  let filled = defPw;
+  const keepTyped = () => {
+    const cur = store.get('signin', {});
+    store.set('signin', Object.assign(cur, { host: hostInput.value.trim() }, authMode === 'in' ? { name: $('#au-name').value.trim() } : {}));
+    const pwBox = $('#au-pw'), pw = authMode === 'in' ? savedPassword(hostInput.value, $('#au-name').value) : '';
+    if (pw) { pwBox.value = pw; filled = pw; $('#au-remember').checked = true; }
+    else if (filled && pwBox.value === filled) { pwBox.value = ''; filled = ''; }
+  };
+  hostInput.addEventListener('input', keepTyped);
+  $('#au-name').addEventListener('input', keepTyped);
+  $('#au-remember').onchange = (e) => {
+    store.set('signin', Object.assign(store.get('signin', {}), { remember: e.target.checked }));
+    if (!e.target.checked) keepPassword(hostInput.value, $('#au-name').value, ''); // unticking forgets it straight away
+  };
   const probe = async () => {
     const h = hostInput.value.trim(); if (!h) return;
     try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); $('#au-hostinfo').textContent = `✓ ${i.name} · comms ${i.version} · files up to ${fmtSize(i.max_upload || 524288000)}${i.registration ? '' : ' · not taking new accounts'}`; return i; }
@@ -1316,6 +1344,9 @@ function renderAuth(root) {
         saved = { url, host: info.host, token: v.token, name, addr: v.addr, priv, pub: me.identity_pub };
       }
       store.set('lastHost', host);
+      store.set('signin', { host, name, remember: $('#au-remember').checked });
+      keepPassword(host, name, $('#au-remember').checked ? pw : '');
+      authName = null;
       const old = accounts.findIndex((a) => a.signedOut && a.host === saved.host && a.name === saved.name);
       const acc = new Account(saved);
       if (old >= 0) { accounts[old].close(); accounts[old] = acc; } else accounts.push(acc);
@@ -1416,7 +1447,7 @@ document.addEventListener('click', async (e) => {
       if (Voice.call && Voice.call.peers.has(peer)) userMenu(e.clientX, e.clientY, peer);
       break;
     }
-    case 'reauth': adding = true; authMode = 'in'; authHost = acc.url; render(); break;
+    case 'reauth': adding = true; authMode = 'in'; authHost = acc.url; authName = acc.name; render(); break;
     case 'remove-acc': removeAccount(acc); break;
   }
 });
