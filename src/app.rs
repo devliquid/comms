@@ -172,27 +172,54 @@ pub fn open_external(url: &str) {
     }
 }
 
-/// Linux (and Windows without WebView2): an installed browser in app mode.
-fn open_app_window(url: &str, profile: &std::path::Path) -> bool {
+/// Linux AppImage: an entry in the app menu (and the icon), pointing at this AppImage file.
+/// Done at every start so it follows the file when it is moved or updated.
+#[cfg(target_os = "linux")]
+fn add_menu_entry() {
+    let Some(img) = crate::update::appimage() else { return };
+    let Some(data) = dirs::data_dir() else { return };
+    let icons = data.join("icons/hicolor/scalable/apps");
+    let apps = data.join("applications");
+    let _ = std::fs::create_dir_all(&icons);
+    let _ = std::fs::create_dir_all(&apps);
+    let _ = std::fs::write(icons.join("comms.svg"), include_str!("../ui/icon.svg"));
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=comms\nComment=Chat, voice and screen sharing\nExec=\"{}\"\nIcon=comms\nTerminal=false\nCategories=Network;InstantMessaging;Chat;\nStartupWMClass=comms\n",
+        img.display()
+    );
+    let path = apps.join("comms.desktop");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
+        let _ = std::fs::write(&path, entry);
+        let _ = std::process::Command::new("update-desktop-database").arg(&apps).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    }
+}
+
+/// Linux (and Windows without WebView2): an installed browser in app mode. Returns the
+/// browser process when it is one comms can wait on (its own profile, so its own process).
+fn open_app_window(url: &str, profile: &std::path::Path) -> Option<std::process::Child> {
     let candidates: &[&str] = if cfg!(windows) { &["msedge", "chrome"] } else { &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser"] };
     for b in candidates {
-        let ok = std::process::Command::new(b)
+        let child = std::process::Command::new(b)
             .arg(format!("--app={url}"))
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg("--no-first-run")
+            .arg("--no-default-browser-check")
+            // comms keeps nothing in the browser's password store; this skips the keyring prompt on Linux.
+            .arg("--password-store=basic")
+            .arg("--class=comms")
+            .arg("--window-size=1280,820")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .spawn()
-            .is_ok();
-        if ok {
-            return true;
+            .spawn();
+        if let Ok(c) = child {
+            return Some(c);
         }
     }
     if !cfg!(windows) && std::process::Command::new("firefox").arg("--new-window").arg(url).spawn().is_ok() {
-        return true;
+        return None;
     }
     open_external(url);
-    true
+    None
 }
 
 pub fn run() {
@@ -251,8 +278,15 @@ pub fn run() {
             Err(e) => eprintln!("comms: {e}; using a browser window"),
         }
     }
-    open_app_window(&url, &home.join("browser-profile"));
-    // Keep serving while the browser window is open (closing it does not stop comms here;
-    // the hosted server, if on, keeps running too).
+    #[cfg(target_os = "linux")]
+    add_menu_entry();
+    // comms ends with its window, unless it is hosting a server for friends.
+    if let Some(mut child) = open_app_window(&url, &home.join("browser-profile")) {
+        let _ = child.wait();
+        if !local.settings.lock().unwrap().host_on {
+            let _ = std::fs::remove_file(home.join("app.port"));
+            std::process::exit(0);
+        }
+    }
     rt.block_on(std::future::pending::<()>());
 }

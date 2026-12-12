@@ -79,6 +79,13 @@ function md(text, opts = {}) {
   return s.replace(/\u0000(\d+)\u0000/g, (m, i) => slots[+i]);
 }
 
+// ---------- phones ----------
+const isPhone = () => matchMedia('(max-width: 760px)').matches;
+// On a phone one panel shows at a time: the lists, or the open chat (body.m-main).
+function showMain(on) { document.body.classList.toggle('m-main', !!on); }
+const Android = window.CommsAndroid || null; // the Android app's bridge (notifications, files, calls, updates)
+const canShareScreen = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+
 // ---------- local app (desktop) ----------
 const Local = { app: false, info: null };
 async function localInfo() {
@@ -234,7 +241,7 @@ function onEvent(acc, ev) {
       const c = acc.conv(ev.conv);
       if (Voice.call) break;
       notify(acc, ev.from.display + ' is calling', 'Open comms to answer');
-      toast(ev.from.display + ' is calling' + (c && c.title ? ' in ' + c.title : ''), false, [['Join call', () => { go({ acc: accounts.indexOf(acc), kind: 'home', convId: ev.conv }); joinCall(acc, 'conv:' + ev.conv, convTitle(acc, c)); }]]);
+      toast(ev.from.display + ' is calling' + (c && c.title ? ' in ' + c.title : ''), false, [['Join call', () => { showMain(true); go({ acc: accounts.indexOf(acc), kind: 'home', convId: ev.conv }); joinCall(acc, 'conv:' + ev.conv, convTitle(acc, c)); }]]);
       break;
     }
   }
@@ -242,6 +249,7 @@ function onEvent(acc, ev) {
 
 function mentions(acc, body) { return new RegExp('(^|\\s)@(' + acc.name + '|' + acc.addr.replace(/[.]/g, '\\.') + '|everyone)\\b', 'i').test(body || ''); }
 function notify(acc, title, body) {
+  if (Android) { if (store.get('notify', true)) Android.notify(String(title), String(body).slice(0, 140)); return; }
   if (!document.hidden && document.hasFocus()) return;
   if (store.get('notify', true) && 'Notification' in window) {
     if (Notification.permission === 'granted') new Notification(title, { body: String(body).slice(0, 140), icon: 'icon.svg', silent: false });
@@ -357,7 +365,7 @@ function meBar(acc) {
     const bad = peers.some((p) => ['failed', 'disconnected'].includes(p.pc.connectionState));
     const connecting = peers.some((p) => ['new', 'connecting'].includes(p.pc.connectionState));
     h += `<div class="voice-box"><div class="row"><div class="grow"><div class="status ${bad || connecting ? 'warn' : ''}">${bad ? 'Connection trouble' : connecting ? 'Connecting…' : 'Voice connected'}</div><div class="small dim" style="cursor:pointer" data-act="show-stage">${esc(c.label)}</div></div>
-      <button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button><button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : ''}</div>`;
+      ${canShareScreen() ? `<button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button>` : ''}<button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : ''}</div>`;
   }
   const u = acc.state?.user;
   h += `<div class="who">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`)}<div class="grow"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${esc(acc.addr)}</div></div>
@@ -374,6 +382,11 @@ function convTitle(acc, c) {
 
 // The main area keeps the composer's text and the scroll position across redraws.
 function renderMain() {
+  renderMainInner();
+  const head = $('.main .main-head');
+  if (head && !head.querySelector('.m-back')) head.insertAdjacentHTML('afterbegin', '<button class="icon m-back" data-act="m-back" title="Back">←</button>');
+}
+function renderMainInner() {
   const main = $('.main'); if (!main) return;
   const acc = curAcc();
   const drafts = {};
@@ -403,7 +416,7 @@ function renderMain() {
       if (first) { view.channelId = first.id; return renderMain(); }
       main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
     }
-    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${store.get('members', true) ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${store.get('members', !isPhone()) ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message #' + ch.name)}`;
   }
   main.innerHTML = h;
@@ -485,6 +498,21 @@ function fileHtml(f, e2e, mid, i) {
   return `<div class="file"><span class="fi">📄</span><div class="grow"><div style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div><div class="small faint">${fmtSize(f.size)}${e2e ? ' · encrypted' : ''}</div></div><button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(type)}" ${enc}>Download</button></div>`;
 }
 
+// Android: plain files go to the phone's download manager; decrypted ones are written in parts.
+async function androidSave(el) {
+  try {
+    if (!el.dataset.key) { Android.download(el.dataset.url, el.dataset.name, el.dataset.type || ''); toast('Downloading ' + el.dataset.name); return; }
+    el.textContent = 'Decrypting…';
+    const blobUrl = await decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, el.dataset.type);
+    const buf = new Uint8Array(await (await fetch(blobUrl)).arrayBuffer());
+    const id = Android.saveStart(el.dataset.name, el.dataset.type || 'application/octet-stream');
+    for (let i = 0; i < buf.length; i += 1 << 20) Android.saveChunk(id, CX.b64(buf.subarray(i, i + (1 << 20))));
+    const where = Android.saveEnd(id);
+    el.textContent = 'Download';
+    toast(where ? 'Saved to ' + where : 'Could not save the file', !where);
+  } catch (err) { toast(err.message, true); el.textContent = 'Download'; }
+}
+
 // Encrypted pictures and videos are fetched and opened in the client.
 const blobCache = new Map();
 async function decryptedBlob(url, key, iv, type) {
@@ -545,7 +573,7 @@ function renderRight() {
     return;
   }
   right.dataset.thread = '';
-  if (view.kind === 'space' && store.get('members', true) && (view.tab || 'channels') === 'channels' && !view.stage) { right.innerHTML = '<div class="members"></div>'; renderMembers(); }
+  if (view.kind === 'space' && store.get('members', !isPhone()) && (view.tab || 'channels') === 'channels' && !view.stage) { right.innerHTML = '<div class="members"></div>'; renderMembers(); }
   else right.innerHTML = '';
 }
 
@@ -554,7 +582,7 @@ function renderMembers() {
   const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
   const on = sp.members.filter((m) => acc.online.has(m.id)), off = sp.members.filter((m) => !acc.online.has(m.id));
   const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="presence ${isOn ? 'on' : ''}" style="position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--bg1);background:${isOn ? 'var(--ok)' : 'var(--faint)'}"></span></div><div class="grow"><div>${esc(m.display)}</div><div class="small faint">${esc(m.name)}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
-  box.innerHTML = `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
+  box.innerHTML = (isPhone() ? '<div class="row"><b class="grow">Members</b><button class="icon" data-act="close-members">✕</button></div>' : '') + `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
 }
 
 // ---------- wiki ----------
@@ -672,11 +700,12 @@ async function joinCall(acc, room, label) {
   if (!acc.conn) { toast('Not connected to ' + acc.host + ' yet', true); return; }
   const call = new Call(acc, room, label, () => { renderSpeaking(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
   Voice.call = call;
+  if (Android) Android.callStarted(label);
   try { await call.start(); } catch (e) { toast('Could not start the call: ' + e.message, true); }
   view.stage = true;
   render();
 }
-function leaveCall() { if (Voice.call) { Voice.call.leave(); Voice.call = null; } view.stage = false; render(); }
+function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; } view.stage = false; render(); }
 
 function renderSpeaking() {
   const c = Voice.call; if (!c) return;
@@ -737,7 +766,7 @@ function renderStage() {
 function callBar() {
   const c = Voice.call; if (!c) return '';
   return `<div class="callbar"><button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
-    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button><button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
+    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
 }
 
 // ---------- menus & modals ----------
@@ -845,7 +874,7 @@ async function newConvDialog() {
       for (const p of people) await a.pubOf(p.includes('@') ? p.toLowerCase() : p.toLowerCase() + '@' + a.host);
       const c = await a.api('POST', '/api/convs', { members: people, title: $('#nc-title').value });
       if (!a.conv(c.id)) a.state.convs.push(c);
-      closeModal(); go({ acc: accounts.indexOf(a), kind: 'home', convId: c.id });
+      closeModal(); showMain(true); go({ acc: accounts.indexOf(a), kind: 'home', convId: c.id });
     } catch (e) { $('#nc-err').textContent = e.message; }
   };
   m.querySelector('[data-x=go]').onclick = go2;
@@ -907,7 +936,7 @@ function inviteDialog(acc, sp) {
 
 function memberMenu(x, y, uid) {
   const acc = curAcc(); const sp = acc.space(view.spaceId); const m = sp && sp.members.find((u) => u.id === uid); if (!m) return;
-  const items = [{ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } }];
+  const items = [{ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } }];
   if (sp.role === 'owner' && m.role !== 'owner') items.push({ label: m.role === 'admin' ? 'Make member' : 'Make admin', fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message, true)) });
   if (sp.role !== 'member' && m.role !== 'owner' && uid !== acc.state.user.id) items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}?`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
   menu(x, y, items);
@@ -917,7 +946,7 @@ function memberMenu(x, y, uid) {
 let micTest = null;
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -989,6 +1018,9 @@ async function settingsDialog(section = 'account') {
       <div id="h-status" style="margin-top:12px">${i.running ? `Running at <b class="mono">${esc(i.url)}</b> <button id="h-join">Sign in to it</button>` : i.error ? `<span style="color:var(--danger)">${esc(i.error)}</span>` : 'Not running.'}</div>`;
     $('#h-save').onclick = async () => { await localPost('/local/hosting', { on: $('#h-on').checked, name: $('#h-name').value, port: +$('#h-port').value, address: $('#h-addr').value }); settingsDialog('host'); };
     const j = $('#h-join'); if (j) j.onclick = () => { closeModal(); adding = true; authHost = i.url; render(); };
+  } else if (section === 'update' && Android) {
+    sec.innerHTML = `<p>comms ${esc(Android.version())} for Android</p><button id="u-check" class="primary">Check for updates</button><p class="small dim">Updates come from the comms releases page on GitHub, are checked against their checksum and installed by Android.</p>`;
+    $('#u-check').onclick = () => Android.checkUpdates();
   } else if (section === 'update') {
     sec.innerHTML = `<p>comms ${esc(Local.info.version)}</p><button id="u-check" class="primary">Check for updates</button><div id="u-res" style="margin-top:12px"></div>`;
     $('#u-check').onclick = async () => {
@@ -1008,7 +1040,7 @@ async function settingsDialog(section = 'account') {
       <li>Messages in a space's channels are readable by the host, like a forum, so it can show history to new members. Use a private conversation for anything personal.</li>
       <li>Anyone can run their own host and still talk to people on other hosts.</li></ul>`;
   } else if (section === 'about') {
-    sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
+    sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : Android ? Android.version() : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
       <p class="small dim">Hosts: ${accounts.map((a) => esc(a.host) + ' (' + esc(a.info.version || '?') + ')').join(', ')}</p>`;
   }
 }
@@ -1042,7 +1074,7 @@ function removeAccount(a) {
 // ---------- sign in / create account ----------
 let authMode = 'in', authHost = null;
 function renderAuth(root) {
-  const defHost = authHost || store.get('lastHost', '') || (Local.app ? '' : location.host);
+  const defHost = authHost || store.get('lastHost', '') || (Local.app ? '' : Android ? 'comms-host.onrender.com' : location.host);
   root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, voice and streaming with your people. Private by default.</div>
     <div class="tabs"><button data-mode="in" class="${authMode === 'in' ? 'on' : ''}">Sign in</button><button data-mode="up" class="${authMode === 'up' ? 'on' : ''}">Create account</button></div>
     <label>Host</label><input id="au-host" value="${esc(defHost)}" placeholder="chat.example.com or 192.168.1.5:8740"><div class="small faint" id="au-hostinfo"></div>
@@ -1113,11 +1145,13 @@ document.addEventListener('click', async (e) => {
   const ext = e.target.closest('a[data-ext]');
   if (ext && Local.app) { e.preventDefault(); localPost('/local/open', { url: ext.href }); return; }
   const wl = e.target.closest('a[data-wiki]'); if (wl) { e.preventDefault(); go({ wikiSlug: wl.dataset.wiki, wikiEdit: false }); return; }
+  const tapped = e.target.closest('.msg');
+  if (tapped && isPhone() && !e.target.closest('[data-act], a, button, video, img')) { $$('.msg.tapped').forEach((m) => m !== tapped && m.classList.remove('tapped')); tapped.classList.toggle('tapped'); }
   const el = e.target.closest('[data-act]'); if (!el) return;
   const act = el.dataset.act, id = el.dataset.id;
   const acc = curAcc();
   switch (act) {
-    case 'home': go({ kind: 'home', stage: false }); break;
+    case 'home': showMain(false); go({ kind: 'home', stage: false }); break;
     case 'space': {
       const a = +el.dataset.acc; const sp = accounts[a].space(+id);
       go({ acc: a, kind: 'space', spaceId: +id, channelId: (view.spaceId === +id && view.acc === a) ? view.channelId : null, tab: view.spaceId === +id ? view.tab : 'channels', stage: false });
@@ -1127,17 +1161,17 @@ document.addEventListener('click', async (e) => {
     case 'new-space': newSpaceDialog(); break;
     case 'add-account': adding = true; authMode = 'in'; render(); break;
     case 'settings': settingsDialog(); break;
-    case 'conv': go({ acc: +el.dataset.acc, kind: 'home', convId: id, stage: false }); break;
+    case 'conv': showMain(true); go({ acc: +el.dataset.acc, kind: 'home', convId: id, stage: false }); break;
     case 'new-conv': newConvDialog(); break;
-    case 'channel': go({ channelId: +id, stage: false }); break;
-    case 'voice': { const sp = acc.space(view.spaceId); const ch = sp.channels.find((c) => c.id === +id); joinCall(acc, 'ch:' + id, sp.name + ' / ' + ch.name); break; }
+    case 'channel': showMain(true); go({ channelId: +id, stage: false }); break;
+    case 'voice': { showMain(true); const sp = acc.space(view.spaceId); const ch = sp.channels.find((c) => c.id === +id); joinCall(acc, 'ch:' + id, sp.name + ' / ' + ch.name); break; }
     case 'toggle': { e.stopPropagation(); const closed = store.get('closed', {}); const k = acc.host + ':' + id; closed[k] = !closed[k]; store.set('closed', closed); renderSide(); break; }
     case 'add-sub': e.stopPropagation(); channelDialog(acc, acc.space(view.spaceId), null, id ? +id : null); break;
     case 'edit-ch': { e.stopPropagation(); const sp = acc.space(view.spaceId); channelDialog(acc, sp, sp.channels.find((c) => c.id === +id)); break; }
     case 'tab': go({ tab: el.dataset.tab, wikiEdit: false, stage: false }); break;
     case 'space-menu': { const r = el.getBoundingClientRect(); spaceMenu(r.left, r.bottom + 4); break; }
-    case 'wiki-page': go({ wikiSlug: el.dataset.slug, wikiEdit: false }); break;
-    case 'wiki-new': view.wikiSlug = null; go({ wikiEdit: true }); break;
+    case 'wiki-page': showMain(true); go({ wikiSlug: el.dataset.slug, wikiEdit: false }); break;
+    case 'wiki-new': showMain(true); view.wikiSlug = null; go({ wikiEdit: true }); break;
     case 'wiki-edit': go({ wikiEdit: true }); break;
     case 'wiki-cancel': go({ wikiEdit: false }); break;
     case 'wiki-save': {
@@ -1146,7 +1180,9 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'wiki-del': if (confirm('Delete this page?')) { await acc.api('DELETE', `/api/spaces/${view.spaceId}/wiki/${view.wikiSlug}`).catch((err) => toast(err.message, true)); view.wikiSlug = null; } break;
-    case 'toggle-members': store.set('members', !store.get('members', true)); renderMain(); break;
+    case 'toggle-members': store.set('members', !store.get('members', !isPhone())); renderMain(); break;
+    case 'm-back': if (view.thread) { view.thread = null; renderRight(); } else if (view.stage) { view.stage = false; renderMain(); afterNavigate(); } else showMain(false); break;
+    case 'close-members': store.set('members', false); renderMain(); break;
     case 'member': { const r = el.getBoundingClientRect(); memberMenu(r.left - 230, r.top, +el.dataset.uid); break; }
     case 'thread': view.thread = +id; renderRight(); setTimeout(() => { const t = $('#right textarea'); if (t) t.focus(); }, 30); break;
     case 'close-thread': view.thread = null; renderRight(); break;
@@ -1161,6 +1197,7 @@ document.addEventListener('click', async (e) => {
     case 'attach': { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.onchange = () => addFiles(el.dataset.c, inp.files); inp.click(); break; }
     case 'unattach': pending[el.dataset.c].splice(+el.dataset.i, 1); renderMain(); break;
     case 'download': {
+      if (Android) { androidSave(el); break; }
       try {
         let href = el.dataset.url;
         if (el.dataset.key) { el.textContent = 'Decrypting…'; href = await decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, el.dataset.type); el.textContent = 'Download'; }
@@ -1177,7 +1214,7 @@ document.addEventListener('click', async (e) => {
     case 'camera': if (Voice.call) { try { await Voice.call.toggleCamera(); } catch (err) { toast('Camera: ' + err.message, true); } renderStage(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
     case 'share': shareDialog(); break;
     case 'hangup': leaveCall(); break;
-    case 'show-stage': view.stage = true; renderMain(); break;
+    case 'show-stage': showMain(true); view.stage = true; renderMain(); break;
     case 'hide-stage': view.stage = false; renderMain(); afterNavigate(); break;
     case 'focus': view.focus = view.focus === el.dataset.key ? null : el.dataset.key; renderStage(); break;
     case 'fullscreen': { const v = videoEls.get(el.dataset.key); if (v) v.requestFullscreen(); break; }
@@ -1222,11 +1259,19 @@ document.addEventListener('drop', (e) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) afterNavigate(); });
 window.addEventListener('beforeunload', () => { if (Voice.call) Voice.call.leave(); });
 
+// The Android app asks this first when the back key is pressed; true = handled here.
+window.commsBack = () => {
+  if ($('#menu')) { closeMenu(); return true; }
+  if ($('#modal-layer').innerHTML) { closeModal(); return true; }
+  if (isPhone() && document.body.classList.contains('m-main')) { const b = $('.m-back'); if (b) b.click(); else showMain(false); return true; }
+  return false;
+};
+
 // ---------- start ----------
 (async () => {
   if (store.get('theme') === 'light') document.documentElement.classList.add('light');
   await localInfo();
-  if (!Local.app) document.title = 'comms · ' + location.host;
+  if (!Local.app && !Android) document.title = 'comms · ' + location.host;
   render();
   await Promise.all(accounts.map((a) => a.start()));
   if (view.acc >= accounts.length) view.acc = 0;

@@ -1,0 +1,157 @@
+// Drives the Android app (a debug build on an emulator or phone, through adb) together with one
+// headless Chrome against a host on this computer: sign-up, joining a space, chat both ways, the
+// phone's back key, an encrypted conversation, and a voice call with audio both ways.
+// Usage: node tests/android.mjs <comms binary> <scratch folder> [browser exe]
+// The emulator reaches this computer at 10.0.2.2.
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const [bin, scratch, browserArg] = process.argv.slice(2);
+const browser = browserArg || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const ADB = process.env.ADB || 'C:/Users/Devliquid/AppData/Local/Android/Sdk/platform-tools/adb.exe';
+const adb = (...a) => execFileSync(ADB, a, { encoding: 'utf8' });
+fs.rmSync(scratch, { recursive: true, force: true });
+fs.mkdirSync(scratch, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
+const procs = [];
+const PORT = 18752, HOST = `http://127.0.0.1:${PORT}`, PHONE_HOST = `10.0.2.2:${PORT}`;
+procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', PHONE_HOST, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: 'ignore' }));
+
+async function connect(name, listUrl) {
+  let target;
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(listUrl)).json()).find((t) => t.type === 'page'); } catch (e) {} if (!target) await sleep(200); }
+  if (!target) throw new Error(name + ': no page to drive');
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0; const waiting = new Map(); const errors = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  };
+  const cmd = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  await cmd('Runtime.enable'); await cmd('Page.enable');
+  return {
+    name, errors, cmd, ws,
+    async eval(expr) {
+      const r = await cmd('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true, userGesture: true });
+      if (r.result?.exceptionDetails) throw new Error(name + ': ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+      return r.result?.result?.value;
+    },
+    async until(expr, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await this.eval(expr); if (v) return v; } catch (e) {} await sleep(200); } return null; },
+    async shot(file) { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(scratch, file), Buffer.from(r.result.data, 'base64')); },
+  };
+}
+// A screenshot of the whole phone screen (status bar included).
+const phoneShot = (file) => fs.writeFileSync(path.join(scratch, file), execFileSync(ADB, ['exec-out', 'screencap', '-p']));
+
+const set = (sel, v) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }`;
+const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`;
+async function signUp(p, host, name, pw) {
+  await p.until(`return !!document.querySelector('[data-mode=up]')`, 20000);
+  await p.eval(click('[data-mode=up]'));
+  await p.eval(`${set('#au-host', host)} ${set('#au-name', name)} ${set('#au-display', name[0].toUpperCase() + name.slice(1))} ${set('#au-pw', pw)} ${set('#au-pw2', pw)}`);
+  await sleep(800);
+  await p.eval(click('#au-go'));
+  return p.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 30000);
+}
+const audioIn = (p, field = 'bytesReceived') => p.eval(`const p = [...Voice.call.peers.values()][0]; if (!p) return 0; const s = await p.pc.getStats(); let b = 0; s.forEach(r => { if (r.type === 'inbound-rtp' && r.kind === 'audio') b += r.${field}; }); return b;`);
+
+try {
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(HOST + '/api/info')).ok) break; } catch (e) {} await sleep(100); }
+  // fresh app with a clean slate, mic allowed, then reach its WebView
+  adb('shell', 'pm', 'clear', 'com.devliquid.comms');
+  for (const perm of ['RECORD_AUDIO', 'CAMERA', 'POST_NOTIFICATIONS']) adb('shell', 'pm', 'grant', 'com.devliquid.comms', 'android.permission.' + perm);
+  adb('shell', 'am', 'start', '-n', 'com.devliquid.comms/.MainActivity');
+  let pid = '';
+  for (let i = 0; i < 50 && !pid; i++) { try { pid = adb('shell', 'pidof', 'com.devliquid.comms').trim(); } catch (e) {} if (!pid) await sleep(200); }
+  await sleep(1500);
+  adb('forward', 'tcp:9311', `localabstract:webview_devtools_remote_${pid}`);
+  const P = await connect('phone', 'http://127.0.0.1:9311/json/list');
+  phoneShot('p01-sign-in.png');
+
+  const cp = spawn(browser, ['--headless=new', '--remote-debugging-port=9312', `--user-data-dir=${path.join(scratch, 'profile-ann')}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    '--autoplay-policy=no-user-gesture-required', '--window-size=1400,880', '--no-first-run', '--no-default-browser-check', HOST + '/'], { stdio: 'ignore' });
+  procs.push(cp);
+  const A = await connect('ann', 'http://127.0.0.1:9312/json/list');
+
+  ok(await signUp(P, PHONE_HOST, 'pat', 'phone password'), 'the phone creates an account on the host');
+  ok(await signUp(A, `127.0.0.1:${PORT}`, 'ann', 'password one'), 'Ann creates an account in Chrome');
+  ok(await P.eval(`return isPhone() && getComputedStyle(document.querySelector('.main')).display === 'none'`), 'the phone shows the lists first (one panel at a time)');
+
+  // space: Ann makes it, the phone joins
+  await A.eval(click('[data-act=new-space]'));
+  await A.eval(`${set('#ns-name', 'Game Night')} ${click('#ns-create')}`);
+  await A.until(`return accounts[0].state.spaces.length === 1`);
+  const invite = await A.eval(`return accounts[0].state.spaces[0].invite`);
+  await P.eval(click('[data-act=new-space]'));
+  await P.eval(`${set('#ns-code', invite)} ${click('#ns-join')}`);
+  ok(await P.until(`return document.querySelector('.side-head .title')?.textContent === 'Game Night'`), 'the phone joins the space with the invite code');
+  await sleep(600); phoneShot('p02-channels.png');
+
+  // chat both ways
+  await P.eval(`document.querySelector('.ch[data-act=channel]').click();`);
+  ok(await P.until(`return document.body.classList.contains('m-main') && getComputedStyle(document.querySelector('.m-back')).display !== 'none'`), 'opening a channel fills the phone screen, with a back button');
+  await A.eval(`${set('textarea[data-draft=main]', 'Hi from the computer! Game at **8pm**?')} document.querySelector('[data-act=send]').click();`);
+  ok(await P.until(`return [...document.querySelectorAll('.msg .body')].some(e => e.innerHTML.includes('<b>8pm</b>'))`), 'the phone gets Ann\u2019s message live');
+  await P.eval(`${set('textarea[data-draft=main]', 'Count me in, bringing snacks')} document.querySelector('[data-act=send]').click();`);
+  ok(await A.until(`return [...document.querySelectorAll('.msg .body')].some(e => e.textContent.includes('bringing snacks'))`), 'Ann gets the phone\u2019s reply');
+  await P.eval(`document.activeElement && document.activeElement.blur();`);
+  await sleep(600); phoneShot('p03-chat.png');
+
+  // the phone's back key goes back to the lists, then a second press leaves the app alone
+  adb('shell', 'input', 'keyevent', '4');
+  ok(await P.until(`return !document.body.classList.contains('m-main')`), 'the back key returns to the channel list');
+
+  // encrypted conversation from Ann to the phone
+  await A.eval(click('[data-act=home]'));
+  await A.eval(click('.side [data-act=new-conv]'));
+  await A.eval(`${set('#nc-people', 'pat')} document.querySelector('.modal [data-x=go]').click();`);
+  await A.until(`return !!document.querySelector('.lock')`);
+  await A.eval(`${set('textarea[data-draft=main]', 'this one is just for you')} document.querySelector('[data-act=send]').click();`);
+  await P.eval(click('[data-act=home]'));
+  await P.until(`return !!document.querySelector('.side [data-act=conv]')`);
+  await sleep(400); phoneShot('p04-home.png');
+  await P.eval(`document.querySelector('.side [data-act=conv]').click();`);
+  ok(await P.until(`return [...document.querySelectorAll('.msg .body')].some(e => e.textContent.includes('just for you'))`), 'the phone decrypts the end-to-end encrypted message');
+  await sleep(400); phoneShot('p05-private.png');
+  adb('shell', 'input', 'keyevent', '4');
+
+  // voice call
+  for (const p of [P, A]) {
+    await p.eval(`document.querySelector('.rail [data-act=space]').click();`);
+    await p.until(`return !!document.querySelector('.ch[data-act=voice]')`);
+    await p.eval(`document.querySelector('.ch[data-act=voice]').click();`);
+  }
+  ok(await P.until(`return Voice.call && [...Voice.call.peers.values()].some(p => p.pc.connectionState === 'connected')`, 25000), 'the phone\u2019s voice call connects to Ann');
+  await sleep(3000);
+  const inPhone = await audioIn(P), inAnn = await audioIn(A, 'packetsReceived');
+  ok(inPhone > 5000, `the phone hears Ann (${inPhone} bytes)`);
+  // The emulator's microphone is silent unless host audio is allowed, so count packets, not bytes.
+  ok(inAnn > 100, `Ann gets the phone\u2019s microphone stream (${inAnn} packets)`);
+  const svc = adb('shell', 'dumpsys', 'activity', 'services', 'com.devliquid.comms');
+  ok(svc.includes('CallService') && svc.includes('isForeground=true'), 'a foreground service keeps the call alive in the background');
+  ok(await P.eval(`return !document.querySelector('[data-act=share]')`), 'no screen-share button where Android offers none');
+  await P.eval(`if (!document.querySelector('.stage')) document.querySelector('[data-act=show-stage]')?.click();`);
+  await sleep(800); phoneShot('p06-call.png');
+  await P.eval(`leaveCall();`);
+  await sleep(800);
+  ok(!adb('shell', 'dumpsys', 'activity', 'services', 'com.devliquid.comms').includes('CallService'), 'leaving the call ends the background service');
+
+  await P.eval(`document.querySelector('[data-act=settings]').click();`);
+  await sleep(500); phoneShot('p07-settings.png');
+  ok(await P.eval(`return !!document.querySelector('[data-sec=update]')`), 'settings offer Updates on Android');
+  await P.eval(`closeModal();`);
+
+  for (const p of [P, A]) ok(p.errors.length === 0, `${p.name}: no script errors${p.errors.length ? ' — ' + p.errors.slice(0, 3).join(' | ') : ''}`);
+} catch (e) {
+  console.error(e); failed++;
+} finally {
+  for (const p of procs) { try { p.kill(); } catch (e) {} }
+  try { adb('forward', '--remove', 'tcp:9311'); } catch (e) {}
+  console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+  process.exit(failed ? 1 : 0);
+}

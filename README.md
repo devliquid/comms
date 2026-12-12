@@ -52,12 +52,28 @@ Every host also serves the web client at `/`.
 
 `comms` with no arguments opens the app. Settings live in `%APPDATA%\comms` on Windows and `~/.config/comms` on Linux; set `COMMS_HOME` to use another folder. **Updates:** Settings → Updates checks `devliquid/comms-releases`. A new build is checked against its SHA-256, swapped in, and the app restarts. If anything fails, the old build is put back.
 
+### Linux
+
+`comms-x86_64.AppImage` (and `comms-aarch64.AppImage`) runs on any distro: make it executable and open it. On first start it adds itself to the app menu. The window is an installed Chromium, Chrome, Edge or Brave in app mode, with its own profile; Firefox or the default browser is the fallback. Closing the window ends comms, unless it is hosting a server. An AppImage updates itself in place. Build every Linux file with `sh packaging/build-linux.sh` on Linux (it needs appimagetool; ARM needs the aarch64 Rust target and gcc-aarch64-linux-gnu).
+
+### Android
+
+`android/` is a small Kotlin app around the same client (`ui/` is copied in at build time). It supports chat, files, encrypted conversations, calls (they keep running with the screen off) and watching screen shares. Android's WebView can't capture the screen, so phones don't share theirs. Updates come from `comms-android.apk` on the releases page, after a checksum check. Build it with JDK 21:
+
+```
+cd android
+./gradlew assembleRelease     # signed with keystore.properties (not in git) -> C:\Users\Devliquid\.android\comms-release.jks
+```
+
+That release key must never be lost: Android only accepts updates signed with the same key.
+
 ## Tests
 
 ```
 cargo test
 node tests/e2e.mjs target/debug/comms(.exe) <scratch folder>      # two hosts: accounts, channels, threads, wiki, files, E2EE across hosts, calls, STUN
 node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real client in two headless Chrome windows: chat, wiki, E2EE, a live call, 1080p60 screen share
+node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background
 ```
 
 ## Known limits (v0.1)

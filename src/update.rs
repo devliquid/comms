@@ -13,9 +13,16 @@ use std::time::Duration;
 
 pub const RELEASES_REPO: &str = "devliquid/comms-releases";
 
+/// The AppImage file this copy runs from, if any (set by the AppImage runtime).
+pub fn appimage() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file())
+}
+
 pub fn asset_name() -> &'static str {
     if cfg!(windows) {
         "comms-windows-x64.exe"
+    } else if appimage().is_some() {
+        if cfg!(target_arch = "aarch64") { "comms-aarch64.AppImage" } else { "comms-x86_64.AppImage" }
     } else if cfg!(target_arch = "aarch64") {
         "comms-linux-arm64"
     } else {
@@ -95,6 +102,8 @@ pub fn hand_over(info: &UpdateInfo) -> Result<(), String> {
     let url = info.url.clone().ok_or("this release has no build for this system")?;
     let sha = info.sha256_url.clone().ok_or("this release has no checksum")?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // What gets replaced: the AppImage file when running from one, else this program.
+    let target = appimage().unwrap_or_else(|| exe.clone());
     let dir = std::env::temp_dir().join(format!("comms-update-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let helper = dir.join(if cfg!(windows) { "comms-updater.exe" } else { "comms-updater" });
@@ -105,7 +114,7 @@ pub fn hand_over(info: &UpdateInfo) -> Result<(), String> {
         let _ = std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755));
     }
     let mut c = Command::new(&helper);
-    c.arg("apply-update").arg("--url").arg(&url).arg("--sha256-url").arg(&sha).arg("--target").arg(&exe).arg("--wait-pid").arg(std::process::id().to_string());
+    c.arg("apply-update").arg("--url").arg(&url).arg("--sha256-url").arg(&sha).arg("--target").arg(&target).arg("--wait-pid").arg(std::process::id().to_string());
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
