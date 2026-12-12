@@ -1,0 +1,1326 @@
+//! The comms host: accounts, spaces with nested channels, threads, wiki pages, files,
+//! end-to-end encrypted conversations (with federation to other hosts), live events and
+//! voice/video signalling over one WebSocket, and a small STUN server for calls.
+//!
+//! The host never sees conversation text or call media: conversations arrive as sealed
+//! envelopes, and calls go straight between the people in them (WebRTC, DTLS-SRTP).
+//! Nothing is logged about who talks to whom beyond what is needed to deliver messages.
+
+use crate::db::{self, User};
+use axum::body::Body;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post, put};
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::io::AsyncWriteExt;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    pub port: u16,
+    /// How other hosts and people reach this one, e.g. "comms.example.com" or "192.168.1.5:8740".
+    pub host: String,
+    pub name: String,
+    pub max_upload: u64,
+    pub registration: bool,
+    pub stun_port: Option<u16>,
+    /// Extra ICE servers (JSON array of RTCIceServer), e.g. a TURN server.
+    pub extra_ice: Vec<Value>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct VoiceUser {
+    user_id: i64,
+    conn: u64,
+    name: String,
+    display: String,
+    muted: bool,
+    deafened: bool,
+    sharing: bool,
+}
+
+pub struct AppState {
+    cfg: Config,
+    db: Mutex<Connection>,
+    /// user id -> open connections (connection id, sender)
+    clients: Mutex<HashMap<i64, Vec<(u64, UnboundedSender<String>)>>>,
+    /// room ("ch:<id>" or "conv:<id>") -> people in the call
+    voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
+    fails: Mutex<HashMap<String, (u32, i64)>>,
+    next_conn: AtomicU64,
+    http: reqwest::Client,
+}
+
+type S = State<Arc<AppState>>;
+
+pub struct ApiErr(StatusCode, String);
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+fn bad(msg: &str) -> ApiErr {
+    ApiErr(StatusCode::BAD_REQUEST, msg.into())
+}
+fn forbidden() -> ApiErr {
+    ApiErr(StatusCode::FORBIDDEN, "you are not allowed to do that".into())
+}
+fn not_found() -> ApiErr {
+    ApiErr(StatusCode::NOT_FOUND, "not found".into())
+}
+fn dberr(e: rusqlite::Error) -> ApiErr {
+    ApiErr(StatusCode::INTERNAL_SERVER_ERROR, format!("database: {e}"))
+}
+type R = Result<Json<Value>, ApiErr>;
+
+impl AppState {
+    fn auth(&self, headers: &HeaderMap) -> Result<User, ApiErr> {
+        let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+        let c = self.db.lock().unwrap();
+        db::user_by_token(&c, token).ok_or(ApiErr(StatusCode::UNAUTHORIZED, "please sign in again".into()))
+    }
+    fn addr(&self, name: &str) -> String {
+        format!("{}@{}", name.to_lowercase(), self.cfg.host)
+    }
+    /// Sends an event to every open connection of these users.
+    fn push(&self, users: &[i64], ev: &Value) {
+        let text = ev.to_string();
+        let clients = self.clients.lock().unwrap();
+        for u in users {
+            if let Some(list) = clients.get(u) {
+                for (_, tx) in list {
+                    let _ = tx.send(text.clone());
+                }
+            }
+        }
+    }
+    fn push_conn(&self, user: i64, conn: u64, ev: &Value) {
+        let clients = self.clients.lock().unwrap();
+        if let Some((_, tx)) = clients.get(&user).and_then(|l| l.iter().find(|(c, _)| *c == conn)) {
+            let _ = tx.send(ev.to_string());
+        }
+    }
+    fn online(&self, id: i64) -> bool {
+        self.clients.lock().unwrap().get(&id).map(|l| !l.is_empty()).unwrap_or(false)
+    }
+    /// The people who may see a call room's state.
+    fn room_audience(&self, room: &str) -> Vec<i64> {
+        let c = self.db.lock().unwrap();
+        if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
+            return db::channel_space(&c, ch).map(|(s, _)| db::space_members(&c, s)).unwrap_or_default();
+        }
+        if let Some(conv) = room.strip_prefix("conv:") {
+            let mut st = c.prepare("SELECT user_id FROM conv_local WHERE conv_id=?1").unwrap();
+            return st.query_map([conv], |r| r.get(0)).unwrap().flatten().collect();
+        }
+        vec![]
+    }
+    fn may_join_room(&self, room: &str, user: i64) -> bool {
+        let c = self.db.lock().unwrap();
+        if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
+            return matches!(db::channel_space(&c, ch), Some((s, k)) if k == "voice" && db::role(&c, s, user).is_some());
+        }
+        if let Some(conv) = room.strip_prefix("conv:") {
+            return c.query_row("SELECT 1 FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, user], |_| Ok(())).is_ok();
+        }
+        false
+    }
+    fn broadcast_room(&self, room: &str) {
+        let users = self.voice.lock().unwrap().get(room).cloned().unwrap_or_default();
+        let audience = self.room_audience(room);
+        self.push(&audience, &json!({"t": "voice", "room": room, "users": users}));
+    }
+    fn leave_voice(&self, user: i64, conn: u64) {
+        let mut left = vec![];
+        {
+            let mut v = self.voice.lock().unwrap();
+            for (room, list) in v.iter_mut() {
+                let before = list.len();
+                list.retain(|u| !(u.user_id == user && u.conn == conn));
+                if list.len() != before {
+                    left.push(room.clone());
+                }
+            }
+            v.retain(|_, l| !l.is_empty());
+        }
+        for room in left {
+            self.broadcast_room(&room);
+        }
+    }
+    /// Users who share a space with this one (for online/offline notices).
+    fn neighbours(&self, user: i64) -> Vec<i64> {
+        let c = self.db.lock().unwrap();
+        let mut st = c.prepare("SELECT DISTINCT b.user_id FROM members a JOIN members b ON a.space_id=b.space_id WHERE a.user_id=?1").unwrap();
+        st.query_map([user], |r| r.get(0)).unwrap().flatten().collect()
+    }
+}
+
+pub fn ice_servers(cfg: &Config) -> Vec<Value> {
+    let mut ice = vec![];
+    if let Some(p) = cfg.stun_port {
+        let h = cfg.host.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()).map(|(h, _)| h).unwrap_or(&cfg.host);
+        ice.push(json!({"urls": format!("stun:{h}:{p}")}));
+    }
+    ice.extend(cfg.extra_ice.iter().cloned());
+    ice
+}
+
+pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
+    std::fs::create_dir_all(cfg.data_dir.join("files")).map_err(|e| format!("could not create {}: {e}", cfg.data_dir.display()))?;
+    let conn = db::open(&cfg.data_dir).map_err(|e| e.to_string())?;
+    let state = Arc::new(AppState {
+        db: Mutex::new(conn),
+        clients: Mutex::new(HashMap::new()),
+        voice: Mutex::new(HashMap::new()),
+        fails: Mutex::new(HashMap::new()),
+        next_conn: AtomicU64::new(1),
+        http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
+        cfg,
+    });
+    let max = state.cfg.max_upload as usize;
+    let app = Router::new()
+        .route("/", get(crate::ui::index))
+        .route("/app.js", get(crate::ui::app_js))
+        .route("/crypto.js", get(crate::ui::crypto_js))
+        .route("/voice.js", get(crate::ui::voice_js))
+        .route("/style.css", get(crate::ui::style_css))
+        .route("/icon.svg", get(crate::ui::icon))
+        .route("/api/info", get(info))
+        .route("/api/register", post(register))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/me", get(me).patch(update_me))
+        .route("/api/state", get(full_state))
+        .route("/api/lookup", get(lookup))
+        .route("/api/spaces", post(create_space))
+        .route("/api/spaces/join", post(join_space))
+        .route("/api/spaces/{id}", get(get_space).patch(rename_space).delete(delete_space))
+        .route("/api/spaces/{id}/leave", post(leave_space))
+        .route("/api/spaces/{id}/invite", post(new_invite))
+        .route("/api/spaces/{id}/members/{uid}", patch(set_role).delete(kick))
+        .route("/api/spaces/{id}/channels", post(create_channel))
+        .route("/api/channels/{id}", patch(update_channel).delete(delete_channel))
+        .route("/api/channels/{id}/messages", get(list_messages).post(post_message))
+        .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
+        .route("/api/spaces/{id}/wiki", get(list_wiki))
+        .route("/api/spaces/{id}/wiki/{slug}", put(save_wiki).delete(delete_wiki))
+        .route("/api/convs", post(create_conv))
+        .route("/api/convs/{id}", delete(leave_conv))
+        .route("/api/convs/{id}/messages", get(list_dms).post(post_dm))
+        .route("/api/convs/{id}/read", post(read_conv))
+        .route("/api/files", post(upload).layer(DefaultBodyLimit::max(max + 1024)))
+        .route("/files/{id}/{name}", get(download))
+        .route("/api/ws", get(ws))
+        .route("/fed/user/{name}", get(fed_user))
+        .route("/fed/inbox", post(fed_inbox))
+        .route("/fed/verify", get(fed_verify))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(tower_http::cors::CorsLayer::permissive())
+        .with_state(state.clone());
+    Ok((app, state))
+}
+
+pub async fn serve(cfg: Config) -> Result<(), String> {
+    if let Some(p) = cfg.stun_port {
+        tokio::spawn(crate::stun::run(p));
+    }
+    let port = cfg.port;
+    let (app, _) = router(cfg.clone())?;
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.map_err(|e| format!("could not listen on port {port}: {e}"))?;
+    eprintln!("comms host \"{}\" on port {port} as {} (data in {})", cfg.name, cfg.host, cfg.data_dir.display());
+    axum::serve(listener, app).await.map_err(|e| e.to_string())
+}
+
+// ---------- accounts ----------
+
+async fn info(State(s): S) -> Json<Value> {
+    Json(json!({
+        "app": "comms", "name": s.cfg.name, "host": s.cfg.host, "version": env!("CARGO_PKG_VERSION"),
+        "max_upload": s.cfg.max_upload, "registration": s.cfg.registration, "ice": ice_servers(&s.cfg),
+    }))
+}
+
+fn valid_name(n: &str) -> bool {
+    (2..=32).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+}
+
+#[derive(Deserialize)]
+struct RegisterReq {
+    name: String,
+    display: Option<String>,
+    auth_key: String,
+    identity_pub: String,
+    key_backup: String,
+}
+
+async fn register(State(s): S, Json(r): Json<RegisterReq>) -> R {
+    if !s.cfg.registration {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "this host is not taking new accounts".into()));
+    }
+    let name = r.name.trim().to_lowercase();
+    if !valid_name(&name) {
+        return Err(bad("names are 2-32 letters, digits, dots, dashes or underscores"));
+    }
+    if r.auth_key.len() < 32 || r.identity_pub.is_empty() || r.key_backup.is_empty() {
+        return Err(bad("incomplete sign-up"));
+    }
+    let display = r.display.map(|d| d.trim().chars().take(40).collect::<String>()).filter(|d| !d.is_empty()).unwrap_or(name.clone());
+    let salt = db::random_token(16);
+    let token = db::random_token(32);
+    let c = s.db.lock().unwrap();
+    if db::user_by_name(&c, &name).is_some() {
+        return Err(ApiErr(StatusCode::CONFLICT, "that name is taken".into()));
+    }
+    c.execute(
+        "INSERT INTO users(name, display, auth_salt, auth_hash, identity_pub, key_backup, created) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![name, display, salt, db::hash_auth(&salt, &r.auth_key), r.identity_pub, r.key_backup, db::now()],
+    )
+    .map_err(dberr)?;
+    let id = c.last_insert_rowid();
+    c.execute("INSERT INTO sessions(token, user_id, created) VALUES(?1,?2,?3)", params![token, id, db::now()]).map_err(dberr)?;
+    Ok(Json(json!({"token": token, "user": {"id": id, "name": name, "display": display}, "addr": s.addr(&name)})))
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    name: String,
+    auth_key: String,
+}
+
+async fn login(State(s): S, Json(r): Json<LoginReq>) -> R {
+    let name = r.name.trim().to_lowercase();
+    {
+        let f = s.fails.lock().unwrap();
+        if let Some((n, since)) = f.get(&name) {
+            if *n >= 10 && db::now() - since < 10 * 60_000 {
+                return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong passwords; try again in 10 minutes".into()));
+            }
+        }
+    }
+    let row: Option<(i64, String, String, String, String)> = {
+        let c = s.db.lock().unwrap();
+        c.query_row("SELECT id, display, auth_salt, auth_hash, key_backup FROM users WHERE name=?1", [&name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            .optional()
+            .map_err(dberr)?
+    };
+    match row {
+        Some((id, display, salt, hash, backup)) if db::hash_auth(&salt, &r.auth_key) == hash => {
+            s.fails.lock().unwrap().remove(&name);
+            let token = db::random_token(32);
+            s.db.lock().unwrap().execute("INSERT INTO sessions(token, user_id, created) VALUES(?1,?2,?3)", params![token, id, db::now()]).map_err(dberr)?;
+            Ok(Json(json!({"token": token, "user": {"id": id, "name": name, "display": display}, "key_backup": backup, "addr": s.addr(&name)})))
+        }
+        _ => {
+            {
+                let mut f = s.fails.lock().unwrap();
+                let e = f.entry(name).or_insert((0, db::now()));
+                if db::now() - e.1 > 10 * 60_000 {
+                    *e = (0, db::now());
+                }
+                e.0 += 1;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong name or password".into()))
+        }
+    }
+}
+
+async fn logout(State(s): S, h: HeaderMap) -> R {
+    let token = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").to_string();
+    s.db.lock().unwrap().execute("DELETE FROM sessions WHERE token=?1", [token]).map_err(dberr)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn me(State(s): S, h: HeaderMap) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    let (pubk, backup): (String, String) = c.query_row("SELECT identity_pub, key_backup FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
+    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "identity_pub": pubk, "key_backup": backup})))
+}
+
+#[derive(Deserialize)]
+struct UpdateMe {
+    display: Option<String>,
+    /// Changing the password: new auth key and the identity key sealed with the new password.
+    old_auth_key: Option<String>,
+    auth_key: Option<String>,
+    key_backup: Option<String>,
+}
+
+async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    if let Some(d) = r.display.map(|d| d.trim().chars().take(40).collect::<String>()).filter(|d| !d.is_empty()) {
+        c.execute("UPDATE users SET display=?1 WHERE id=?2", params![d, u.id]).map_err(dberr)?;
+    }
+    if let (Some(old), Some(new), Some(backup)) = (r.old_auth_key, r.auth_key, r.key_backup) {
+        let (salt, hash): (String, String) = c.query_row("SELECT auth_salt, auth_hash FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
+        if db::hash_auth(&salt, &old) != hash {
+            return Err(ApiErr(StatusCode::UNAUTHORIZED, "the current password is wrong".into()));
+        }
+        let salt = db::random_token(16);
+        c.execute("UPDATE users SET auth_salt=?1, auth_hash=?2, key_backup=?3 WHERE id=?4", params![salt, db::hash_auth(&salt, &new), backup, u.id]).map_err(dberr)?;
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn full_state(State(s): S, h: HeaderMap) -> R {
+    let u = s.auth(&h)?;
+    let (spaces, convs) = {
+        let c = s.db.lock().unwrap();
+        let mut st = c.prepare("SELECT space_id FROM members WHERE user_id=?1 ORDER BY joined").map_err(dberr)?;
+        let ids: Vec<i64> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
+        let spaces: Vec<Value> = ids.iter().filter_map(|id| db::space_json(&c, *id, u.id)).collect();
+        let mut st = c.prepare("SELECT conv_id FROM conv_local WHERE user_id=?1").map_err(dberr)?;
+        let cids: Vec<String> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
+        let convs: Vec<Value> = cids.iter().filter_map(|id| db::conv_json(&c, id, u.id)).collect();
+        (spaces, convs)
+    };
+    let mut online = vec![];
+    for sp in &spaces {
+        for m in sp["members"].as_array().into_iter().flatten() {
+            let id = m["id"].as_i64().unwrap_or(0);
+            if s.online(id) && !online.contains(&id) {
+                online.push(id);
+            }
+        }
+    }
+    let voice: HashMap<String, Vec<VoiceUser>> = {
+        let v = s.voice.lock().unwrap();
+        v.iter()
+            .filter(|(room, _)| {
+                if let Some(ch) = room.strip_prefix("ch:").and_then(|x| x.parse::<i64>().ok()) {
+                    spaces.iter().any(|sp| sp["channels"].as_array().into_iter().flatten().any(|c| c["id"].as_i64() == Some(ch)))
+                } else {
+                    room.strip_prefix("conv:").map(|cv| convs.iter().any(|c| c["id"].as_str() == Some(cv))).unwrap_or(false)
+                }
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    };
+    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice})))
+}
+
+#[derive(Deserialize)]
+struct LookupQ {
+    addr: String,
+}
+
+/// Finds a person's public identity key, on this host or another one.
+async fn lookup(State(s): S, h: HeaderMap, Query(q): Query<LookupQ>) -> R {
+    s.auth(&h)?;
+    let addr = normalize_addr(&q.addr, &s.cfg.host).ok_or(bad("addresses look like name or name@host"))?;
+    let (name, host) = addr.split_once('@').unwrap();
+    if host == s.cfg.host {
+        let c = s.db.lock().unwrap();
+        let (display, pubk): (String, String) =
+            c.query_row("SELECT display, identity_pub FROM users WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or(ApiErr(StatusCode::NOT_FOUND, format!("nobody called {name} here")))?;
+        return Ok(Json(json!({"addr": addr, "display": display, "identity_pub": pubk})));
+    }
+    let url = format!("{}/fed/user/{}", host_url(host), name);
+    let v: Value = s.http.get(&url).send().await.map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, format!("could not reach {host}: {e}")))?.json().await.map_err(|_| ApiErr(StatusCode::NOT_FOUND, format!("nobody called {name} on {host}")))?;
+    if v["identity_pub"].as_str().unwrap_or("").is_empty() {
+        return Err(ApiErr(StatusCode::NOT_FOUND, format!("nobody called {name} on {host}")));
+    }
+    Ok(Json(json!({"addr": addr, "display": v["display"], "identity_pub": v["identity_pub"]})))
+}
+
+// ---------- spaces & channels ----------
+
+#[derive(Deserialize)]
+struct NameReq {
+    name: String,
+}
+
+fn clean_name(n: &str, max: usize) -> Result<String, ApiErr> {
+    let n: String = n.trim().chars().take(max).collect();
+    if n.is_empty() {
+        Err(bad("a name is needed"))
+    } else {
+        Ok(n)
+    }
+}
+
+async fn create_space(State(s): S, h: HeaderMap, Json(r): Json<NameReq>) -> R {
+    let u = s.auth(&h)?;
+    let name = clean_name(&r.name, 60)?;
+    let c = s.db.lock().unwrap();
+    let now = db::now();
+    c.execute("INSERT INTO spaces(name, owner_id, invite, created) VALUES(?1,?2,?3,?4)", params![name, u.id, db::random_token(6), now]).map_err(dberr)?;
+    let id = c.last_insert_rowid();
+    c.execute("INSERT INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'owner',?3)", params![id, u.id, now]).map_err(dberr)?;
+    c.execute("INSERT INTO channels(space_id, name, kind, position) VALUES(?1,'Talk','category',0)", [id]).map_err(dberr)?;
+    let cat = c.last_insert_rowid();
+    c.execute("INSERT INTO channels(space_id, parent_id, name, kind, position) VALUES(?1,?2,'lobby','text',0)", params![id, cat]).map_err(dberr)?;
+    c.execute("INSERT INTO channels(space_id, parent_id, name, kind, position) VALUES(?1,?2,'Hangout','voice',1)", params![id, cat]).map_err(dberr)?;
+    c.execute(
+        "INSERT INTO wiki(space_id, slug, title, body, position, updated_by, updated) VALUES(?1,'welcome','Welcome',?2,0,?3,?4)",
+        params![id, format!("# Welcome to {name}\n\nUse the wiki for rules, guides and answers that should not get lost in chat.\n"), u.id, now],
+    )
+    .map_err(dberr)?;
+    Ok(Json(db::space_json(&c, id, u.id).unwrap_or_default()))
+}
+
+#[derive(Deserialize)]
+struct JoinReq {
+    code: String,
+}
+
+async fn join_space(State(s): S, h: HeaderMap, Json(r): Json<JoinReq>) -> R {
+    let u = s.auth(&h)?;
+    let code = r.code.trim().rsplit('/').next().unwrap_or("").to_string();
+    let (space, audience) = {
+        let c = s.db.lock().unwrap();
+        let id: i64 = c.query_row("SELECT id FROM spaces WHERE invite=?1", [&code], |r| r.get(0)).optional().map_err(dberr)?.ok_or(ApiErr(StatusCode::NOT_FOUND, "that invite code does not work".into()))?;
+        c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![id, u.id, db::now()]).map_err(dberr)?;
+        (db::space_json(&c, id, u.id).unwrap_or_default(), db::space_members(&c, id))
+    };
+    s.push(&audience, &json!({"t": "space_changed", "space": space["id"]}));
+    Ok(Json(space))
+}
+
+fn need_role(s: &AppState, space: i64, user: i64, admin: bool) -> Result<String, ApiErr> {
+    let c = s.db.lock().unwrap();
+    let role = db::role(&c, space, user).ok_or_else(not_found)?;
+    if admin && role == "member" {
+        return Err(forbidden());
+    }
+    Ok(role)
+}
+
+fn space_changed(s: &AppState, space: i64) {
+    let members = db::space_members(&s.db.lock().unwrap(), space);
+    s.push(&members, &json!({"t": "space_changed", "space": space}));
+}
+
+async fn get_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    db::space_json(&c, id, u.id).map(Json).ok_or_else(not_found)
+}
+
+async fn rename_space(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<NameReq>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    s.db.lock().unwrap().execute("UPDATE spaces SET name=?1 WHERE id=?2", params![clean_name(&r.name, 60)?, id]).map_err(dberr)?;
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn delete_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    if need_role(&s, id, u.id, true)? != "owner" {
+        return Err(forbidden());
+    }
+    let members = db::space_members(&s.db.lock().unwrap(), id);
+    s.db.lock().unwrap().execute("DELETE FROM spaces WHERE id=?1", [id]).map_err(dberr)?;
+    s.push(&members, &json!({"t": "space_removed", "space": id}));
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn leave_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    if need_role(&s, id, u.id, false)? == "owner" {
+        return Err(bad("the owner cannot leave; delete the space instead"));
+    }
+    s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, u.id]).map_err(dberr)?;
+    s.push(&[u.id], &json!({"t": "space_removed", "space": id}));
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn new_invite(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    let code = db::random_token(6);
+    s.db.lock().unwrap().execute("UPDATE spaces SET invite=?1 WHERE id=?2", params![code, id]).map_err(dberr)?;
+    Ok(Json(json!({"invite": code})))
+}
+
+#[derive(Deserialize)]
+struct RoleReq {
+    role: String,
+}
+
+async fn set_role(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>, Json(r): Json<RoleReq>) -> R {
+    let u = s.auth(&h)?;
+    if need_role(&s, id, u.id, true)? != "owner" || uid == u.id || !["admin", "member"].contains(&r.role.as_str()) {
+        return Err(forbidden());
+    }
+    s.db.lock().unwrap().execute("UPDATE members SET role=?1 WHERE space_id=?2 AND user_id=?3 AND role!='owner'", params![r.role, id, uid]).map_err(dberr)?;
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn kick(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R {
+    let u = s.auth(&h)?;
+    let mine = need_role(&s, id, u.id, true)?;
+    let theirs = need_role(&s, id, uid, false)?;
+    if theirs == "owner" || (theirs == "admin" && mine != "owner") {
+        return Err(forbidden());
+    }
+    s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
+    s.push(&[uid], &json!({"t": "space_removed", "space": id}));
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ChannelReq {
+    name: Option<String>,
+    kind: Option<String>,
+    topic: Option<String>,
+    parent_id: Option<i64>,
+    position: Option<i64>,
+    /// PATCH: set true to move the channel to the top level.
+    top_level: Option<bool>,
+}
+
+fn check_parent(c: &Connection, space: i64, parent: Option<i64>, me: Option<i64>) -> Result<(), ApiErr> {
+    let mut p = parent;
+    let mut depth = 0;
+    while let Some(id) = p {
+        if Some(id) == me {
+            return Err(bad("a channel cannot go inside itself"));
+        }
+        let (sp, next): (i64, Option<i64>) = c.query_row("SELECT space_id, parent_id FROM channels WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+        if sp != space {
+            return Err(bad("that channel is in another space"));
+        }
+        depth += 1;
+        if depth > 6 {
+            return Err(bad("channels nest at most 6 deep"));
+        }
+        p = next;
+    }
+    Ok(())
+}
+
+async fn create_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ChannelReq>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    let kind = r.kind.unwrap_or("text".into());
+    if !["text", "voice", "category"].contains(&kind.as_str()) {
+        return Err(bad("channels are text, voice or category"));
+    }
+    let name = clean_name(&r.name.unwrap_or_default(), 60)?;
+    {
+        let c = s.db.lock().unwrap();
+        check_parent(&c, id, r.parent_id, None)?;
+        let pos: i64 = c.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels WHERE space_id=?1 AND parent_id IS ?2", params![id, r.parent_id], |r| r.get(0)).map_err(dberr)?;
+        c.execute("INSERT INTO channels(space_id, parent_id, name, kind, topic, position) VALUES(?1,?2,?3,?4,?5,?6)", params![id, r.parent_id, name, kind, r.topic.unwrap_or_default(), pos]).map_err(dberr)?;
+    }
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn update_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ChannelReq>) -> R {
+    let u = s.auth(&h)?;
+    let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
+    need_role(&s, space, u.id, true)?;
+    {
+        let c = s.db.lock().unwrap();
+        if let Some(n) = r.name {
+            c.execute("UPDATE channels SET name=?1 WHERE id=?2", params![clean_name(&n, 60)?, id]).map_err(dberr)?;
+        }
+        if let Some(t) = r.topic {
+            c.execute("UPDATE channels SET topic=?1 WHERE id=?2", params![t.chars().take(300).collect::<String>(), id]).map_err(dberr)?;
+        }
+        if r.top_level == Some(true) {
+            c.execute("UPDATE channels SET parent_id=NULL WHERE id=?1", [id]).map_err(dberr)?;
+        } else if let Some(p) = r.parent_id {
+            check_parent(&c, space, Some(p), Some(id))?;
+            c.execute("UPDATE channels SET parent_id=?1 WHERE id=?2", params![p, id]).map_err(dberr)?;
+        }
+        if let Some(p) = r.position {
+            c.execute("UPDATE channels SET position=?1 WHERE id=?2", params![p, id]).map_err(dberr)?;
+        }
+    }
+    space_changed(&s, space);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn delete_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
+    need_role(&s, space, u.id, true)?;
+    s.db.lock().unwrap().execute("DELETE FROM channels WHERE id=?1", [id]).map_err(dberr)?;
+    space_changed(&s, space);
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------- messages & threads ----------
+
+#[derive(Deserialize)]
+struct ListQ {
+    before: Option<i64>,
+    thread: Option<i64>,
+    limit: Option<i64>,
+}
+
+async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q): Query<ListQ>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
+    db::role(&c, space, u.id).ok_or_else(not_found)?;
+    let limit = q.limit.unwrap_or(60).clamp(1, 200);
+    let base = "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
+                (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id), (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id)
+                FROM messages m JOIN users u ON u.id = m.author_id";
+    let mut out: Vec<Value> = if let Some(root) = q.thread {
+        let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND (m.id=?2 OR m.thread_root=?2) ORDER BY m.id")).map_err(dberr)?;
+        let v = st.query_map(params![id, root], db::row_message).map_err(dberr)?.flatten().collect();
+        v
+    } else {
+        let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND m.thread_root IS NULL AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3")).map_err(dberr)?;
+        let v: Vec<Value> = st.query_map(params![id, q.before.unwrap_or(i64::MAX), limit], db::row_message).map_err(dberr)?.flatten().collect();
+        v
+    };
+    if q.thread.is_none() {
+        out.reverse();
+    }
+    Ok(Json(json!({"messages": out})))
+}
+
+#[derive(Deserialize)]
+struct PostReq {
+    body: String,
+    thread_root: Option<i64>,
+    #[serde(default)]
+    files: Vec<Value>,
+}
+
+async fn post_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<PostReq>) -> R {
+    let u = s.auth(&h)?;
+    let body: String = r.body.chars().take(8000).collect();
+    if body.trim().is_empty() && r.files.is_empty() {
+        return Err(bad("empty message"));
+    }
+    let (msg, members) = {
+        let c = s.db.lock().unwrap();
+        let (space, kind) = db::channel_space(&c, id).ok_or_else(not_found)?;
+        db::role(&c, space, u.id).ok_or_else(not_found)?;
+        if kind != "text" {
+            return Err(bad("messages go in text channels"));
+        }
+        if let Some(root) = r.thread_root {
+            let ok: bool = c.query_row("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2 AND thread_root IS NULL", params![root, id], |_| Ok(true)).optional().map_err(dberr)?.unwrap_or(false);
+            if !ok {
+                return Err(bad("that thread is gone"));
+            }
+        }
+        let files = serde_json::to_string(&r.files.iter().take(10).collect::<Vec<_>>()).unwrap();
+        c.execute("INSERT INTO messages(channel_id, thread_root, author_id, body, files, created) VALUES(?1,?2,?3,?4,?5,?6)", params![id, r.thread_root, u.id, body, files, db::now()]).map_err(dberr)?;
+        let mid = c.last_insert_rowid();
+        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message", "message": msg}));
+    if let Some(root) = r.thread_root {
+        let rm = db::message_json(&s.db.lock().unwrap(), root);
+        if let Some(rm) = rm {
+            s.push(&members, &json!({"t": "message_changed", "message": rm}));
+        }
+    }
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct EditReq {
+    body: String,
+}
+
+async fn edit_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<EditReq>) -> R {
+    let u = s.auth(&h)?;
+    let (msg, members) = {
+        let c = s.db.lock().unwrap();
+        let (author, channel): (i64, i64) = c.query_row("SELECT author_id, channel_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+        if author != u.id {
+            return Err(forbidden());
+        }
+        c.execute("UPDATE messages SET body=?1, edited=?2 WHERE id=?3", params![r.body.chars().take(8000).collect::<String>(), db::now(), id]).map_err(dberr)?;
+        let (space, _) = db::channel_space(&c, channel).ok_or_else(not_found)?;
+        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    Ok(Json(msg))
+}
+
+async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let (channel, root, members) = {
+        let c = s.db.lock().unwrap();
+        let (author, channel, root): (i64, i64, Option<i64>) =
+            c.query_row("SELECT author_id, channel_id, thread_root FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+        let (space, _) = db::channel_space(&c, channel).ok_or_else(not_found)?;
+        let role = db::role(&c, space, u.id).ok_or_else(not_found)?;
+        if author != u.id && role == "member" {
+            return Err(forbidden());
+        }
+        c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(dberr)?;
+        (channel, root, db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message_deleted", "id": id, "channel_id": channel, "thread_root": root}));
+    if let Some(root) = root {
+        if let Some(rm) = db::message_json(&s.db.lock().unwrap(), root) {
+            s.push(&members, &json!({"t": "message_changed", "message": rm}));
+        }
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------- wiki ----------
+
+async fn list_wiki(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, false)?;
+    let c = s.db.lock().unwrap();
+    let mut st = c.prepare("SELECT w.slug, w.title, w.body, w.position, u.display, w.updated FROM wiki w LEFT JOIN users u ON u.id=w.updated_by WHERE w.space_id=?1 ORDER BY w.position, w.title").map_err(dberr)?;
+    let pages: Vec<Value> = st
+        .query_map([id], |r| {
+            Ok(json!({"slug": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "body": r.get::<_, String>(2)?, "position": r.get::<_, i64>(3)?,
+                      "updated_by": r.get::<_, Option<String>>(4)?, "updated": r.get::<_, i64>(5)?}))
+        })
+        .map_err(dberr)?
+        .flatten()
+        .collect();
+    Ok(Json(json!({"pages": pages})))
+}
+
+#[derive(Deserialize)]
+struct WikiReq {
+    title: String,
+    body: String,
+    position: Option<i64>,
+}
+
+async fn save_wiki(State(s): S, h: HeaderMap, Path((id, slug)): Path<(i64, String)>, Json(r): Json<WikiReq>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    let slug: String = slug.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
+    if slug.is_empty() {
+        return Err(bad("the page needs a short name"));
+    }
+    let title = clean_name(&r.title, 100)?;
+    s.db.lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO wiki(space_id, slug, title, body, position, updated_by, updated) VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(space_id, slug) DO UPDATE SET title=excluded.title, body=excluded.body, position=COALESCE(?5, position), updated_by=excluded.updated_by, updated=excluded.updated",
+            params![id, slug, title, r.body.chars().take(200_000).collect::<String>(), r.position.unwrap_or(99), u.id, db::now()],
+        )
+        .map_err(dberr)?;
+    let members = db::space_members(&s.db.lock().unwrap(), id);
+    s.push(&members, &json!({"t": "wiki_changed", "space": id, "slug": slug}));
+    Ok(Json(json!({"ok": true, "slug": slug})))
+}
+
+async fn delete_wiki(State(s): S, h: HeaderMap, Path((id, slug)): Path<(i64, String)>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    s.db.lock().unwrap().execute("DELETE FROM wiki WHERE space_id=?1 AND slug=?2", params![id, slug]).map_err(dberr)?;
+    let members = db::space_members(&s.db.lock().unwrap(), id);
+    s.push(&members, &json!({"t": "wiki_changed", "space": id, "slug": slug}));
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------- end-to-end encrypted conversations ----------
+
+/// "Name", "name@host" -> "name@host" (lower case), or None.
+pub fn normalize_addr(a: &str, my_host: &str) -> Option<String> {
+    let a = a.trim().trim_start_matches('@').to_lowercase();
+    let (name, host) = match a.split_once('@') {
+        Some((n, h)) => (n.to_string(), h.trim_end_matches('/').trim_start_matches("https://").trim_start_matches("http://").to_string()),
+        None => (a.clone(), my_host.to_string()),
+    };
+    if !valid_name(&name) || host.is_empty() || host.contains('/') || host.contains(' ') {
+        return None;
+    }
+    Some(format!("{name}@{host}"))
+}
+
+/// How to reach another host: https, except for local test hosts (or COMMS_FED_HTTP=1).
+pub fn host_url(host: &str) -> String {
+    let bare = host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host);
+    let local = bare == "localhost" || bare.parse::<std::net::IpAddr>().is_ok() || bare.ends_with(".local");
+    if local || std::env::var_os("COMMS_FED_HTTP").is_some() {
+        format!("http://{host}")
+    } else {
+        format!("https://{host}")
+    }
+}
+
+fn local_name<'a>(addr: &'a str, host: &str) -> Option<&'a str> {
+    addr.strip_suffix(&format!("@{host}"))
+}
+
+#[derive(Deserialize)]
+struct ConvReq {
+    members: Vec<String>,
+    title: Option<String>,
+}
+
+async fn create_conv(State(s): S, h: HeaderMap, Json(r): Json<ConvReq>) -> R {
+    let u = s.auth(&h)?;
+    let me = s.addr(&u.name);
+    let mut members = vec![me.clone()];
+    for m in &r.members {
+        let a = normalize_addr(m, &s.cfg.host).ok_or_else(|| bad(&format!("\"{m}\" is not an address")))?;
+        if !members.contains(&a) {
+            members.push(a);
+        }
+    }
+    if members.len() < 2 || members.len() > 50 {
+        return Err(bad("a conversation has 2 to 50 people"));
+    }
+    members.sort();
+    let title: String = r.title.unwrap_or_default().trim().chars().take(60).collect();
+    let (conv, locals) = {
+        let c = s.db.lock().unwrap();
+        // A two-person conversation that already exists is reused.
+        let existing: Option<String> = if members.len() == 2 && title.is_empty() {
+            c.query_row("SELECT id FROM convs WHERE members=?1 AND title=''", [serde_json::to_string(&members).unwrap()], |r| r.get(0)).optional().map_err(dberr)?
+        } else {
+            None
+        };
+        let id = existing.unwrap_or_else(|| db::random_token(16));
+        c.execute("INSERT OR IGNORE INTO convs(id, title, members, created) VALUES(?1,?2,?3,?4)", params![id, title, serde_json::to_string(&members).unwrap(), db::now()]).map_err(dberr)?;
+        let mut locals = vec![];
+        for m in &members {
+            if let Some(n) = local_name(m, &s.cfg.host) {
+                let lu = db::user_by_name(&c, n).ok_or_else(|| bad(&format!("nobody called {n} here")))?;
+                c.execute("INSERT OR IGNORE INTO conv_local(conv_id, user_id) VALUES(?1,?2)", params![id, lu.id]).map_err(dberr)?;
+                locals.push(lu.id);
+            }
+        }
+        (db::conv_json(&c, &id, u.id).unwrap_or_default(), locals)
+    };
+    s.push(&locals, &json!({"t": "conv", "conv": conv}));
+    Ok(Json(conv))
+}
+
+async fn leave_conv(State(s): S, h: HeaderMap, Path(id): Path<String>) -> R {
+    let u = s.auth(&h)?;
+    s.db.lock().unwrap().execute("DELETE FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![id, u.id]).map_err(dberr)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+fn conv_member(c: &Connection, conv: &str, user: i64) -> bool {
+    c.query_row("SELECT 1 FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, user], |_| Ok(())).is_ok()
+}
+
+#[derive(Deserialize)]
+struct DmListQ {
+    before: Option<i64>,
+}
+
+async fn list_dms(State(s): S, h: HeaderMap, Path(id): Path<String>, Query(q): Query<DmListQ>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    if !conv_member(&c, &id, u.id) {
+        return Err(not_found());
+    }
+    let mut st = c.prepare("SELECT id, seq, sender, envelope, created FROM dms WHERE conv_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT 80").map_err(dberr)?;
+    let mut v: Vec<Value> = st
+        .query_map(params![id, q.before.unwrap_or(i64::MAX)], |r| {
+            Ok(json!({"id": r.get::<_, String>(0)?, "seq": r.get::<_, i64>(1)?, "sender": r.get::<_, String>(2)?,
+                      "envelope": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(), "created": r.get::<_, i64>(4)?}))
+        })
+        .map_err(dberr)?
+        .flatten()
+        .collect();
+    v.reverse();
+    Ok(Json(json!({"messages": v})))
+}
+
+/// Stores a sealed message and tells the local members. Returns the stored message.
+fn store_dm(s: &AppState, conv: &str, id: &str, sender: &str, envelope: &Value, created: i64) -> Result<Value, ApiErr> {
+    let c = s.db.lock().unwrap();
+    let seq: i64 = c.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM dms WHERE conv_id=?1", [conv], |r| r.get(0)).map_err(dberr)?;
+    let n = c.execute("INSERT OR IGNORE INTO dms(id, conv_id, seq, sender, envelope, created) VALUES(?1,?2,?3,?4,?5,?6)", params![id, conv, seq, sender, envelope.to_string(), created]).map_err(dberr)?;
+    let msg = json!({"id": id, "conv": conv, "seq": seq, "sender": sender, "envelope": envelope, "created": created});
+    if n == 1 {
+        let mut st = c.prepare("SELECT user_id FROM conv_local WHERE conv_id=?1").map_err(dberr)?;
+        let locals: Vec<i64> = st.query_map([conv], |r| r.get(0)).map_err(dberr)?.flatten().collect();
+        drop(st);
+        let conv_v = db::conv_json(&c, conv, 0);
+        drop(c);
+        s.push(&locals, &json!({"t": "dm", "message": msg, "conv": conv_v}));
+    }
+    Ok(msg)
+}
+
+#[derive(Deserialize)]
+struct DmReq {
+    id: String,
+    envelope: Value,
+}
+
+async fn post_dm(State(s): S, h: HeaderMap, Path(conv): Path<String>, Json(r): Json<DmReq>) -> R {
+    let u = s.auth(&h)?;
+    if r.id.len() < 16 || r.id.len() > 64 || !r.id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(bad("bad message id"));
+    }
+    let (title, members) = {
+        let c = s.db.lock().unwrap();
+        if !conv_member(&c, &conv, u.id) {
+            return Err(not_found());
+        }
+        let (t, m): (String, String) = c.query_row("SELECT title, members FROM convs WHERE id=?1", [&conv], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
+        (t, serde_json::from_str::<Vec<String>>(&m).unwrap_or_default())
+    };
+    let me = s.addr(&u.name);
+    let created = db::now();
+    let msg = store_dm(&s, &conv, &r.id, &me, &r.envelope, created)?;
+    // Hand it to every other host with people in this conversation.
+    let mut hosts: Vec<String> = members.iter().filter_map(|m| m.split_once('@').map(|x| x.1.to_string())).filter(|h| *h != s.cfg.host).collect();
+    hosts.sort();
+    hosts.dedup();
+    if !hosts.is_empty() {
+        let payload = json!({"origin": s.cfg.host, "id": r.id, "conv": {"id": conv, "title": title, "members": members}, "sender": me, "envelope": r.envelope, "created": created});
+        let digest = {
+            use sha2::{Digest, Sha256};
+            hex::encode(Sha256::digest(payload.to_string().as_bytes()))
+        };
+        s.db.lock().unwrap().execute("INSERT OR REPLACE INTO outbox(id, digest, created) VALUES(?1,?2,?3)", params![r.id, digest, created]).map_err(dberr)?;
+        for host in hosts {
+            let (s2, body) = (s.clone(), payload.to_string());
+            tokio::spawn(async move {
+                let url = format!("{}/fed/inbox", host_url(&host));
+                for attempt in 0..6u32 {
+                    let res = s2.http.post(&url).header(header::CONTENT_TYPE, "application/json").body(body.clone()).send().await;
+                    match res {
+                        Ok(r) if r.status().is_success() => return,
+                        Ok(r) if r.status().is_client_error() => {
+                            eprintln!("federation: {host} refused a message: {}", r.status());
+                            return;
+                        }
+                        _ => tokio::time::sleep(std::time::Duration::from_secs(5u64 << attempt)).await,
+                    }
+                }
+                eprintln!("federation: could not deliver to {host}");
+            });
+        }
+    }
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct ReadReq {
+    seq: i64,
+}
+
+async fn read_conv(State(s): S, h: HeaderMap, Path(conv): Path<String>, Json(r): Json<ReadReq>) -> R {
+    let u = s.auth(&h)?;
+    s.db.lock().unwrap().execute("UPDATE conv_local SET last_read=MAX(last_read, ?1) WHERE conv_id=?2 AND user_id=?3", params![r.seq, conv, u.id]).map_err(dberr)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------- federation ----------
+
+async fn fed_user(State(s): S, Path(name): Path<String>) -> Result<Json<Value>, ApiErr> {
+    let c = s.db.lock().unwrap();
+    let (display, pubk): (String, String) = c.query_row("SELECT display, identity_pub FROM users WHERE name=?1", [&name], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    Ok(Json(json!({"name": name.to_lowercase(), "addr": s.addr(&name), "display": display, "identity_pub": pubk})))
+}
+
+#[derive(Deserialize)]
+struct VerifyQ {
+    id: String,
+    digest: String,
+}
+
+/// Another host asks: "did you really send message <id> with this digest?"
+async fn fed_verify(State(s): S, Query(q): Query<VerifyQ>) -> Result<Json<Value>, ApiErr> {
+    let c = s.db.lock().unwrap();
+    let d: Option<String> = c.query_row("SELECT digest FROM outbox WHERE id=?1", [&q.id], |r| r.get(0)).optional().map_err(dberr)?;
+    if d.as_deref() == Some(q.digest.as_str()) {
+        Ok(Json(json!({"ok": true})))
+    } else {
+        Err(not_found())
+    }
+}
+
+/// A sealed message from another host. Before taking it, this host asks the sender's host
+/// (by its own address, never by anything in the request) to confirm it sent exactly this.
+async fn fed_inbox(State(s): S, body: String) -> R {
+    let v: Value = serde_json::from_str(&body).map_err(|_| bad("not JSON"))?;
+    let origin = v["origin"].as_str().unwrap_or("").to_lowercase();
+    let sender = v["sender"].as_str().unwrap_or("").to_lowercase();
+    let id = v["id"].as_str().unwrap_or("").to_string();
+    let conv = v["conv"]["id"].as_str().unwrap_or("").to_string();
+    let members: Vec<String> = v["conv"]["members"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).map(|m| m.to_lowercase()).collect();
+    if origin.is_empty() || origin == s.cfg.host || !sender.ends_with(&format!("@{origin}")) || !members.contains(&sender) || conv.len() != 32 || id.len() < 16 || members.len() > 50 {
+        return Err(bad("malformed federated message"));
+    }
+    let digest = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(body.as_bytes()))
+    };
+    let check = format!("{}/fed/verify?id={}&digest={}", host_url(&origin), id, digest);
+    let ok = s.http.get(&check).send().await.map(|r| r.status().is_success()).unwrap_or(false);
+    if !ok {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "the sending host did not confirm this message".into()));
+    }
+    let locals: Vec<i64> = {
+        let c = s.db.lock().unwrap();
+        // The conversation's member list is fixed by whoever created it; a known one keeps its list.
+        let known: Option<String> = c.query_row("SELECT members FROM convs WHERE id=?1", [&conv], |r| r.get(0)).optional().map_err(dberr)?;
+        let members = match known {
+            Some(m) => serde_json::from_str::<Vec<String>>(&m).unwrap_or_default(),
+            None => {
+                let mut m = members.clone();
+                m.sort();
+                m.dedup();
+                c.execute("INSERT INTO convs(id, title, members, created) VALUES(?1,?2,?3,?4)", params![conv, v["conv"]["title"].as_str().unwrap_or("").chars().take(60).collect::<String>(), serde_json::to_string(&m).unwrap(), db::now()]).map_err(dberr)?;
+                m
+            }
+        };
+        if !members.contains(&sender) {
+            return Err(forbidden());
+        }
+        let mut ids = vec![];
+        for m in &members {
+            if let Some(n) = local_name(m, &s.cfg.host) {
+                if let Some(lu) = db::user_by_name(&c, n) {
+                    c.execute("INSERT OR IGNORE INTO conv_local(conv_id, user_id) VALUES(?1,?2)", params![conv, lu.id]).map_err(dberr)?;
+                    ids.push(lu.id);
+                }
+            }
+        }
+        ids
+    };
+    if locals.is_empty() {
+        return Err(not_found());
+    }
+    store_dm(&s, &conv, &id, &sender, &v["envelope"], db::now())?;
+    Ok(Json(json!({"ok": true})))
+}
+
+// ---------- files ----------
+
+#[derive(Deserialize)]
+struct UploadQ {
+    name: String,
+}
+
+async fn upload(State(s): S, h: HeaderMap, Query(q): Query<UploadQ>, body: Body) -> R {
+    let u = s.auth(&h)?;
+    let name: String = q.name.chars().filter(|c| !"/\\:*?\"<>|".contains(*c) && !c.is_control()).take(120).collect();
+    let name = if name.trim().is_empty() { "file".to_string() } else { name };
+    let id = db::random_token(16);
+    let path = s.cfg.data_dir.join("files").join(&id);
+    let mut f = tokio::fs::File::create(&path).await.map_err(|e| ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let mut size: u64 = 0;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(e) => {
+                drop(f);
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(bad(&format!("upload interrupted: {e}")));
+            }
+        };
+        size += chunk.len() as u64;
+        if size > s.cfg.max_upload {
+            drop(f);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(ApiErr(StatusCode::PAYLOAD_TOO_LARGE, format!("files on this host can be up to {} MB", s.cfg.max_upload / 1_048_576)));
+        }
+        f.write_all(&chunk).await.map_err(|e| ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    f.flush().await.ok();
+    s.db.lock().unwrap().execute("INSERT INTO files(id, owner_id, name, size, created) VALUES(?1,?2,?3,?4,?5)", params![id, u.id, name, size as i64, db::now()]).map_err(dberr)?;
+    let url = format!("{}/files/{}/{}", host_url(&s.cfg.host), id, urlencode(&name));
+    Ok(Json(json!({"id": id, "name": name, "size": size, "url": url, "path": format!("/files/{id}/{}", urlencode(&name))})))
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Files are reached by their unguessable 128-bit link (and end-to-end encrypted ones are
+/// useless without the key in the sealed message). Supports byte ranges for video seeking.
+async fn download(State(s): S, Path((id, _name)): Path<(String, String)>, h: HeaderMap) -> Result<Response, ApiErr> {
+    if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(not_found());
+    }
+    let (name, size): (String, i64) = s.db.lock().unwrap().query_row("SELECT name, size FROM files WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let path = s.cfg.data_dir.join("files").join(&id);
+    let mut file = tokio::fs::File::open(&path).await.map_err(|_| not_found())?;
+    let mime = mime_guess::from_path(&name).first_or_octet_stream().to_string();
+    let size = size as u64;
+    let range = h.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
+        let (a, b) = r.split_once('-')?;
+        let start: u64 = a.parse().ok()?;
+        let end: u64 = if b.is_empty() { size.saturating_sub(1) } else { b.parse().ok()? };
+        (start <= end && end < size).then_some((start, end))
+    });
+    let disp = format!("inline; filename=\"{}\"", name.replace('"', ""));
+    if let Some((start, end)) = range {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        file.seek(std::io::SeekFrom::Start(start)).await.map_err(|_| not_found())?;
+        let len = end - start + 1;
+        let stream = tokio_util::io::ReaderStream::new(file.take(len));
+        return Ok(Response::builder()
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CONTENT_LENGTH, len)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_DISPOSITION, disp)
+            .body(Body::from_stream(stream))
+            .unwrap());
+    }
+    let stream = tokio_util::io::ReaderStream::new(file);
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CONTENT_LENGTH, size)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_DISPOSITION, disp)
+        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .body(Body::from_stream(stream))
+        .unwrap())
+}
+
+// ---------- live events, voice and signalling ----------
+
+#[derive(Deserialize)]
+struct WsQ {
+    token: String,
+}
+
+async fn ws(State(s): S, Query(q): Query<WsQ>, up: WebSocketUpgrade) -> Result<Response, ApiErr> {
+    let user = db::user_by_token(&s.db.lock().unwrap(), &q.token).ok_or(ApiErr(StatusCode::UNAUTHORIZED, "please sign in again".into()))?;
+    Ok(up.max_message_size(256 * 1024).on_upgrade(move |socket| client(s, user, socket)))
+}
+
+async fn client(s: Arc<AppState>, user: User, socket: WebSocket) {
+    let conn = s.next_conn.fetch_add(1, Ordering::Relaxed);
+    let (tx, mut rx) = unbounded_channel::<String>();
+    let was_online = s.online(user.id);
+    s.clients.lock().unwrap().entry(user.id).or_default().push((conn, tx.clone()));
+    if !was_online {
+        let n = s.neighbours(user.id);
+        s.push(&n, &json!({"t": "presence", "user": user.id, "online": true}));
+    }
+    let _ = tx.send(json!({"t": "hello", "conn": conn}).to_string());
+    let (mut sink, mut stream) = socket.split();
+    let writer = tokio::spawn(async move {
+        let mut ping = tokio::time::interval(std::time::Duration::from_secs(25));
+        loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some(m) => if sink.send(Message::Text(m.into())).await.is_err() { break },
+                    None => break,
+                },
+                _ = ping.tick() => if sink.send(Message::Ping(Vec::new().into())).await.is_err() { break },
+            }
+        }
+    });
+    while let Some(Ok(msg)) = stream.next().await {
+        let Message::Text(text) = msg else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        handle_client_event(&s, &user, conn, v);
+    }
+    writer.abort();
+    s.leave_voice(user.id, conn);
+    {
+        let mut clients = s.clients.lock().unwrap();
+        if let Some(l) = clients.get_mut(&user.id) {
+            l.retain(|(c, _)| *c != conn);
+            if l.is_empty() {
+                clients.remove(&user.id);
+            }
+        }
+    }
+    if !s.online(user.id) {
+        let n = s.neighbours(user.id);
+        s.push(&n, &json!({"t": "presence", "user": user.id, "online": false}));
+    }
+}
+
+fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
+    match v["t"].as_str().unwrap_or("") {
+        "voice_join" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            if !s.may_join_room(&room, user.id) {
+                return;
+            }
+            s.leave_voice(user.id, conn);
+            let others: Vec<VoiceUser> = s.voice.lock().unwrap().get(&room).cloned().unwrap_or_default();
+            s.voice.lock().unwrap().entry(room.clone()).or_default().push(VoiceUser {
+                user_id: user.id,
+                conn,
+                name: user.name.clone(),
+                display: user.display.clone(),
+                muted: v["muted"].as_bool().unwrap_or(false),
+                deafened: v["deafened"].as_bool().unwrap_or(false),
+                sharing: false,
+            });
+            // The newcomer calls everyone already there.
+            s.push_conn(user.id, conn, &json!({"t": "voice_joined", "room": room, "peers": others}));
+            s.broadcast_room(&room);
+            if let Some(conv) = room.strip_prefix("conv:") {
+                if others.is_empty() {
+                    let audience: Vec<i64> = s.room_audience(&room).into_iter().filter(|u| *u != user.id).collect();
+                    s.push(&audience, &json!({"t": "ring", "conv": conv, "from": user.json()}));
+                }
+            }
+        }
+        "voice_leave" => s.leave_voice(user.id, conn),
+        "voice_state" => {
+            let mut rooms = vec![];
+            {
+                let mut voice = s.voice.lock().unwrap();
+                for (room, list) in voice.iter_mut() {
+                    for u in list.iter_mut().filter(|u| u.user_id == user.id && u.conn == conn) {
+                        u.muted = v["muted"].as_bool().unwrap_or(u.muted);
+                        u.deafened = v["deafened"].as_bool().unwrap_or(u.deafened);
+                        u.sharing = v["sharing"].as_bool().unwrap_or(u.sharing);
+                        rooms.push(room.clone());
+                    }
+                }
+            }
+            for r in rooms {
+                s.broadcast_room(&r);
+            }
+        }
+        // WebRTC offers/answers/candidates, passed between two people in the same call.
+        "rtc" => {
+            let (to, to_conn) = (v["to"].as_i64().unwrap_or(0), v["to_conn"].as_u64().unwrap_or(0));
+            let together = {
+                let voice = s.voice.lock().unwrap();
+                voice.values().any(|l| l.iter().any(|u| u.user_id == user.id && u.conn == conn) && l.iter().any(|u| u.user_id == to && u.conn == to_conn))
+            };
+            if together {
+                s.push_conn(to, to_conn, &json!({"t": "rtc", "from": user.id, "from_conn": conn, "data": v["data"]}));
+            }
+        }
+        "typing" => {
+            if let Some(ch) = v["channel"].as_i64() {
+                let members = {
+                    let c = s.db.lock().unwrap();
+                    match db::channel_space(&c, ch) {
+                        Some((sp, _)) if db::role(&c, sp, user.id).is_some() => db::space_members(&c, sp),
+                        _ => vec![],
+                    }
+                };
+                let others: Vec<i64> = members.into_iter().filter(|m| *m != user.id).collect();
+                s.push(&others, &json!({"t": "typing", "channel": ch, "user": user.json()}));
+            }
+        }
+        _ => {}
+    }
+}

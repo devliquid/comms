@@ -1,0 +1,1235 @@
+// comms client. Plain JavaScript; talks to one or more comms hosts at once.
+'use strict';
+
+// ---------- small helpers ----------
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = {
+  get: (k, d) => { try { const v = localStorage.getItem('comms.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: (k, v) => localStorage.setItem('comms.' + k, JSON.stringify(v)),
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function hue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+function avatar(name, cls = '', extra = '') {
+  const n = String(name || '?');
+  const letters = n.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase() || '?';
+  return `<div class="avatar ${cls}" style="background:hsl(${hue(n)} 45% 42%)" ${extra}>${esc(letters)}</div>`;
+}
+function fmtTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+function fmtDay(ms) {
+  const d = new Date(ms), t = new Date();
+  if (d.toDateString() === t.toDateString()) return 'Today';
+  const y = new Date(t); y.setDate(t.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+function fmtSize(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB'; return (n / 1073741824).toFixed(2) + ' GB'; }
+function toast(text, bad, actions) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (bad ? ' bad' : '');
+  t.innerHTML = esc(text);
+  if (actions) {
+    const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
+    for (const [label, fn] of actions) { const b = document.createElement('button'); b.textContent = label; b.className = 'primary'; b.onclick = () => { t.remove(); fn(); }; row.appendChild(b); }
+    t.appendChild(row);
+  }
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), actions ? 30000 : 5000);
+}
+function hostUrl(host) {
+  if (/^https?:\/\//i.test(host)) return host.replace(/\/+$/, '');
+  const bare = host.replace(/:\d+$/, '');
+  const local = bare === 'localhost' || /^[\d.]+$/.test(bare) || bare.includes(':') || bare.endsWith('.local');
+  return (local ? 'http://' : 'https://') + host.replace(/\/+$/, '');
+}
+
+// ---------- markdown (a small, safe subset) ----------
+function md(text, opts = {}) {
+  const slots = [];
+  const keep = (html) => { slots.push(html); return '\u0000' + (slots.length - 1) + '\u0000'; };
+  let s = String(text || '');
+  s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => keep('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>'));
+  s = s.replace(/`([^`\n]+)`/g, (m, code) => keep('<code>' + esc(code) + '</code>'));
+  s = esc(s);
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => keep(`<a href="${url}" data-ext target="_blank" rel="noopener noreferrer">${label}</a>`));
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (m, pre, url) => pre + keep(`<a href="${url}" data-ext target="_blank" rel="noopener noreferrer">${url}</a>`));
+  if (opts.wiki) s = s.replace(/\[\[([a-z0-9-]+)(?:\|([^\]]+))?\]\]/gi, (m, slug, label) => keep(`<a href="#" data-wiki="${slug.toLowerCase()}">${label || slug}</a>`));
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, '$1<i>$2</i>').replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
+  s = s.replace(/(^|\s)@([a-z0-9_.-]{2,32}(?:@[a-z0-9.:-]+)?)/gi, (m, pre, n) => pre + `<span class="mention">@${n}</span>`);
+  if (opts.wiki) {
+    const out = []; let list = null, para = [];
+    const flushP = () => { if (para.length) { out.push('<p>' + para.join('<br>') + '</p>'); para = []; } };
+    const flushL = () => { if (list) { out.push(list.tag === 'ol' ? '<ol>' + list.items.join('') + '</ol>' : '<ul>' + list.items.join('') + '</ul>'); list = null; } };
+    for (const line of s.split('\n')) {
+      let m;
+      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { flushP(); flushL(); out.push(`<h${m[1].length}>${m[2]}</h${m[1].length}>`); }
+      else if ((m = line.match(/^\s*[-*]\s+(.*)$/))) { flushP(); if (!list || list.tag !== 'ul') { flushL(); list = { tag: 'ul', items: [] }; } list.items.push('<li>' + m[1] + '</li>'); }
+      else if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushP(); if (!list || list.tag !== 'ol') { flushL(); list = { tag: 'ol', items: [] }; } list.items.push('<li>' + m[1] + '</li>'); }
+      else if ((m = line.match(/^&gt;\s?(.*)$/))) { flushP(); flushL(); out.push('<blockquote>' + m[1] + '</blockquote>'); }
+      else if (/^\s*(---|\*\*\*)\s*$/.test(line)) { flushP(); flushL(); out.push('<hr>'); }
+      else if (!line.trim()) { flushP(); flushL(); }
+      else { flushL(); para.push(line); }
+    }
+    flushP(); flushL();
+    s = out.join('');
+  } else {
+    s = s.replace(/^&gt;\s?(.*)$/gm, '<blockquote>$1</blockquote>').replace(/<\/blockquote>\n/g, '</blockquote>');
+  }
+  return s.replace(/\u0000(\d+)\u0000/g, (m, i) => slots[+i]);
+}
+
+// ---------- local app (desktop) ----------
+const Local = { app: false, info: null };
+async function localInfo() {
+  try { const r = await fetch('/local/info'); if (r.ok) { Local.info = await r.json(); Local.app = true; } } catch (e) {}
+  return Local.info;
+}
+async function localPost(path, body) { const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); return r.json(); }
+
+// ---------- accounts (one per host) ----------
+const known = store.get('known', {}); // addr -> public key first seen (trust on first use)
+class Account {
+  constructor(saved) {
+    Object.assign(this, saved);
+    this.state = null; this.ws = null; this.conn = 0; this.info = {};
+    this.msgs = new Map(); this.threads = new Map(); this.dms = new Map(); this.plain = new Map();
+    this.unread = new Set(); this.online = new Set(); this.typing = new Map(); this.keys = new Map();
+    this.wiki = new Map(); this.backoff = 1000; this.signedOut = false;
+  }
+  save() { return { url: this.url, host: this.host, token: this.token, name: this.name, addr: this.addr, priv: this.priv, pub: this.pub }; }
+  async api(method, path, body) {
+    const r = await fetch(this.url + path, { method, headers: { Authorization: 'Bearer ' + this.token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let v = {}; try { v = await r.json(); } catch (e) {}
+    if (r.status === 401) { this.signedOut = true; render(); }
+    if (!r.ok) throw new Error(v.error || r.statusText);
+    return v;
+  }
+  async start() {
+    try { this.info = await (await fetch(this.url + '/api/info')).json(); } catch (e) { this.info = {}; }
+    await this.load();
+    this.connect();
+  }
+  async load() {
+    try {
+      this.state = await this.api('GET', '/api/state');
+      this.online = new Set(this.state.online);
+      this.offline = false;
+    } catch (e) { this.offline = true; this.error = e.message; }
+    render();
+  }
+  connect() {
+    const ws = new WebSocket(this.url.replace(/^http/, 'ws') + '/api/ws?token=' + encodeURIComponent(this.token));
+    this.ws = ws;
+    ws.onopen = () => { this.backoff = 1000; if (this.wasDown) { this.wasDown = false; this.msgs.clear(); this.load(); } };
+    ws.onmessage = (e) => { try { onEvent(this, JSON.parse(e.data)); } catch (err) { console.error(err); } };
+    ws.onclose = () => {
+      if (this.closed || this.signedOut) return;
+      this.wasDown = true; this.offline = true;
+      if (Voice.call && Voice.call.acc === this) { Voice.call.leave(); Voice.call = null; toast('Lost the connection to ' + this.host + '; the call ended.', true); }
+      render();
+      setTimeout(() => this.connect(), this.backoff);
+      this.backoff = Math.min(this.backoff * 2, 30000);
+    };
+  }
+  send(obj) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj)); }
+  close() { this.closed = true; if (this.ws) this.ws.close(); }
+  space(id) { return this.state?.spaces.find((s) => s.id === id); }
+  conv(id) { return this.state?.convs.find((c) => c.id === id); }
+  // Public key of an address, with a warning when it changed since first seen.
+  async pubOf(addr) {
+    if (addr === this.addr) return this.pub;
+    if (this.keys.has(addr)) return this.keys.get(addr);
+    const v = await this.api('GET', '/api/lookup?addr=' + encodeURIComponent(addr));
+    this.keys.set(addr, v.identity_pub);
+    if (!known[addr]) { known[addr] = v.identity_pub; store.set('known', known); }
+    return v.identity_pub;
+  }
+  keyChanged(addr) { return this.keys.has(addr) && known[addr] && known[addr] !== this.keys.get(addr); }
+}
+
+let accounts = (store.get('accounts', [])).map((a) => new Account(a));
+function saveAccounts() { store.set('accounts', accounts.map((a) => a.save())); }
+
+// ---------- what is on screen ----------
+const view = store.get('view', { acc: 0, kind: 'home' });
+let adding = accounts.length === 0;
+function go(patch) {
+  Object.assign(view, patch);
+  if (patch.kind || patch.channelId !== undefined || patch.convId !== undefined) view.thread = null;
+  store.set('view', { acc: view.acc, kind: view.kind, spaceId: view.spaceId, channelId: view.channelId, convId: view.convId, tab: view.tab, wikiSlug: view.wikiSlug });
+  render();
+  afterNavigate();
+}
+const curAcc = () => accounts[view.acc] || accounts[0];
+
+// ---------- events from hosts ----------
+function onEvent(acc, ev) {
+  const st = acc.state;
+  switch (ev.t) {
+    case 'hello': acc.conn = ev.conn; acc.offline = false; render(); break;
+    case 'message': {
+      const m = ev.message;
+      if (m.thread_root) { const t = acc.threads.get(m.thread_root); if (t && !t.some((x) => x.id === m.id)) t.push(m); }
+      else { const list = acc.msgs.get(m.channel_id); if (list && !list.some((x) => x.id === m.id)) list.push(m); }
+      const open = acc === curAcc() && view.kind === 'space' && view.channelId === m.channel_id && !document.hidden;
+      if (!open && !m.thread_root && m.author.id !== st.user.id) acc.unread.add('ch:' + m.channel_id);
+      acc.typing.delete(m.channel_id + ':' + m.author.id);
+      if (m.author.id !== st.user.id && mentions(acc, m.body)) notify(acc, m.author.display + ' mentioned you', m.body);
+      refreshMain(); renderSide(); renderRail();
+      break;
+    }
+    case 'message_changed': {
+      const m = ev.message;
+      for (const list of [acc.msgs.get(m.channel_id), m.thread_root ? acc.threads.get(m.thread_root) : acc.threads.get(m.id)]) {
+        if (!list) continue; const i = list.findIndex((x) => x.id === m.id); if (i >= 0) list[i] = m;
+      }
+      refreshMain();
+      break;
+    }
+    case 'message_deleted': {
+      const list = acc.msgs.get(ev.channel_id); if (list) acc.msgs.set(ev.channel_id, list.filter((x) => x.id !== ev.id));
+      if (ev.thread_root) { const t = acc.threads.get(ev.thread_root); if (t) acc.threads.set(ev.thread_root, t.filter((x) => x.id !== ev.id)); }
+      if (view.thread === ev.id) view.thread = null;
+      refreshMain();
+      break;
+    }
+    case 'space_changed': acc.api('GET', '/api/spaces/' + ev.space).then((sp) => {
+      const i = st.spaces.findIndex((s) => s.id === sp.id); if (i >= 0) st.spaces[i] = sp; else st.spaces.push(sp);
+      render();
+    }).catch(() => {}); break;
+    case 'space_removed':
+      st.spaces = st.spaces.filter((s) => s.id !== ev.space);
+      if (acc === curAcc() && view.spaceId === ev.space) go({ kind: 'home' }); else render();
+      break;
+    case 'wiki_changed': acc.wiki.delete(ev.space); if (acc === curAcc() && view.spaceId === ev.space && view.tab === 'wiki') loadWiki(acc, ev.space); break;
+    case 'conv': if (!acc.conv(ev.conv.id)) st.convs.push(ev.conv); render(); break;
+    case 'dm': {
+      const m = ev.message;
+      if (ev.conv) { const i = st.convs.findIndex((c) => c.id === m.conv); if (i >= 0) st.convs[i] = Object.assign(st.convs[i], ev.conv, { last_read: st.convs[i].last_read }); else st.convs.push(ev.conv); }
+      const list = acc.dms.get(m.conv); if (list && !list.some((x) => x.id === m.id)) list.push(m);
+      const c = acc.conv(m.conv);
+      const open = acc === curAcc() && view.kind === 'home' && view.convId === m.conv && !document.hidden;
+      if (m.sender === acc.addr || open) { c.last_read = m.seq; if (open) acc.api('POST', `/api/convs/${m.conv}/read`, { seq: m.seq }).catch(() => {}); }
+      else openDm(acc, m).then((p) => notify(acc, 'Message from ' + m.sender.split('@')[0], p.text || 'sent a file'));
+      refreshMain(); renderSide(); renderRail();
+      break;
+    }
+    case 'presence': if (ev.online) acc.online.add(ev.user); else acc.online.delete(ev.user); renderSide(); renderMembers(); break;
+    case 'typing': {
+      const k = ev.channel + ':' + ev.user.id;
+      acc.typing.set(k, { name: ev.user.display, until: Date.now() + 6000, channel: ev.channel });
+      renderTyping(); setTimeout(renderTyping, 6100);
+      break;
+    }
+    case 'voice':
+      st.voice[ev.room] = ev.users;
+      if (!ev.users.length) delete st.voice[ev.room];
+      if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRoom(ev.users);
+      renderSide(); renderStage();
+      break;
+    case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers); break;
+    case 'rtc': if (Voice.call && Voice.call.acc === acc) Voice.call.onSignal(ev.from, ev.from_conn, ev.data); break;
+    case 'ring': {
+      const c = acc.conv(ev.conv);
+      if (Voice.call) break;
+      notify(acc, ev.from.display + ' is calling', 'Open comms to answer');
+      toast(ev.from.display + ' is calling' + (c && c.title ? ' in ' + c.title : ''), false, [['Join call', () => { go({ acc: accounts.indexOf(acc), kind: 'home', convId: ev.conv }); joinCall(acc, 'conv:' + ev.conv, convTitle(acc, c)); }]]);
+      break;
+    }
+  }
+}
+
+function mentions(acc, body) { return new RegExp('(^|\\s)@(' + acc.name + '|' + acc.addr.replace(/[.]/g, '\\.') + '|everyone)\\b', 'i').test(body || ''); }
+function notify(acc, title, body) {
+  if (!document.hidden && document.hasFocus()) return;
+  if (store.get('notify', true) && 'Notification' in window) {
+    if (Notification.permission === 'granted') new Notification(title, { body: String(body).slice(0, 140), icon: 'icon.svg', silent: false });
+    else if (Notification.permission === 'default') Notification.requestPermission();
+  }
+}
+
+// ---------- rendering ----------
+function render() {
+  const root = $('#root');
+  if (adding || !accounts.length) { renderAuth(root); return; }
+  if (!root.querySelector('.app')) {
+    root.innerHTML = `<div class="app"><nav class="rail"></nav><aside class="side"></aside><main class="main"></main><div id="right"></div></div>`;
+  }
+  renderRail(); renderSide(); renderMain();
+}
+
+function renderRail() {
+  const rail = $('.rail'); if (!rail) return;
+  let dmUnread = 0;
+  for (const a of accounts) for (const c of a.state?.convs || []) if (c.last_seq > c.last_read) dmUnread++;
+  let h = `<div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
+  accounts.forEach((a, i) => {
+    if (accounts.length > 1 || a.offline || a.signedOut) h += `<div class="host-label" title="${esc(a.host)}">${a.signedOut ? '⚠ ' : a.offline ? '○ ' : ''}${esc(a.info.name && a.info.name !== 'comms' ? a.info.name : a.host)}</div>`;
+    for (const sp of a.state?.spaces || []) {
+      const on = view.kind === 'space' && view.acc === i && view.spaceId === sp.id;
+      const un = sp.channels.some((c) => a.unread.has('ch:' + c.id));
+      h += `<div class="tile ${on ? 'on' : ''}" data-act="space" data-acc="${i}" data-id="${sp.id}" title="${esc(sp.name)} (${esc(a.host)})">${esc(initials(sp.name))}${un && !on ? '<span class="badge" style="padding:0;min-width:8px;height:8px;background:var(--text)"></span>' : ''}</div>`;
+    }
+  });
+  h += `<div class="tile add" data-act="new-space" title="Create or join a space">+</div>`;
+  h += `<div style="flex:1"></div><div class="tile" data-act="add-account" title="Sign in to another host">⇄</div><div class="tile" data-act="settings" title="Settings">⚙</div>`;
+  rail.innerHTML = h;
+}
+const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || '?';
+
+function channelTree(sp) {
+  const kids = new Map();
+  for (const c of sp.channels) { const k = c.parent_id || 0; if (!kids.has(k)) kids.set(k, []); kids.get(k).push(c); }
+  return kids;
+}
+
+function renderSide() {
+  const side = $('.side'); if (!side) return;
+  const acc = curAcc();
+  let h = '';
+  if (view.kind === 'home') {
+    h += `<div class="side-head"><span class="title">Conversations</span><button class="icon" data-act="new-conv" title="New conversation">＋</button></div><div class="list">`;
+    const all = [];
+    accounts.forEach((a, i) => (a.state?.convs || []).forEach((c) => all.push({ a, i, c })));
+    all.sort((x, y) => y.c.last_at - x.c.last_at);
+    if (!all.length) h += `<div class="dim small" style="padding:12px">No conversations yet. Start one with ＋. Everything in conversations is end-to-end encrypted.</div>`;
+    for (const { a, i, c } of all) {
+      const on = view.acc === i && view.convId === c.id;
+      const title = convTitle(a, c);
+      const live = a.state.voice['conv:' + c.id];
+      h += `<div class="ch ${on ? 'on' : ''} ${c.last_seq > c.last_read ? 'unread' : ''}" data-act="conv" data-acc="${i}" data-id="${c.id}">${avatar(title, 'sm')}<span class="name">${esc(title)}${accounts.length > 1 ? ` <span class="faint small">· ${esc(a.host)}</span>` : ''}</span>${live ? '<span title="Call in progress">🔊</span>' : ''}</div>`;
+    }
+    h += '</div>';
+  } else {
+    const sp = acc.space(view.spaceId);
+    if (!sp) { view.kind = 'home'; return renderSide(); }
+    const admin = sp.role !== 'member';
+    const tab = view.tab || 'channels';
+    h += `<div class="side-head"><span class="title">${esc(sp.name)}</span><button class="icon" data-act="space-menu" title="Space menu">▾</button></div>
+      <div class="subtabs"><button class="${tab === 'channels' ? 'on' : ''}" data-act="tab" data-tab="channels">Channels</button><button class="${tab === 'wiki' ? 'on' : ''}" data-act="tab" data-tab="wiki">Wiki</button></div><div class="list">`;
+    if (tab === 'channels') {
+      const kids = channelTree(sp);
+      const closed = store.get('closed', {});
+      const draw = (parent, depth) => {
+        let out = '';
+        for (const c of kids.get(parent) || []) {
+          const has = kids.has(c.id);
+          const isClosed = closed[acc.host + ':' + c.id];
+          const caret = has ? `<span class="caret ${isClosed ? 'closed' : ''}" data-act="toggle" data-id="${c.id}">▼</span>` : '';
+          const acts = admin ? `<span class="acts"><button class="icon" data-act="add-sub" data-id="${c.id}" title="Add a channel inside">＋</button><button class="icon" data-act="edit-ch" data-id="${c.id}" title="Edit">⚙</button></span>` : '';
+          if (c.kind === 'category') {
+            out += `<div class="ch cat" data-act="toggle" data-id="${c.id}">${caret || '<span class="caret"></span>'}<span class="name">${esc(c.name)}</span>${acts}</div>`;
+          } else {
+            const on = view.channelId === c.id;
+            const ico = c.kind === 'voice' ? '🔊' : '#';
+            out += `<div class="ch ${on ? 'on' : ''} ${acc.unread.has('ch:' + c.id) ? 'unread' : ''}" data-act="${c.kind === 'voice' ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${acts}</div>`;
+            if (c.kind === 'voice') {
+              const users = acc.state.voice['ch:' + c.id] || [];
+              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}">${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted ? '🎙̸' : ''}</div>`).join('')}</div>`;
+            }
+          }
+          if (has && !isClosed) out += `<div class="${c.kind === 'category' ? '' : 'children'}">${draw(c.id, depth + 1)}</div>`;
+        }
+        return out;
+      };
+      h += draw(0, 0);
+      if (admin) h += `<div class="ch" data-act="add-sub" data-id="" style="margin-top:10px"><span class="ico">＋</span><span class="name">New channel</span></div>`;
+    } else {
+      const pages = acc.wiki.get(sp.id);
+      if (!pages) { h += '<div class="dim small" style="padding:10px">Loading…</div>'; loadWiki(acc, sp.id); }
+      else {
+        for (const p of pages) h += `<div class="ch ${view.wikiSlug === p.slug ? 'on' : ''}" data-act="wiki-page" data-slug="${esc(p.slug)}"><span class="ico">📄</span><span class="name">${esc(p.title)}</span></div>`;
+        if (admin) h += `<div class="ch" data-act="wiki-new" style="margin-top:8px"><span class="ico">＋</span><span class="name">New page</span></div>`;
+      }
+    }
+    h += '</div>';
+  }
+  h += meBar(acc);
+  side.innerHTML = h;
+}
+
+function meBar(acc) {
+  const c = Voice.call;
+  let h = '<div class="me-bar">';
+  if (c) {
+    const peers = [...c.peers.values()];
+    const bad = peers.some((p) => ['failed', 'disconnected'].includes(p.pc.connectionState));
+    const connecting = peers.some((p) => ['new', 'connecting'].includes(p.pc.connectionState));
+    h += `<div class="voice-box"><div class="row"><div class="grow"><div class="status ${bad || connecting ? 'warn' : ''}">${bad ? 'Connection trouble' : connecting ? 'Connecting…' : 'Voice connected'}</div><div class="small dim" style="cursor:pointer" data-act="show-stage">${esc(c.label)}</div></div>
+      <button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button><button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : ''}</div>`;
+  }
+  const u = acc.state?.user;
+  h += `<div class="who">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`)}<div class="grow"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${esc(acc.addr)}</div></div>
+    <button class="icon ${c && c.muted ? 'red' : ''}" data-act="mute" title="${c && c.muted ? 'Unmute' : 'Mute'}">${c && c.muted ? '🎙̸' : '🎙'}</button><button class="icon ${c && c.deafened ? 'red' : ''}" data-act="deafen" title="Deafen">${c && c.deafened ? '🔇' : '🎧'}</button></div></div>`;
+  return h;
+}
+
+function convTitle(acc, c) {
+  if (!c) return '';
+  if (c.title) return c.title;
+  const others = c.members.filter((m) => m !== acc.addr).map((m) => (m.endsWith('@' + acc.host) ? m.split('@')[0] : m));
+  return others.join(', ') || 'Just you';
+}
+
+// The main area keeps the composer's text and the scroll position across redraws.
+function renderMain() {
+  const main = $('.main'); if (!main) return;
+  const acc = curAcc();
+  const drafts = {};
+  $$('textarea[data-draft]').forEach((t) => (drafts[t.dataset.draft] = { v: t.value, f: document.activeElement === t, s: t.selectionStart }));
+  if (acc.signedOut) { main.innerHTML = `<div class="empty"><h2>Signed out of ${esc(acc.host)}</h2><p>Sign in again to keep using it.</p><button class="primary" data-act="reauth">Sign in</button> <button data-act="remove-acc">Remove this host</button></div>`; $('#right').innerHTML = ''; return; }
+  if (!acc.state) { main.innerHTML = `<div class="empty"><h2>${acc.offline ? 'Cannot reach ' + esc(acc.host) : 'Loading…'}</h2><p class="dim">${esc(acc.error || '')}</p></div>`; return; }
+  let h = '';
+  if (view.stage && Voice.call) {
+    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic">Calls go straight between you (end-to-end encrypted)</span><button class="ghost" data-act="hide-stage">Back to chat</button></div><div class="stage"></div>${callBar()}`;
+    main.innerHTML = h; renderStage(); $('#right').innerHTML = ''; return;
+  }
+  if (view.kind === 'home') {
+    const c = acc.conv(view.convId);
+    if (!c) { main.innerHTML = `<div class="empty"><h2>Private conversations</h2><p>Messages, files and calls here are end-to-end encrypted: only the people in the conversation can read them, not the host. You can talk to people on other hosts too, by their address (like <span class="mono">name@host</span>).</p><button class="primary" data-act="new-conv">Start a conversation</button></div>`; $('#right').innerHTML = ''; return; }
+    const title = convTitle(acc, c);
+    const live = acc.state.voice['conv:' + c.id];
+    h = `<div class="main-head">${avatar(title, 'sm')}<span class="title">${esc(title)}</span><span class="lock" data-act="safety" title="Check the safety numbers">🔒 End-to-end encrypted</span><span class="grow"></span>
+      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
+      <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message ' + title)}`;
+  } else {
+    const sp = acc.space(view.spaceId);
+    if (!sp) return;
+    if ((view.tab || 'channels') === 'wiki') { renderWiki(main, acc, sp); return; }
+    const ch = sp.channels.find((c) => c.id === view.channelId && c.kind === 'text');
+    if (!ch) {
+      const first = sp.channels.find((c) => c.kind === 'text');
+      if (first) { view.channelId = first.id; return renderMain(); }
+      main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
+    }
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${store.get('members', true) ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+      <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message #' + ch.name)}`;
+  }
+  main.innerHTML = h;
+  for (const [k, d] of Object.entries(drafts)) { const t = $(`textarea[data-draft="${k}"]`); if (t) { t.value = d.v; autoGrow(t); if (d.f) { t.focus(); t.selectionStart = t.selectionEnd = d.s; } } }
+  renderMessages(); renderTyping(); renderRight();
+}
+
+function composer(id, placeholder) {
+  const files = pending[id] || [];
+  return `<div class="composer" data-composer="${id}">${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
+    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea><button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+}
+const pending = {};
+
+function refreshMain() { renderMessages(); renderRight(); }
+
+function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; }
+
+async function renderMessages() {
+  const box = $('#msgs'); if (!box) return;
+  const acc = curAcc();
+  const stick = nearBottom(box) || !box.dataset.ready;
+  let list, html = '';
+  if (view.kind === 'home') {
+    list = acc.dms.get(view.convId);
+    if (!list) { box.innerHTML = '<div class="empty">Loading…</div>'; return; }
+    const shown = [];
+    for (const m of list) {
+      const p = await openDm(acc, m);
+      shown.push({ id: m.id, created: m.created, author: { id: m.sender, display: m.sender === acc.addr ? (acc.state.user.display) : m.sender.endsWith('@' + acc.host) ? m.sender.split('@')[0] : m.sender }, body: p.text || '', files: p.files || [], error: p.error, e2e: true, sender: m.sender });
+    }
+    if ($('#msgs') !== box) return;
+    html = drawMessages(acc, shown, { e2e: true });
+  } else {
+    list = acc.msgs.get(view.channelId);
+    if (!list) { box.innerHTML = '<div class="empty">Loading…</div>'; return; }
+    html = drawMessages(acc, list, {});
+  }
+  if (!list.length) html = `<div class="empty"><p>${view.kind === 'home' ? 'Say hello. Only the people here can read it.' : 'This is the start of the channel.'}</p></div>`;
+  box.innerHTML = html;
+  box.dataset.ready = '1';
+  hydrateMedia(box, acc);
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+
+function drawMessages(acc, list, opts) {
+  let html = '', prev = null;
+  const me = acc.state.user.id;
+  const sp = view.kind === 'space' ? acc.space(view.spaceId) : null;
+  const admin = sp && sp.role !== 'member';
+  for (const m of list) {
+    const day = fmtDay(m.created);
+    if (!prev || fmtDay(prev.created) !== day) html += `<div class="day">${day}</div>`;
+    const follow = prev && prev.author.id === m.author.id && m.created - prev.created < 5 * 60000 && fmtDay(prev.created) === day && !opts.thread;
+    const mine = opts.e2e ? m.sender === acc.addr : m.author.id === me;
+    const tools = [];
+    if (!opts.e2e && !opts.thread && !m.thread_root) tools.push(`<button class="icon" data-act="thread" data-id="${m.id}" title="Reply in a thread">💬</button>`);
+    if (!opts.e2e && mine) tools.push(`<button class="icon" data-act="edit-msg" data-id="${m.id}" title="Edit">✎</button>`);
+    if (!opts.e2e && (mine || admin)) tools.push(`<button class="icon" data-act="del-msg" data-id="${m.id}" title="Delete">🗑</button>`);
+    tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
+    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''}" data-mid="${m.id}">${avatar(m.author.display)}<div class="grow">
+      ${follow ? '' : `<div class="head"><span class="author">${esc(m.author.display)}</span><span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span></div>`}
+      ${m.error ? `<div class="body err">${esc(m.error)}</div>` : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
+      ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
+      ${m.replies ? `<div class="thread-chip" data-act="thread" data-id="${m.id}">💬 ${m.replies} ${m.replies === 1 ? 'reply' : 'replies'} <span class="faint">· ${fmtTime(m.last_reply)}</span></div>` : ''}
+      </div><div class="tools">${tools.join('')}</div></div>`;
+    prev = m;
+  }
+  return html;
+}
+
+function fileHtml(f, e2e, mid, i) {
+  const type = f.type || '';
+  const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
+  const src = e2e ? '' : `src="${esc(f.url)}"`;
+  if (type.startsWith('image/') && f.size < 30 * 1048576) return `<img class="media" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}" data-name="${esc(f.name)}" alt="${esc(f.name)}" data-act="open-media">`;
+  if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<video class="media" controls preload="metadata" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}"></video>`;
+  if (type.startsWith('audio/') && !e2e) return `<audio controls preload="none" src="${esc(f.url)}" style="margin-top:6px;display:block"></audio>`;
+  return `<div class="file"><span class="fi">📄</span><div class="grow"><div style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div><div class="small faint">${fmtSize(f.size)}${e2e ? ' · encrypted' : ''}</div></div><button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(type)}" ${enc}>Download</button></div>`;
+}
+
+// Encrypted pictures and videos are fetched and opened in the client.
+const blobCache = new Map();
+async function decryptedBlob(url, key, iv, type) {
+  if (blobCache.has(url)) return blobCache.get(url);
+  const p = (async () => {
+    const r = await fetch(url); if (!r.ok) throw new Error('download failed');
+    const plain = await CX.decryptFile(await r.arrayBuffer(), key, iv);
+    return URL.createObjectURL(new Blob([plain], { type: type || 'application/octet-stream' }));
+  })();
+  blobCache.set(url, p);
+  p.catch(() => blobCache.delete(url));
+  return p;
+}
+function hydrateMedia(box) {
+  for (const el of $$('[data-key]', box)) {
+    if (el.tagName === 'BUTTON' || el.src) continue;
+    decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, el.dataset.type).then((u) => { el.src = u; }).catch(() => { el.replaceWith(Object.assign(document.createElement('div'), { className: 'small faint', textContent: 'Could not open this file.' })); });
+  }
+}
+
+async function openDm(acc, m) {
+  if (acc.plain.has(m.id)) return acc.plain.get(m.id);
+  let res;
+  try {
+    const senderPub = await acc.pubOf(m.sender);
+    res = await CX.open(m.envelope, { msgId: m.id, sender: m.sender, senderPub, me: acc.addr, myPriv: acc.priv });
+  } catch (e) {
+    res = { error: '🔒 This message could not be decrypted (' + (e.message || 'wrong key') + ').' };
+  }
+  acc.plain.set(m.id, res);
+  return res;
+}
+
+function renderTyping() {
+  const el = $('.typing'); if (!el) return;
+  const acc = curAcc(); const now = Date.now();
+  const names = [...acc.typing.values()].filter((t) => t.until > now && view.kind === 'space' && t.channel === view.channelId).map((t) => t.name);
+  el.textContent = names.length ? names.slice(0, 3).join(', ') + (names.length === 1 ? ' is typing…' : ' are typing…') : '';
+}
+
+function renderRight() {
+  const right = $('#right'); if (!right) return;
+  const acc = curAcc();
+  if (view.kind === 'space' && view.thread) {
+    const drafts = {}; $$('#right textarea[data-draft]').forEach((t) => (drafts[t.dataset.draft] = t.value));
+    const list = acc.threads.get(view.thread);
+    if (!$('#right .panel') || right.dataset.thread !== String(view.thread)) {
+      right.innerHTML = `<div class="panel"><div class="main-head"><span class="title">Thread</span><span class="grow"></span><button class="icon" data-act="close-thread">✕</button></div><div class="messages" id="thread-msgs"></div>${composer('thread', 'Reply in thread')}</div>`;
+      right.dataset.thread = String(view.thread);
+    }
+    for (const [k, v] of Object.entries(drafts)) { const t = $(`#right textarea[data-draft="${k}"]`); if (t) t.value = v; }
+    const box = $('#thread-msgs');
+    if (!list) { box.innerHTML = '<div class="empty">Loading…</div>'; loadThread(acc, view.thread); return; }
+    const stick = nearBottom(box) || !box.dataset.ready;
+    box.innerHTML = drawMessages(acc, list, { thread: true });
+    box.dataset.ready = '1';
+    if (stick) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  right.dataset.thread = '';
+  if (view.kind === 'space' && store.get('members', true) && (view.tab || 'channels') === 'channels' && !view.stage) { right.innerHTML = '<div class="members"></div>'; renderMembers(); }
+  else right.innerHTML = '';
+}
+
+function renderMembers() {
+  const box = $('.members'); if (!box) return;
+  const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
+  const on = sp.members.filter((m) => acc.online.has(m.id)), off = sp.members.filter((m) => !acc.online.has(m.id));
+  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="presence ${isOn ? 'on' : ''}" style="position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--bg1);background:${isOn ? 'var(--ok)' : 'var(--faint)'}"></span></div><div class="grow"><div>${esc(m.display)}</div><div class="small faint">${esc(m.name)}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
+  box.innerHTML = `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
+}
+
+// ---------- wiki ----------
+async function loadWiki(acc, spaceId) {
+  if (acc.wikiLoading === spaceId) return;
+  acc.wikiLoading = spaceId;
+  try { const v = await acc.api('GET', `/api/spaces/${spaceId}/wiki`); acc.wiki.set(spaceId, v.pages); } catch (e) { toast(e.message, true); }
+  acc.wikiLoading = null;
+  renderSide(); renderMain();
+}
+
+function renderWiki(main, acc, sp) {
+  const pages = acc.wiki.get(sp.id);
+  $('#right').innerHTML = '';
+  if (!pages) { main.innerHTML = '<div class="empty">Loading…</div>'; return; }
+  const admin = sp.role !== 'member';
+  if (view.wikiEdit) {
+    const p = pages.find((x) => x.slug === view.wikiSlug) || { slug: '', title: '', body: '' };
+    main.innerHTML = `<div class="main-head"><span class="title">${p.slug ? 'Edit page' : 'New page'}</span><span class="grow"></span><button class="ghost" data-act="wiki-cancel">Cancel</button><button class="primary" data-act="wiki-save">Save</button></div>
+      <div class="wiki"><div class="page"><label>Title</label><input id="wk-title" value="${esc(p.title)}"><label>Short name (used in links like [[${esc(p.slug || 'rules')}]])</label><input id="wk-slug" value="${esc(p.slug)}" ${p.slug ? 'disabled' : ''} placeholder="rules"><label>Page (Markdown: # heading, **bold**, - lists, [[other-page]])</label><textarea class="editor" id="wk-body">${esc(p.body)}</textarea></div></div>`;
+    return;
+  }
+  const p = pages.find((x) => x.slug === view.wikiSlug) || pages[0];
+  if (!p) { main.innerHTML = `<div class="empty"><h2>No wiki pages yet</h2><p>The wiki keeps rules, guides and FAQs where they will not get buried in chat.</p>${admin ? '<button class="primary" data-act="wiki-new">Write the first page</button>' : ''}</div>`; return; }
+  view.wikiSlug = p.slug;
+  main.innerHTML = `<div class="main-head"><span class="title">📄 ${esc(p.title)}</span><span class="grow"></span>${admin ? '<button class="ghost" data-act="wiki-edit">Edit</button><button class="ghost" data-act="wiki-del">Delete</button>' : ''}</div>
+    <div class="wiki"><div class="page"><div class="meta">Last changed ${new Date(p.updated).toLocaleString()}${p.updated_by ? ' by ' + esc(p.updated_by) : ''}</div><div class="body">${md(p.body, { wiki: true })}</div></div></div>`;
+}
+
+// ---------- loading ----------
+async function afterNavigate() {
+  const acc = curAcc(); if (!acc || !acc.state) return;
+  if (view.kind === 'space' && view.channelId && (view.tab || 'channels') === 'channels') {
+    acc.unread.delete('ch:' + view.channelId);
+    if (!acc.msgs.has(view.channelId)) {
+      const id = view.channelId;
+      try { const v = await acc.api('GET', `/api/channels/${id}/messages`); acc.msgs.set(id, v.messages); } catch (e) { acc.msgs.set(id, []); toast(e.message, true); }
+      if (view.channelId === id) renderMessages();
+    }
+    renderRail();
+  }
+  if (view.kind === 'home' && view.convId) {
+    const id = view.convId;
+    if (!acc.dms.has(id)) {
+      try { const v = await acc.api('GET', `/api/convs/${id}/messages`); acc.dms.set(id, v.messages); } catch (e) { acc.dms.set(id, []); }
+      if (view.convId === id) renderMessages();
+    }
+    const c = acc.conv(id), list = acc.dms.get(id);
+    if (c && list && list.length) { const seq = list[list.length - 1].seq; if (seq > c.last_read) { c.last_read = seq; acc.api('POST', `/api/convs/${id}/read`, { seq }).catch(() => {}); renderRail(); renderSide(); } }
+  }
+}
+async function loadThread(acc, root) {
+  try { const v = await acc.api('GET', `/api/channels/${view.channelId}/messages?thread=${root}`); acc.threads.set(root, v.messages); } catch (e) { toast(e.message, true); }
+  renderRight();
+}
+
+// ---------- sending ----------
+let lastTyping = 0;
+async function send(cid) {
+  const acc = curAcc();
+  const ta = $(`textarea[data-draft="${cid}"]`); if (!ta) return;
+  const text = ta.value.trim(); const files = pending[cid] || [];
+  if (!text && !files.length) return;
+  const up = ta.closest('.composer').querySelector('.upl');
+  ta.value = ''; autoGrow(ta);
+  pending[cid] = [];
+  try {
+    if (view.kind === 'home') {
+      const c = acc.conv(view.convId);
+      const recipients = [];
+      for (const a of c.members) recipients.push({ addr: a, pub: await acc.pubOf(a) });
+      const changed = c.members.filter((a) => acc.keyChanged(a));
+      if (changed.length && !confirm('The security key of ' + changed.join(', ') + ' has changed since you first talked. This happens when they set up their account again, or if someone is listening in. Send anyway (and trust the new key)?')) { ta.value = text; return; }
+      for (const a of changed) { known[a] = acc.keys.get(a); store.set('known', known); }
+      const sealedFiles = [];
+      for (const f of files) {
+        const e = await CX.encryptFile(await f.arrayBuffer());
+        const r = await upload(acc, new Blob([e.data]), f.name + '.enc', up);
+        sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: f.type, key: e.key, iv: e.iv });
+      }
+      const id = CX.newId();
+      const envelope = await CX.seal({ text, files: sealedFiles }, { msgId: id, sender: acc.addr, myPriv: acc.priv, recipients });
+      acc.plain.set(id, { text, files: sealedFiles });
+      await acc.api('POST', `/api/convs/${c.id}/messages`, { id, envelope });
+    } else {
+      const done = [];
+      for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: f.type }); }
+      await acc.api('POST', `/api/channels/${view.channelId}/messages`, { body: text, thread_root: cid === 'thread' ? view.thread : null, files: done });
+    }
+  } catch (e) { toast('Not sent: ' + e.message, true); if (!ta.value) ta.value = text; }
+  up.innerHTML = '';
+  renderMain();
+}
+
+function upload(acc, blob, name, el) {
+  const max = acc.info.max_upload || 524288000;
+  if (blob.size > max) return Promise.reject(new Error(`${name} is larger than this host allows (${fmtSize(max)})`));
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', acc.url + '/api/files?name=' + encodeURIComponent(name));
+    x.setRequestHeader('Authorization', 'Bearer ' + acc.token);
+    x.upload.onprogress = (e) => { if (el) el.innerHTML = `<div class="small dim">Uploading ${esc(name)} — ${Math.round((e.loaded / e.total) * 100)}%</div><div class="progress"><div style="width:${(e.loaded / e.total) * 100}%"></div></div>`; };
+    x.onload = () => { let v = {}; try { v = JSON.parse(x.responseText); } catch (e) {} if (x.status === 200) resolve(v); else reject(new Error(v.error || 'upload failed')); };
+    x.onerror = () => reject(new Error('upload failed'));
+    x.send(blob);
+  });
+}
+
+function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 220) + 'px'; }
+
+// ---------- calls ----------
+const Voice = { call: null };
+async function joinCall(acc, room, label) {
+  if (Voice.call) { if (Voice.call.room === room && Voice.call.acc === acc) { view.stage = true; renderMain(); return; } Voice.call.leave(); Voice.call = null; }
+  if (!acc.conn) { toast('Not connected to ' + acc.host + ' yet', true); return; }
+  const call = new Call(acc, room, label, () => { renderSpeaking(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
+  Voice.call = call;
+  try { await call.start(); } catch (e) { toast('Could not start the call: ' + e.message, true); }
+  view.stage = true;
+  render();
+}
+function leaveCall() { if (Voice.call) { Voice.call.leave(); Voice.call = null; } view.stage = false; render(); }
+
+function renderSpeaking() {
+  const c = Voice.call; if (!c) return;
+  for (const el of $$('[data-speak]')) el.classList.toggle('speaking', c.speaking.has(el.dataset.speak));
+  for (const el of $$('.vtile[data-key]')) el.classList.toggle('speaking', c.speaking.has(el.dataset.key));
+  const m = $('#mic-level'); if (m && c.micLevel != null) m.style.width = Math.max(0, Math.min(100, (c.micLevel + 80) * 1.6)) + '%';
+}
+
+const videoEls = new Map();
+function videoFor(key, stream, muted) {
+  let v = videoEls.get(key);
+  if (!v) { v = document.createElement('video'); v.autoplay = true; v.playsInline = true; videoEls.set(key, v); }
+  if (v.srcObject !== stream) v.srcObject = stream;
+  v.muted = true; // sound is played through each person's own audio chain
+  return v;
+}
+
+function renderStage() {
+  const stage = $('.stage'); const c = Voice.call;
+  if (!stage || !c) return;
+  const acc = c.acc;
+  const users = c.users || acc.state.voice[c.room] || [];
+  const tiles = [];
+  for (const u of users) {
+    const key = u.user_id + ':' + u.conn;
+    const isMe = key === c.myKey;
+    const p = c.peers.get(key);
+    tiles.push({ key, label: u.display + (isMe ? ' (you)' : ''), avatar: u.display, me: isMe, user: u, state: p ? p.pc.connectionState : 'connected' });
+    if (isMe && c.screen) tiles.push({ key: key + ':screen', label: 'Your stream', stream: c.screen, me: true });
+    if (isMe && c.camera) tiles.push({ key: key + ':cam', label: 'Your camera', stream: c.camera, me: true });
+    if (p) for (const [sid, v] of p.videos) tiles.push({ key: key + ':' + sid, label: u.display + (v.kind === 'screen' ? "'s stream" : ''), stream: v.stream, peerKey: key });
+  }
+  const sig = tiles.map((t) => t.key + (t.stream ? 'v' : '') + t.state + t.label).join('|') + (view.focus || '');
+  if (stage.dataset.sig === sig) { renderSpeaking(); return; }
+  stage.dataset.sig = sig;
+  const focus = tiles.find((t) => t.key === view.focus && t.stream);
+  stage.className = 'stage';
+  stage.innerHTML = '';
+  const order = focus ? [focus, ...tiles.filter((t) => t !== focus)] : tiles;
+  for (const t of order) {
+    const el = document.createElement('div');
+    el.className = 'vtile'; el.dataset.key = t.key;
+    if (focus === t) el.style.gridColumn = '1 / -1', el.style.minHeight = '55vh';
+    if (t.stream) {
+      el.appendChild(videoFor(t.key, t.stream));
+      el.insertAdjacentHTML('beforeend', `<div class="corner"><button data-act="focus" data-key="${esc(t.key)}">${focus === t ? 'Unpin' : 'Pin'}</button><button data-act="fullscreen" data-key="${esc(t.key)}">⛶</button>${t.peerKey ? `<button data-act="user-menu" data-peer="${esc(t.peerKey)}">🔊</button>` : ''}</div>`);
+    } else {
+      el.innerHTML = `${avatar(t.avatar, 'lg', `data-speak="${esc(t.key)}"`)}${!t.me ? `<div class="corner"><button data-act="user-menu" data-peer="${esc(t.key)}" title="Volume and sound">🔊</button></div>` : ''}${t.state !== 'connected' && !t.me ? `<div class="small" style="position:absolute;top:10px;left:10px;color:var(--warm)">${esc(t.state)}</div>` : ''}`;
+      if (t.user && (t.user.muted || t.user.deafened)) el.insertAdjacentHTML('beforeend', `<div style="position:absolute;right:10px;bottom:10px">${t.user.deafened ? '🔇' : '🎙̸'}</div>`);
+    }
+    el.insertAdjacentHTML('beforeend', `<div class="label">${esc(t.label)}</div>`);
+    stage.appendChild(el);
+  }
+  renderSpeaking();
+  const bar = $('.callbar'); if (bar) bar.outerHTML = callBar();
+}
+
+function callBar() {
+  const c = Voice.call; if (!c) return '';
+  return `<div class="callbar"><button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
+    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button><button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
+}
+
+// ---------- menus & modals ----------
+function modal(html, cls = '') {
+  const layer = $('#modal-layer');
+  layer.innerHTML = `<div class="scrim"><div class="modal ${cls}">${html}</div></div>`;
+  const scrim = layer.firstChild;
+  scrim.addEventListener('mousedown', (e) => { if (e.target === scrim) closeModal(); });
+  const first = $('input:not([disabled]),select,textarea', scrim); if (first) setTimeout(() => first.focus(), 30);
+  return scrim.firstChild;
+}
+function closeModal() { const t = $('#modal-layer'); if (t._cleanup) { t._cleanup(); t._cleanup = null; } t.innerHTML = ''; }
+function ask(title, fields, okLabel = 'OK', extra = '') {
+  return new Promise((resolve) => {
+    const m = modal(`<h3>${esc(title)}</h3>${extra}${fields.map((f) => f.type === 'select' ? `<label>${esc(f.label)}</label><select id="f-${f.id}">${f.options.map((o) => `<option value="${esc(o[0])}" ${o[0] === f.value ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : `<label>${esc(f.label)}</label><input id="f-${f.id}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}">`).join('')}<div class="err" id="ask-err"></div><div class="actions"><button data-x="cancel">Cancel</button><button class="primary" data-x="ok">${esc(okLabel)}</button></div>`);
+    const done = (ok) => { const v = {}; for (const f of fields) v[f.id] = $('#f-' + f.id).value; closeModal(); resolve(ok ? v : null); };
+    m.querySelector('[data-x=cancel]').onclick = () => done(false);
+    m.querySelector('[data-x=ok]').onclick = () => done(true);
+    m.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') done(true); if (e.key === 'Escape') done(false); });
+  });
+}
+function menu(x, y, items) {
+  closeMenu();
+  const m = document.createElement('div'); m.className = 'menu'; m.id = 'menu';
+  for (const it of items) {
+    if (it.html) { const d = document.createElement('div'); d.innerHTML = it.html; m.appendChild(d); if (it.bind) it.bind(d); continue; }
+    const b = document.createElement('button'); b.textContent = it.label; if (it.danger) b.style.color = 'var(--danger)';
+    b.onclick = () => { closeMenu(); it.fn(); }; m.appendChild(b);
+  }
+  document.body.appendChild(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; m.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  setTimeout(() => document.addEventListener('mousedown', outside), 0);
+  function outside(e) { if (!m.contains(e.target)) { closeMenu(); document.removeEventListener('mousedown', outside); } }
+}
+function closeMenu() { const m = $('#menu'); if (m) m.remove(); }
+
+// Volume (to 400%), stream volume, noise filter and output device for one person in the call.
+async function userMenu(x, y, peerKey) {
+  const c = Voice.call; if (!c) return;
+  const p = c.peers.get(peerKey); if (!p) return;
+  const k = c.userKey(p); const u = AudioPrefs.user(k);
+  let outs = [];
+  try { outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput'); } catch (e) {}
+  menu(x, y, [
+    { html: `<div class="sl"><div style="font-weight:600">${esc(p.info.display || p.info.name || 'Someone')}</div></div>` },
+    { html: `<div class="sl"><label>Voice volume <b id="vv">${Math.round(u.volume * 100)}%</b></label><input type="range" min="0" max="400" step="5" value="${Math.round(u.volume * 100)}" id="vol" style="width:100%"></div>`, bind: (d) => $('#vol', d).oninput = (e) => { AudioPrefs.setUser(k, { volume: e.target.value / 100 }); $('#vv', d).textContent = e.target.value + '%'; c.applyUser(p); } },
+    { html: `<div class="sl"><label>Stream volume <b id="sv">${Math.round(u.streamVolume * 100)}%</b></label><input type="range" min="0" max="400" step="5" value="${Math.round(u.streamVolume * 100)}" id="svol" style="width:100%"></div>`, bind: (d) => $('#svol', d).oninput = (e) => { AudioPrefs.setUser(k, { streamVolume: e.target.value / 100 }); $('#sv', d).textContent = e.target.value + '%'; c.applyUser(p); } },
+    { html: `<div class="sl"><label class="check"><input type="checkbox" id="nf" ${u.filter ? 'checked' : ''}> Filter noise from this person</label><label class="check"><input type="checkbox" id="um" ${u.muted ? 'checked' : ''}> Mute for me</label></div>`, bind: (d) => { $('#nf', d).onchange = (e) => { AudioPrefs.setUser(k, { filter: e.target.checked }); c.refilter(p); }; $('#um', d).onchange = (e) => { AudioPrefs.setUser(k, { muted: e.target.checked }); c.applyUser(p); }; } },
+    { html: `<div class="sl"><label>Play this person on</label><select id="uo"><option value="">Same as everyone</option>${outs.map((o) => `<option value="${esc(o.deviceId)}" ${o.deviceId === u.output ? 'selected' : ''}>${esc(o.label || 'Output ' + o.deviceId.slice(0, 6))}</option>`).join('')}</select></div>`, bind: (d) => $('#uo', d).onchange = (e) => { AudioPrefs.setUser(k, { output: e.target.value }); c.applyUser(p); } },
+  ]);
+}
+
+async function shareDialog() {
+  const c = Voice.call; if (!c) return;
+  if (c.screen) { c.stopScreen(); render(); return; }
+  const p = AudioPrefs.get();
+  const m = modal(`<h3>Share your screen</h3><p class="dim small">Streams go straight to the people in the call, at full quality, for free.</p>
+    <label>Quality</label><select id="sq">${Object.entries({ '720p30': '720p · 30 fps', '1080p30': '1080p · 30 fps', '1080p60': '1080p · 60 fps', '1440p60': '1440p · 60 fps', '4k30': '4K · 30 fps', '4k60': '4K · 60 fps' }).map(([k, v]) => `<option value="${k}" ${k === p.quality ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label>Tuned for</label><select id="sm"><option value="motion">Games and video (smooth motion)</option><option value="detail">Text and code (sharp detail)</option></select>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="sa" ${p.shareAudio ? 'checked' : ''}> Include sound</label>
+    <div class="actions"><button data-x="c">Cancel</button><button class="primary" data-x="go">Choose what to share</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  m.querySelector('[data-x=go]').onclick = async () => {
+    const q = $('#sq').value, motion = $('#sm').value === 'motion', audio = $('#sa').checked;
+    closeModal();
+    try { await c.shareScreen(q, audio, motion); view.stage = true; render(); } catch (e) { if (e.name !== 'NotAllowedError') toast('Could not share: ' + e.message, true); }
+  };
+}
+
+async function newSpaceDialog() {
+  const accOpts = accounts.map((a, i) => [String(i), a.addr]);
+  const fields = [];
+  if (accounts.length > 1) fields.push({ id: 'acc', label: 'On host', type: 'select', options: accOpts, value: String(view.acc) });
+  const m = modal(`<h3>Create or join a space</h3><p class="dim small">A space is a home for a group: nested channels, threads, voice rooms and a wiki.</p>
+    ${accounts.length > 1 ? `<label>On host</label><select id="ns-acc">${accOpts.map((o) => `<option value="${o[0]}" ${+o[0] === view.acc ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : ''}
+    <label>New space name</label><div class="row"><input id="ns-name" placeholder="My friends"><button class="primary" id="ns-create">Create</button></div>
+    <label style="margin-top:18px">Or join with an invite code</label><div class="row"><input id="ns-code" placeholder="a1b2c3d4e5f6"><button id="ns-join">Join</button></div><div class="err" id="ns-err"></div>
+    <div class="actions"><button data-x="c">Close</button></div>`);
+  const pick = () => accounts[+(($('#ns-acc') || {}).value || view.acc)];
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  $('#ns-create').onclick = async () => {
+    const a = pick(); const name = $('#ns-name').value.trim(); if (!name) return;
+    try { const sp = await a.api('POST', '/api/spaces', { name }); a.state.spaces.push(sp); closeModal(); go({ acc: accounts.indexOf(a), kind: 'space', spaceId: sp.id, channelId: null, tab: 'channels' }); } catch (e) { $('#ns-err').textContent = e.message; }
+  };
+  $('#ns-join').onclick = async () => {
+    const a = pick(); const code = $('#ns-code').value.trim(); if (!code) return;
+    try { const sp = await a.api('POST', '/api/spaces/join', { code }); if (!a.space(sp.id)) a.state.spaces.push(sp); closeModal(); go({ acc: accounts.indexOf(a), kind: 'space', spaceId: sp.id, channelId: null, tab: 'channels' }); } catch (e) { $('#ns-err').textContent = e.message; }
+  };
+}
+
+async function newConvDialog() {
+  const accOpts = accounts.map((a, i) => [String(i), a.addr]);
+  const m = modal(`<h3>New conversation</h3><p class="dim small">End-to-end encrypted. Add people by name (on ${esc(curAcc().host)}) or by full address, like <span class="mono">sam@other-host.com</span>.</p>
+    ${accounts.length > 1 ? `<label>Send as</label><select id="nc-acc">${accOpts.map((o) => `<option value="${o[0]}" ${+o[0] === view.acc ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>` : ''}
+    <label>People (separate with commas)</label><input id="nc-people" placeholder="sam, alex@friends.example.com"><label>Group name (optional)</label><input id="nc-title" placeholder="">
+    <div class="err" id="nc-err"></div><div class="actions"><button data-x="c">Cancel</button><button class="primary" data-x="go">Start</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  const go2 = async () => {
+    const a = accounts[+(($('#nc-acc') || {}).value || view.acc)];
+    const people = $('#nc-people').value.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
+    if (!people.length) return;
+    $('#nc-err').textContent = 'Checking…';
+    try {
+      for (const p of people) await a.pubOf(p.includes('@') ? p.toLowerCase() : p.toLowerCase() + '@' + a.host);
+      const c = await a.api('POST', '/api/convs', { members: people, title: $('#nc-title').value });
+      if (!a.conv(c.id)) a.state.convs.push(c);
+      closeModal(); go({ acc: accounts.indexOf(a), kind: 'home', convId: c.id });
+    } catch (e) { $('#nc-err').textContent = e.message; }
+  };
+  m.querySelector('[data-x=go]').onclick = go2;
+  m.addEventListener('keydown', (e) => { if (e.key === 'Enter') go2(); });
+}
+
+async function safetyDialog() {
+  const acc = curAcc(); const c = acc.conv(view.convId); if (!c) return;
+  let rows = '';
+  for (const a of c.members.filter((x) => x !== acc.addr)) {
+    try {
+      const pub = await acc.pubOf(a);
+      rows += `<div style="margin:12px 0"><div style="font-weight:600">${esc(a)}</div>${acc.keyChanged(a) ? '<div class="warnbox">This person\'s key changed since you first talked.</div>' : ''}<div class="key">${esc(await CX.safetyNumber(acc.pub, pub))}</div></div>`;
+    } catch (e) { rows += `<div>${esc(a)}: ${esc(e.message)}</div>`; }
+  }
+  const m = modal(`<h3>🔒 Safety numbers</h3><p class="dim small">Messages here are sealed on your device and opened only on theirs. To be sure nobody is in the middle, compare the number with each person (in person or on a call). If it matches on both sides, the conversation is private.</p>${rows}<div class="small faint">Your key: <span class="mono">${esc(await CX.fingerprint(acc.pub))}</span></div><div class="actions"><button data-x="c">Close</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+}
+
+async function channelDialog(acc, sp, ch, parentId) {
+  const parents = [['', '(top level)'], ...sp.channels.filter((c) => !ch || c.id !== ch.id).map((c) => [String(c.id), (c.kind === 'category' ? '▸ ' : c.kind === 'voice' ? '🔊 ' : '# ') + c.name])];
+  const m = modal(`<h3>${ch ? 'Edit channel' : 'New channel'}</h3>
+    ${ch ? '' : `<label>Type</label><select id="cd-kind"><option value="text"># Text</option><option value="voice">🔊 Voice</option><option value="category">▸ Category (a heading that holds channels)</option></select>`}
+    <label>Name</label><input id="cd-name" value="${esc(ch ? ch.name : '')}"><label>Topic</label><input id="cd-topic" value="${esc(ch ? ch.topic : '')}">
+    <label>Inside (channels can nest inside any channel)</label><select id="cd-parent">${parents.map((p) => `<option value="${p[0]}" ${String((ch ? ch.parent_id : parentId) || '') === p[0] ? 'selected' : ''}>${esc(p[1])}</option>`).join('')}</select>
+    <div class="err" id="cd-err"></div><div class="actions">${ch ? '<button class="danger" data-x="del" style="margin-right:auto">Delete</button>' : ''}<button data-x="c">Cancel</button><button class="primary" data-x="ok">${ch ? 'Save' : 'Create'}</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  if (ch) m.querySelector('[data-x=del]').onclick = async () => { if (!confirm(`Delete "${ch.name}" and everything in it (messages and channels inside)?`)) return; try { await acc.api('DELETE', '/api/channels/' + ch.id); closeModal(); } catch (e) { $('#cd-err').textContent = e.message; } };
+  m.querySelector('[data-x=ok]').onclick = async () => {
+    const parent = $('#cd-parent').value;
+    const body = { name: $('#cd-name').value, topic: $('#cd-topic').value };
+    try {
+      if (ch) { if (parent) body.parent_id = +parent; else body.top_level = true; await acc.api('PATCH', '/api/channels/' + ch.id, body); }
+      else { body.kind = $('#cd-kind').value; if (parent) body.parent_id = +parent; await acc.api('POST', `/api/spaces/${sp.id}/channels`, body); }
+      closeModal();
+    } catch (e) { $('#cd-err').textContent = e.message; }
+  };
+}
+
+function spaceMenu(x, y) {
+  const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
+  const admin = sp.role !== 'member';
+  const items = [];
+  if (admin) items.push({ label: '✉ Invite people', fn: () => inviteDialog(acc, sp) });
+  if (admin) items.push({ label: '＋ New channel', fn: () => channelDialog(acc, sp, null, null) });
+  if (admin) items.push({ label: '✎ Rename space', fn: async () => { const v = await ask('Rename space', [{ id: 'n', label: 'Name', value: sp.name }], 'Save'); if (v) acc.api('PATCH', '/api/spaces/' + sp.id, { name: v.n }).catch((e) => toast(e.message, true)); } });
+  if (sp.role === 'owner') items.push({ label: '🗑 Delete space', danger: true, fn: async () => { if (confirm(`Delete "${sp.name}" for everyone? This cannot be undone.`)) acc.api('DELETE', '/api/spaces/' + sp.id).catch((e) => toast(e.message, true)); } });
+  else items.push({ label: '⎋ Leave space', danger: true, fn: async () => { if (confirm(`Leave "${sp.name}"?`)) acc.api('POST', `/api/spaces/${sp.id}/leave`).catch((e) => toast(e.message, true)); } });
+  menu(x, y, items);
+}
+
+function inviteDialog(acc, sp) {
+  const m = modal(`<h3>Invite people to ${esc(sp.name)}</h3><p class="dim small">They sign in to <b>${esc(acc.host)}</b> (or create an account there), press ＋ and paste this code.</p><div class="key" id="inv">${esc(sp.invite)}</div>
+    <div class="actions"><button data-x="new" style="margin-right:auto">Make a new code</button><button data-x="copy">Copy</button><button class="primary" data-x="c">Done</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  m.querySelector('[data-x=copy]').onclick = () => { navigator.clipboard.writeText(sp.invite); toast('Invite code copied'); };
+  m.querySelector('[data-x=new]').onclick = async () => { const v = await acc.api('POST', `/api/spaces/${sp.id}/invite`); sp.invite = v.invite; $('#inv').textContent = v.invite; };
+}
+
+function memberMenu(x, y, uid) {
+  const acc = curAcc(); const sp = acc.space(view.spaceId); const m = sp && sp.members.find((u) => u.id === uid); if (!m) return;
+  const items = [{ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } }];
+  if (sp.role === 'owner' && m.role !== 'owner') items.push({ label: m.role === 'admin' ? 'Make member' : 'Make admin', fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message, true)) });
+  if (sp.role !== 'member' && m.role !== 'owner' && uid !== acc.state.user.id) items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}?`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
+  menu(x, y, items);
+}
+
+// ---------- settings ----------
+let micTest = null;
+async function settingsDialog(section = 'account') {
+  if (micTest) { micTest.stop(); micTest = null; }
+  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
+  const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
+  m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
+  $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
+  m.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => settingsDialog(b.dataset.sec)));
+  const sec = $('#sec');
+  if (section === 'account') {
+    let h = '';
+    for (const [i, a] of accounts.entries()) {
+      h += `<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px"><div class="row">${avatar(a.state?.user?.display || a.name)}<div class="grow"><b>${esc(a.state?.user?.display || a.name)}</b><div class="small dim">${esc(a.addr)}</div></div><button data-acc-out="${i}">Sign out</button></div>
+        <label>Display name</label><div class="row"><input id="dn-${i}" value="${esc(a.state?.user?.display || '')}"><button data-acc-dn="${i}">Save</button></div>
+        <label>Your encryption key (people can compare it to be sure it is you)</label><div class="key">${esc(await CX.fingerprint(a.pub))}</div>
+        <div class="row" style="margin-top:10px"><button data-acc-pw="${i}">Change password</button></div></div>`;
+    }
+    h += `<button class="primary" data-x="add">Sign in to another host</button>`;
+    sec.innerHTML = h;
+    sec.querySelectorAll('[data-acc-out]').forEach((b) => (b.onclick = async () => { const a = accounts[+b.dataset.accOut]; if (!confirm('Sign out of ' + a.addr + '? You can sign in again with your password.')) return; try { await a.api('POST', '/api/logout'); } catch (e) {} removeAccount(a); closeModal(); }));
+    sec.querySelectorAll('[data-acc-dn]').forEach((b) => (b.onclick = async () => { const i = +b.dataset.accDn; try { await accounts[i].api('PATCH', '/api/me', { display: $('#dn-' + i).value }); accounts[i].load(); toast('Saved'); } catch (e) { toast(e.message, true); } }));
+    sec.querySelectorAll('[data-acc-pw]').forEach((b) => (b.onclick = () => changePassword(accounts[+b.dataset.accPw])));
+    $('[data-x=add]', sec).onclick = () => { closeModal(); adding = true; render(); };
+  } else if (section === 'audio') {
+    const p = AudioPrefs.get();
+    let devs = [];
+    try { devs = await navigator.mediaDevices.enumerateDevices(); } catch (e) {}
+    const ins = devs.filter((d) => d.kind === 'audioinput'), outs = devs.filter((d) => d.kind === 'audiooutput');
+    const opt = (list, cur) => `<option value="default">System default</option>` + list.filter((d) => d.deviceId !== 'default').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Device ' + d.deviceId.slice(0, 6))}</option>`).join('');
+    sec.innerHTML = `<label>Microphone</label><select id="a-in">${opt(ins, p.input)}</select>
+      <label>Speakers / headphones</label><select id="a-out">${opt(outs, p.output)}</select>
+      <label>Microphone volume <b id="a-gv">${Math.round(p.inputGain * 100)}%</b></label><input type="range" id="a-gain" min="0" max="300" step="5" value="${Math.round(p.inputGain * 100)}" style="width:100%">
+      <label class="check" style="margin-top:14px"><input type="checkbox" id="a-ns" ${p.noiseSuppression ? 'checked' : ''}> Noise suppression (fans, keyboards, hum)</label>
+      <label class="check"><input type="checkbox" id="a-ec" ${p.echoCancellation ? 'checked' : ''}> Echo cancellation</label>
+      <label class="check"><input type="checkbox" id="a-agc" ${p.autoGain ? 'checked' : ''}> Automatic volume</label>
+      <label class="check"><input type="checkbox" id="a-gate" ${p.gateOn ? 'checked' : ''}> Only send sound above this level (noise gate): <b id="a-thv">${p.gate} dB</b></label>
+      <input type="range" id="a-thr" min="-90" max="-20" value="${p.gate}" style="width:100%">
+      <div class="meter" style="margin-top:6px"><div id="a-lvl"></div><span class="thr" id="a-thrmark" style="left:${(p.gate + 90) / 70 * 100}%"></span></div>
+      <div class="row" style="margin-top:12px"><button id="a-test">Test microphone</button><label class="check" style="margin:0"><input type="checkbox" id="a-hear"> Hear myself</label></div>
+      <p class="small dim" style="margin-top:14px">Each person in a call has their own volume (up to 400%), noise filter and output device: open the 🔊 button on their tile, or right-click them in the channel list.</p>`;
+    const apply = () => { if (Voice.call) Voice.call.openMic(); };
+    $('#a-in').onchange = (e) => { AudioPrefs.set({ input: e.target.value }); apply(); };
+    $('#a-out').onchange = (e) => { AudioPrefs.set({ output: e.target.value }); if (Voice.call) { if (Voice.call.ctx.setSinkId) Voice.call.ctx.setSinkId(e.target.value === 'default' ? '' : e.target.value).catch(() => {}); for (const pp of Voice.call.peers.values()) Voice.call.applyUser(pp); } };
+    $('#a-gain').oninput = (e) => { AudioPrefs.set({ inputGain: e.target.value / 100 }); $('#a-gv').textContent = e.target.value + '%'; if (Voice.call && Voice.call.inGain) Voice.call.inGain.gain.value = e.target.value / 100; };
+    for (const [id, key] of [['a-ns', 'noiseSuppression'], ['a-ec', 'echoCancellation'], ['a-agc', 'autoGain'], ['a-gate', 'gateOn']]) $('#' + id).onchange = (e) => { AudioPrefs.set({ [key]: e.target.checked }); if (key !== 'gateOn') apply(); };
+    $('#a-thr').oninput = (e) => { AudioPrefs.set({ gate: +e.target.value }); $('#a-thv').textContent = e.target.value + ' dB'; $('#a-thrmark').style.left = ((+e.target.value + 90) / 70 * 100) + '%'; };
+    $('#a-test').onclick = async () => {
+      if (micTest) { micTest.stop(); micTest = null; $('#a-test').textContent = 'Test microphone'; $('#a-lvl').style.width = 0; return; }
+      micTest = new MicTest();
+      try { await micTest.start((db) => { const el = $('#a-lvl'); if (el) el.style.width = Math.max(0, Math.min(100, (db + 90) / 70 * 100)) + '%'; }, $('#a-hear').checked); $('#a-test').textContent = 'Stop test'; } catch (e) { toast('Microphone: ' + e.message, true); micTest = null; }
+    };
+  } else if (section === 'stream') {
+    const p = AudioPrefs.get();
+    sec.innerHTML = `<p>Screen sharing is free at every quality. Streams go straight from you to each person watching, so the quality depends on your upload speed.</p>
+      <label>Default quality</label><select id="s-q">${Object.entries(QUALITY).map(([k, v]) => `<option value="${k}" ${k === p.quality ? 'selected' : ''}>${v.h === 2160 ? '4K' : v.h + 'p'} · ${v.fps} fps (about ${(v.kbps / 1000).toFixed(0)} Mbit/s per viewer)</option>`).join('')}</select>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="s-a" ${p.shareAudio ? 'checked' : ''}> Include sound by default</label>
+      <p class="small dim">Voice is sent with Opus at up to 128 kbit/s, stream sound at up to 192 kbit/s.</p>`;
+    $('#s-q').onchange = (e) => AudioPrefs.set({ quality: e.target.value });
+    $('#s-a').onchange = (e) => AudioPrefs.set({ shareAudio: e.target.checked });
+  } else if (section === 'look') {
+    sec.innerHTML = `<label>Theme</label><select id="l-t"><option value="dark">Dark</option><option value="light" ${store.get('theme') === 'light' ? 'selected' : ''}>Light</option></select>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="l-n" ${store.get('notify', true) ? 'checked' : ''}> Desktop notifications for private messages and mentions</label>`;
+    $('#l-t').onchange = (e) => { store.set('theme', e.target.value); document.documentElement.classList.toggle('light', e.target.value === 'light'); };
+    $('#l-n').onchange = (e) => { store.set('notify', e.target.checked); if (e.target.checked && 'Notification' in window) Notification.requestPermission(); };
+  } else if (section === 'host') {
+    const i = (await localInfo()).hosting;
+    sec.innerHTML = `<p>Run a comms host on this computer for your friends. People on your network can use it right away; for the internet, forward TCP port <b>${i.port}</b> (and UDP 3478 for calls) on your router, or run the host on an always-on server instead (see the README).</p>
+      <label class="check"><input type="checkbox" id="h-on" ${i.on ? 'checked' : ''}> Host a server on this computer</label>
+      <label>Name</label><input id="h-name" value="${esc(i.name || '')}" placeholder="comms">
+      <label>Port</label><input id="h-port" type="number" value="${i.port}">
+      <label>Address people use (leave empty for this computer's network address ${esc(i.lan_ip || '')})</label><input id="h-addr" value="${esc(i.address || '')}" placeholder="chat.example.com">
+      <div class="row" style="margin-top:12px"><button class="primary" id="h-save">Apply</button></div>
+      <div id="h-status" style="margin-top:12px">${i.running ? `Running at <b class="mono">${esc(i.url)}</b> <button id="h-join">Sign in to it</button>` : i.error ? `<span style="color:var(--danger)">${esc(i.error)}</span>` : 'Not running.'}</div>`;
+    $('#h-save').onclick = async () => { await localPost('/local/hosting', { on: $('#h-on').checked, name: $('#h-name').value, port: +$('#h-port').value, address: $('#h-addr').value }); settingsDialog('host'); };
+    const j = $('#h-join'); if (j) j.onclick = () => { closeModal(); adding = true; authHost = i.url; render(); };
+  } else if (section === 'update') {
+    sec.innerHTML = `<p>comms ${esc(Local.info.version)}</p><button id="u-check" class="primary">Check for updates</button><div id="u-res" style="margin-top:12px"></div>`;
+    $('#u-check').onclick = async () => {
+      $('#u-res').textContent = 'Checking…';
+      const r = await (await fetch('/local/update')).json();
+      if (r.error) { $('#u-res').textContent = r.error; return; }
+      if (!r.newer) { $('#u-res').textContent = r.latest ? `You have the newest version (${r.current}).` : r.notes || 'No releases yet.'; return; }
+      $('#u-res').innerHTML = `<b>Version ${esc(r.latest)} is available.</b><pre class="small" style="white-space:pre-wrap">${esc(r.notes)}</pre><button class="primary" id="u-go">Install and restart</button>`;
+      $('#u-go').onclick = async () => { const x = await localPost('/local/update'); if (x.error) toast(x.error, true); else $('#u-res').textContent = 'Installing… comms will restart.'; };
+    };
+  } else if (section === 'privacy') {
+    sec.innerHTML = `<h3>No tracking. No ads. No data sales.</h3><ul>
+      <li>comms has no analytics, no trackers and makes no requests to anyone but the hosts you sign in to (and GitHub, only when you check for updates).</li>
+      <li>Private conversations (✉) are end-to-end encrypted on your device. The host stores sealed messages it cannot open, including files.</li>
+      <li>Calls and screen shares go straight between the people in them, encrypted by WebRTC. The host only helps the call connect.</li>
+      <li>Your password never leaves your device: the host receives a key derived from it, and your encryption key is stored on the host sealed with a second key it never sees.</li>
+      <li>Messages in a space's channels are readable by the host, like a forum, so it can show history to new members. Use a private conversation for anything personal.</li>
+      <li>Anyone can run their own host and still talk to people on other hosts.</li></ul>`;
+  } else if (section === 'about') {
+    sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
+      <p class="small dim">Hosts: ${accounts.map((a) => esc(a.host) + ' (' + esc(a.info.version || '?') + ')').join(', ')}</p>`;
+  }
+}
+
+async function changePassword(a) {
+  const m = modal(`<h3>Change password for ${esc(a.addr)}</h3><label>Current password</label><input type="password" id="pw-old"><label>New password (at least 8 characters)</label><input type="password" id="pw-new"><label>New password again</label><input type="password" id="pw-new2"><div class="err" id="pw-err"></div><div class="actions"><button data-x="c">Cancel</button><button class="primary" data-x="ok">Change</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  m.querySelector('[data-x=ok]').onclick = async () => {
+    const o = $('#pw-old').value, n = $('#pw-new').value;
+    if (n.length < 8) { $('#pw-err').textContent = 'Use at least 8 characters.'; return; }
+    if (n !== $('#pw-new2').value) { $('#pw-err').textContent = 'The new passwords do not match.'; return; }
+    $('#pw-err').textContent = 'Working…';
+    try {
+      const ok = await CX.passwordKeys(o, a.name), nk = await CX.passwordKeys(n, a.name);
+      await a.api('PATCH', '/api/me', { old_auth_key: ok.authKey, auth_key: nk.authKey, key_backup: await CX.sealBackup(nk.sealKey, a.priv) });
+      closeModal(); toast('Password changed');
+    } catch (e) { $('#pw-err').textContent = e.message; }
+  };
+}
+
+function removeAccount(a) {
+  if (Voice.call && Voice.call.acc === a) leaveCall();
+  a.close();
+  accounts = accounts.filter((x) => x !== a);
+  saveAccounts();
+  view.acc = 0; view.kind = 'home';
+  adding = accounts.length === 0;
+  render();
+}
+
+// ---------- sign in / create account ----------
+let authMode = 'in', authHost = null;
+function renderAuth(root) {
+  const defHost = authHost || store.get('lastHost', '') || (Local.app ? '' : location.host);
+  root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, voice and streaming with your people. Private by default.</div>
+    <div class="tabs"><button data-mode="in" class="${authMode === 'in' ? 'on' : ''}">Sign in</button><button data-mode="up" class="${authMode === 'up' ? 'on' : ''}">Create account</button></div>
+    <label>Host</label><input id="au-host" value="${esc(defHost)}" placeholder="chat.example.com or 192.168.1.5:8740"><div class="small faint" id="au-hostinfo"></div>
+    <label>Name</label><input id="au-name" autocomplete="username" placeholder="your-name">
+    ${authMode === 'up' ? '<label>Display name</label><input id="au-display" placeholder="How others see you">' : ''}
+    <label>Password</label><input id="au-pw" type="password" autocomplete="${authMode === 'up' ? 'new-password' : 'current-password'}">
+    ${authMode === 'up' ? '<label>Password again</label><input id="au-pw2" type="password" autocomplete="new-password"><div class="warnbox small">Your password also unlocks your encryption key. If you forget it, your old private messages cannot be recovered by anyone.</div>' : ''}
+    <div class="err" id="au-err"></div><div class="row" style="margin-top:10px"><button class="primary grow" id="au-go">${authMode === 'up' ? 'Create account' : 'Sign in'}</button>${accounts.length ? '<button id="au-cancel">Cancel</button>' : ''}</div>
+    ${Local.app ? '<div class="small faint" style="margin-top:14px">No host yet? Turn on hosting in Settings after signing in to one, or <a href="#" id="au-self">host one on this computer</a>.</div>' : ''}</div></div>`;
+  root.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { authMode = b.dataset.mode; authHost = $('#au-host').value; renderAuth(root); }));
+  const hostInput = $('#au-host');
+  const probe = async () => {
+    const h = hostInput.value.trim(); if (!h) return;
+    try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); $('#au-hostinfo').textContent = `✓ ${i.name} · comms ${i.version}${i.registration ? '' : ' · not taking new accounts'}`; return i; }
+    catch (e) { $('#au-hostinfo').textContent = '✗ No comms host answers there'; return null; }
+  };
+  hostInput.onchange = probe; if (hostInput.value) probe();
+  const c = $('#au-cancel'); if (c) c.onclick = () => { adding = false; render(); };
+  const self = $('#au-self'); if (self) self.onclick = async (e) => {
+    e.preventDefault();
+    const i = await localPost('/local/hosting', { on: true });
+    if (i.hosting.running) { hostInput.value = i.hosting.url; authMode = 'up'; authHost = i.hosting.url; renderAuth(root); toast('Hosting on ' + i.hosting.url + '. Create your account on it.'); }
+    else toast(i.hosting.error || 'Could not start hosting', true);
+  };
+  const go = async () => {
+    const err = $('#au-err');
+    const host = hostInput.value.trim(), name = $('#au-name').value.trim().toLowerCase(), pw = $('#au-pw').value;
+    if (!host || !name || !pw) { err.textContent = 'Fill in host, name and password.'; return; }
+    if (authMode === 'up' && pw.length < 8) { err.textContent = 'Use a password of at least 8 characters.'; return; }
+    if (authMode === 'up' && pw !== $('#au-pw2').value) { err.textContent = 'The passwords do not match.'; return; }
+    err.textContent = 'Working…'; $('#au-go').disabled = true;
+    try {
+      const url = hostUrl(host);
+      const info = await (await fetch(url + '/api/info')).json().catch(() => { throw new Error('No comms host answers at ' + url); });
+      if (accounts.some((a) => a.host === info.host && a.name === name)) throw new Error('You are already signed in to that account.');
+      const keys = await CX.passwordKeys(pw, name);
+      let saved;
+      if (authMode === 'up') {
+        const id = await CX.newIdentity();
+        const r = await fetch(url + '/api/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, display: $('#au-display').value, auth_key: keys.authKey, identity_pub: id.pub, key_backup: await CX.sealBackup(keys.sealKey, id.priv) }) });
+        const v = await r.json(); if (!r.ok) throw new Error(v.error);
+        saved = { url, host: info.host, token: v.token, name, addr: v.addr, priv: id.priv, pub: id.pub };
+      } else {
+        const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, auth_key: keys.authKey }) });
+        const v = await r.json(); if (!r.ok) throw new Error(v.error);
+        const priv = await CX.openBackup(keys.sealKey, v.key_backup).catch(() => { throw new Error('Signed in, but your encryption key could not be unlocked.'); });
+        const me = await (await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + v.token } })).json();
+        saved = { url, host: info.host, token: v.token, name, addr: v.addr, priv, pub: me.identity_pub };
+      }
+      store.set('lastHost', host);
+      const old = accounts.findIndex((a) => a.signedOut && a.host === saved.host && a.name === saved.name);
+      const acc = new Account(saved);
+      if (old >= 0) { accounts[old].close(); accounts[old] = acc; } else accounts.push(acc);
+      saveAccounts();
+      adding = false; authHost = null;
+      view.acc = accounts.indexOf(acc); view.kind = 'home';
+      $('#root').innerHTML = '';
+      await acc.start();
+      render();
+    } catch (e) { err.textContent = e.message; $('#au-go').disabled = false; }
+  };
+  $('#au-go').onclick = go;
+  root.querySelector('.card').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+}
+
+// ---------- one click handler for everything ----------
+document.addEventListener('click', async (e) => {
+  const ext = e.target.closest('a[data-ext]');
+  if (ext && Local.app) { e.preventDefault(); localPost('/local/open', { url: ext.href }); return; }
+  const wl = e.target.closest('a[data-wiki]'); if (wl) { e.preventDefault(); go({ wikiSlug: wl.dataset.wiki, wikiEdit: false }); return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, id = el.dataset.id;
+  const acc = curAcc();
+  switch (act) {
+    case 'home': go({ kind: 'home', stage: false }); break;
+    case 'space': {
+      const a = +el.dataset.acc; const sp = accounts[a].space(+id);
+      go({ acc: a, kind: 'space', spaceId: +id, channelId: (view.spaceId === +id && view.acc === a) ? view.channelId : null, tab: view.spaceId === +id ? view.tab : 'channels', stage: false });
+      if (sp && !view.channelId) { const first = sp.channels.find((c) => c.kind === 'text'); if (first) go({ channelId: first.id }); }
+      break;
+    }
+    case 'new-space': newSpaceDialog(); break;
+    case 'add-account': adding = true; authMode = 'in'; render(); break;
+    case 'settings': settingsDialog(); break;
+    case 'conv': go({ acc: +el.dataset.acc, kind: 'home', convId: id, stage: false }); break;
+    case 'new-conv': newConvDialog(); break;
+    case 'channel': go({ channelId: +id, stage: false }); break;
+    case 'voice': { const sp = acc.space(view.spaceId); const ch = sp.channels.find((c) => c.id === +id); joinCall(acc, 'ch:' + id, sp.name + ' / ' + ch.name); break; }
+    case 'toggle': { e.stopPropagation(); const closed = store.get('closed', {}); const k = acc.host + ':' + id; closed[k] = !closed[k]; store.set('closed', closed); renderSide(); break; }
+    case 'add-sub': e.stopPropagation(); channelDialog(acc, acc.space(view.spaceId), null, id ? +id : null); break;
+    case 'edit-ch': { e.stopPropagation(); const sp = acc.space(view.spaceId); channelDialog(acc, sp, sp.channels.find((c) => c.id === +id)); break; }
+    case 'tab': go({ tab: el.dataset.tab, wikiEdit: false, stage: false }); break;
+    case 'space-menu': { const r = el.getBoundingClientRect(); spaceMenu(r.left, r.bottom + 4); break; }
+    case 'wiki-page': go({ wikiSlug: el.dataset.slug, wikiEdit: false }); break;
+    case 'wiki-new': view.wikiSlug = null; go({ wikiEdit: true }); break;
+    case 'wiki-edit': go({ wikiEdit: true }); break;
+    case 'wiki-cancel': go({ wikiEdit: false }); break;
+    case 'wiki-save': {
+      const slug = ($('#wk-slug').value || $('#wk-title').value).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      try { await acc.api('PUT', `/api/spaces/${view.spaceId}/wiki/${slug}`, { title: $('#wk-title').value, body: $('#wk-body').value }); acc.wiki.delete(view.spaceId); view.wikiSlug = slug; view.wikiEdit = false; await loadWiki(acc, view.spaceId); } catch (err) { toast(err.message, true); }
+      break;
+    }
+    case 'wiki-del': if (confirm('Delete this page?')) { await acc.api('DELETE', `/api/spaces/${view.spaceId}/wiki/${view.wikiSlug}`).catch((err) => toast(err.message, true)); view.wikiSlug = null; } break;
+    case 'toggle-members': store.set('members', !store.get('members', true)); renderMain(); break;
+    case 'member': { const r = el.getBoundingClientRect(); memberMenu(r.left - 230, r.top, +el.dataset.uid); break; }
+    case 'thread': view.thread = +id; renderRight(); setTimeout(() => { const t = $('#right textarea'); if (t) t.focus(); }, 30); break;
+    case 'close-thread': view.thread = null; renderRight(); break;
+    case 'edit-msg': {
+      const list = acc.msgs.get(view.channelId) || [], m = list.find((x) => x.id === +id) || (acc.threads.get(view.thread) || []).find((x) => x.id === +id);
+      const v = await ask('Edit message', [{ id: 'b', label: 'Message', value: m ? m.body : '' }], 'Save'); if (v) acc.api('PATCH', '/api/messages/' + id, { body: v.b }).catch((err) => toast(err.message, true));
+      break;
+    }
+    case 'del-msg': if (confirm('Delete this message?')) acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); break;
+    case 'copy-msg': navigator.clipboard.writeText(el.dataset.text || ''); toast('Copied'); break;
+    case 'send': send(el.dataset.c); break;
+    case 'attach': { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.onchange = () => addFiles(el.dataset.c, inp.files); inp.click(); break; }
+    case 'unattach': pending[el.dataset.c].splice(+el.dataset.i, 1); renderMain(); break;
+    case 'download': {
+      try {
+        let href = el.dataset.url;
+        if (el.dataset.key) { el.textContent = 'Decrypting…'; href = await decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, el.dataset.type); el.textContent = 'Download'; }
+        const a = document.createElement('a'); a.href = href; a.download = el.dataset.name; document.body.appendChild(a); a.click(); a.remove();
+      } catch (err) { toast(err.message, true); el.textContent = 'Download'; }
+      break;
+    }
+    case 'open-media': { const w = modal(`<img src="${esc(el.src)}" style="max-width:100%;max-height:80vh;display:block;margin:auto"><div class="actions"><button data-x="c">Close</button></div>`, 'wide'); w.querySelector('[data-x=c]').onclick = closeModal; break; }
+    case 'safety': safetyDialog(); break;
+    case 'call-conv': { const c = acc.conv(view.convId); const remote = c.members.filter((m) => !m.endsWith('@' + acc.host)); if (remote.length) toast('Calls reach people on ' + acc.host + ' only for now; ' + remote.join(', ') + ' will not hear the call.', true); joinCall(acc, 'conv:' + c.id, convTitle(acc, c)); break; }
+    case 'conv-menu': { const r = el.getBoundingClientRect(); menu(r.left - 180, r.bottom + 4, [{ label: '🔒 Safety numbers', fn: safetyDialog }, { label: 'Hide conversation', danger: true, fn: async () => { if (!confirm('Hide this conversation? It comes back if someone writes in it.')) return; await acc.api('DELETE', '/api/convs/' + view.convId); acc.state.convs = acc.state.convs.filter((c) => c.id !== view.convId); go({ convId: null }); } }]); break; }
+    case 'mute': if (Voice.call) { Voice.call.setMute(!Voice.call.muted); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
+    case 'deafen': if (Voice.call) { Voice.call.setDeafen(!Voice.call.deafened); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
+    case 'camera': if (Voice.call) { try { await Voice.call.toggleCamera(); } catch (err) { toast('Camera: ' + err.message, true); } renderStage(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
+    case 'share': shareDialog(); break;
+    case 'hangup': leaveCall(); break;
+    case 'show-stage': view.stage = true; renderMain(); break;
+    case 'hide-stage': view.stage = false; renderMain(); afterNavigate(); break;
+    case 'focus': view.focus = view.focus === el.dataset.key ? null : el.dataset.key; renderStage(); break;
+    case 'fullscreen': { const v = videoEls.get(el.dataset.key); if (v) v.requestFullscreen(); break; }
+    case 'user-menu': {
+      e.stopPropagation();
+      const peer = el.dataset.peer || (el.dataset.uid + ':' + el.dataset.conn);
+      if (Voice.call && Voice.call.peers.has(peer)) userMenu(e.clientX, e.clientY, peer);
+      break;
+    }
+    case 'reauth': adding = true; authMode = 'in'; authHost = acc.url; render(); break;
+    case 'remove-acc': removeAccount(acc); break;
+  }
+});
+document.addEventListener('contextmenu', (e) => {
+  const vu = e.target.closest('.vu[data-uid]');
+  if (vu && Voice.call) { e.preventDefault(); const k = vu.dataset.uid + ':' + vu.dataset.conn; if (Voice.call.peers.has(k)) userMenu(e.clientX, e.clientY, k); }
+});
+document.addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (t.matches && t.matches('textarea[data-draft]')) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(t.dataset.draft); return; }
+    if (view.kind === 'space' && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); curAcc().send({ t: 'typing', channel: view.channelId }); }
+  }
+  if (e.key === 'Escape') { closeMenu(); if ($('#modal-layer').innerHTML) closeModal(); }
+});
+document.addEventListener('input', (e) => { if (e.target.matches('textarea[data-draft]')) autoGrow(e.target); });
+function addFiles(cid, files) {
+  if (!files || !files.length) return;
+  pending[cid] = (pending[cid] || []).concat([...files]);
+  renderMain();
+  const t = $(`textarea[data-draft="${cid}"]`); if (t) t.focus();
+}
+document.addEventListener('paste', (e) => {
+  const t = e.target.closest && e.target.closest('textarea[data-draft]');
+  if (t && e.clipboardData.files.length) { e.preventDefault(); addFiles(t.dataset.draft, e.clipboardData.files); }
+});
+document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('.main, .panel')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const zone = e.target.closest && e.target.closest('.main, .panel'); if (!zone || !e.dataTransfer.files.length) return;
+  e.preventDefault(); addFiles(zone.classList.contains('panel') ? 'thread' : 'main', e.dataTransfer.files);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) afterNavigate(); });
+window.addEventListener('beforeunload', () => { if (Voice.call) Voice.call.leave(); });
+
+// ---------- start ----------
+(async () => {
+  if (store.get('theme') === 'light') document.documentElement.classList.add('light');
+  await localInfo();
+  if (!Local.app) document.title = 'comms · ' + location.host;
+  render();
+  await Promise.all(accounts.map((a) => a.start()));
+  if (view.acc >= accounts.length) view.acc = 0;
+  render(); afterNavigate();
+  if (Local.app) setTimeout(async () => { try { const r = await (await fetch('/local/update')).json(); if (r.newer) toast('comms ' + r.latest + ' is available.', false, [['Update', () => settingsDialog('update')]]); } catch (e) {} }, 4000);
+})();

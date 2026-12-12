@@ -1,0 +1,119 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+//! comms: chat, voice and screen sharing among friends, on hosts anyone can run.
+//!
+//! `comms`          opens the app.
+//! `comms serve`    runs a host (see README.md for every option).
+
+mod app;
+mod db;
+mod server;
+mod stun;
+mod ui;
+mod update;
+#[cfg(windows)]
+mod window;
+
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "comms", version, about = "Private chat, voice and screen sharing")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run a comms host that people (and other hosts) connect to.
+    Serve {
+        /// TCP port (default: $PORT or 8740).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Where the database and files go (default: $COMMS_DATA or ./comms-data).
+        #[arg(long)]
+        data: Option<PathBuf>,
+        /// The address people use for this host, e.g. chat.example.com (default: $COMMS_HOST).
+        #[arg(long)]
+        host: Option<String>,
+        /// The host's name, shown on the sign-in page.
+        #[arg(long)]
+        name: Option<String>,
+        /// Largest upload in MB (default 500).
+        #[arg(long)]
+        max_upload_mb: Option<u64>,
+        /// Do not let new people sign up.
+        #[arg(long)]
+        no_registration: bool,
+        /// UDP port of the built-in STUN server (default 3478; 0 turns it off).
+        #[arg(long)]
+        stun_port: Option<u16>,
+        /// Extra ICE servers as JSON, e.g. '[{"urls":"turn:turn.example.com","username":"u","credential":"p"}]'.
+        #[arg(long)]
+        ice: Option<String>,
+    },
+    /// Internal: installs a downloaded update (started by the app itself).
+    #[command(hide = true)]
+    ApplyUpdate {
+        #[arg(long)]
+        url: String,
+        #[arg(long)]
+        sha256_url: Option<String>,
+        #[arg(long)]
+        target: PathBuf,
+        #[arg(long)]
+        wait_pid: u32,
+    },
+}
+
+fn env(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+pub fn home() -> PathBuf {
+    if let Some(h) = env("COMMS_HOME") {
+        return PathBuf::from(h);
+    }
+    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("comms")
+}
+
+fn main() {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Some(Cmd::Serve { port, data, host, name, max_upload_mb, no_registration, stun_port, ice }) => {
+            let port = port.or_else(|| env("PORT").and_then(|p| p.parse().ok())).unwrap_or(8740);
+            let host = host
+                .or_else(|| env("COMMS_HOST"))
+                .or_else(|| env("RENDER_EXTERNAL_HOSTNAME"))
+                .unwrap_or_else(|| format!("{}:{port}", app::lan_ip().unwrap_or_else(|| "127.0.0.1".into())));
+            let stun = stun_port.or_else(|| env("COMMS_STUN_PORT").and_then(|p| p.parse().ok())).unwrap_or(3478);
+            let ice = ice.or_else(|| env("COMMS_ICE")).map(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).unwrap_or_else(|e| {
+                eprintln!("--ice is not a JSON list: {e}");
+                std::process::exit(2)
+            }));
+            let cfg = server::Config {
+                data_dir: data.or_else(|| env("COMMS_DATA").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("comms-data")),
+                port,
+                host: host.trim().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_lowercase(),
+                name: name.or_else(|| env("COMMS_NAME")).unwrap_or_else(|| "comms".into()),
+                max_upload: max_upload_mb.or_else(|| env("COMMS_MAX_UPLOAD_MB").and_then(|v| v.parse().ok())).unwrap_or(500) * 1_048_576,
+                registration: !no_registration && env("COMMS_NO_REGISTRATION").is_none(),
+                stun_port: (stun != 0).then_some(stun),
+                extra_ice: ice.unwrap_or_default(),
+            };
+            let rt = tokio::runtime::Runtime::new().expect("tokio");
+            if let Err(e) = rt.block_on(server::serve(cfg)) {
+                eprintln!("comms: {e}");
+                std::process::exit(1);
+            }
+        }
+        Some(Cmd::ApplyUpdate { url, sha256_url, target, wait_pid }) => {
+            let h = home();
+            let _ = std::fs::create_dir_all(&h);
+            if update::apply(&url, sha256_url.as_deref(), &target, wait_pid, &h).is_err() {
+                std::process::exit(1);
+            }
+        }
+        None => app::run(),
+    }
+}

@@ -1,0 +1,5 @@
+target
+tests
+*.md
+.git
+dist

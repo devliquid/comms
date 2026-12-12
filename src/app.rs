@@ -1,0 +1,258 @@
+//! The desktop app: a small local web server for the client (only on 127.0.0.1), its own
+//! window, updates, and optionally a host for friends running inside the app.
+
+use axum::extract::State;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Settings {
+    #[serde(default)]
+    pub host_on: bool,
+    #[serde(default)]
+    pub host_port: Option<u16>,
+    #[serde(default)]
+    pub host_name: Option<String>,
+    #[serde(default)]
+    pub host_address: Option<String>,
+}
+
+struct Local {
+    home: PathBuf,
+    settings: Mutex<Settings>,
+    hosting: Mutex<Option<(tokio::task::JoinHandle<()>, String)>>,
+    host_error: Mutex<Option<String>>,
+    show: Mutex<Option<Box<dyn Fn() + Send>>>,
+}
+
+pub fn lan_ip() -> Option<String> {
+    // The address the system would use to reach the internet (no packet is sent).
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    Some(s.local_addr().ok()?.ip().to_string())
+}
+
+fn load(home: &PathBuf) -> Settings {
+    std::fs::read_to_string(home.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save(home: &PathBuf, s: &Settings) {
+    let _ = std::fs::write(home.join("settings.json"), serde_json::to_string_pretty(s).unwrap());
+}
+
+fn host_cfg(l: &Local) -> crate::server::Config {
+    let s = l.settings.lock().unwrap().clone();
+    let port = s.host_port.unwrap_or(8740);
+    crate::server::Config {
+        data_dir: l.home.join("host"),
+        port,
+        host: s.host_address.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| format!("{}:{port}", lan_ip().unwrap_or("127.0.0.1".into()))),
+        name: s.host_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "comms".into()),
+        max_upload: 500 * 1_048_576,
+        registration: true,
+        stun_port: Some(3478),
+        extra_ice: vec![],
+    }
+}
+
+fn start_hosting(l: &Arc<Local>) {
+    stop_hosting(l);
+    let cfg = host_cfg(l);
+    let addr = cfg.host.clone();
+    let l2 = l.clone();
+    *l.host_error.lock().unwrap() = None;
+    let h = tokio::spawn(async move {
+        if let Err(e) = crate::server::serve(cfg).await {
+            *l2.host_error.lock().unwrap() = Some(e);
+        }
+    });
+    *l.hosting.lock().unwrap() = Some((h, addr));
+}
+
+fn stop_hosting(l: &Local) {
+    if let Some((h, _)) = l.hosting.lock().unwrap().take() {
+        h.abort();
+    }
+}
+
+async fn info(State(l): State<Arc<Local>>) -> Json<Value> {
+    let s = l.settings.lock().unwrap().clone();
+    let running = l.hosting.lock().unwrap().as_ref().map(|(h, a)| (!h.is_finished(), a.clone()));
+    Json(json!({
+        "app": true, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+        "hosting": {"on": s.host_on, "port": s.host_port.unwrap_or(8740), "name": s.host_name, "address": s.host_address,
+                    "running": running.as_ref().map(|r| r.0).unwrap_or(false), "url": running.map(|r| crate::server::host_url(&r.1)),
+                    "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip()},
+    }))
+}
+
+async fn set_hosting(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<Value> {
+    {
+        let mut s = l.settings.lock().unwrap();
+        if let Some(on) = v["on"].as_bool() {
+            s.host_on = on;
+        }
+        if let Some(p) = v["port"].as_u64() {
+            s.host_port = Some(p as u16);
+        }
+        if let Some(n) = v["name"].as_str() {
+            s.host_name = Some(n.to_string());
+        }
+        if let Some(a) = v["address"].as_str() {
+            s.host_address = Some(a.trim().to_string());
+        }
+        save(&l.home, &s);
+    }
+    if l.settings.lock().unwrap().host_on {
+        start_hosting(&l);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    } else {
+        stop_hosting(&l);
+    }
+    info(State(l)).await
+}
+
+async fn check_update() -> Json<Value> {
+    match tokio::task::spawn_blocking(crate::update::check).await.unwrap() {
+        Ok(i) => Json(json!(i)),
+        Err(e) => Json(json!({"error": e})),
+    }
+}
+
+async fn install_update() -> Json<Value> {
+    let r = tokio::task::spawn_blocking(|| {
+        let info = crate::update::check()?;
+        if !info.newer {
+            return Err("you already have the newest version".to_string());
+        }
+        crate::update::hand_over(&info)
+    })
+    .await
+    .unwrap();
+    match r {
+        Ok(()) => {
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                std::process::exit(0);
+            });
+            Json(json!({"ok": true}))
+        }
+        Err(e) => Json(json!({"error": e})),
+    }
+}
+
+async fn show(State(l): State<Arc<Local>>) -> Json<Value> {
+    if let Some(f) = l.show.lock().unwrap().as_ref() {
+        f();
+    }
+    Json(json!({"ok": true}))
+}
+
+async fn open_link(Json(v): Json<Value>) -> Json<Value> {
+    let url = v["url"].as_str().unwrap_or("");
+    if url.starts_with("https://") || url.starts_with("http://") {
+        open_external(url);
+    }
+    Json(json!({"ok": true}))
+}
+
+pub fn open_external(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+/// Linux (and Windows without WebView2): an installed browser in app mode.
+fn open_app_window(url: &str, profile: &std::path::Path) -> bool {
+    let candidates: &[&str] = if cfg!(windows) { &["msedge", "chrome"] } else { &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser"] };
+    for b in candidates {
+        let ok = std::process::Command::new(b)
+            .arg(format!("--app={url}"))
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("--no-first-run")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .is_ok();
+        if ok {
+            return true;
+        }
+    }
+    if !cfg!(windows) && std::process::Command::new("firefox").arg("--new-window").arg(url).spawn().is_ok() {
+        return true;
+    }
+    open_external(url);
+    true
+}
+
+pub fn run() {
+    let home = crate::home();
+    let _ = std::fs::create_dir_all(&home);
+    // One app at a time: a second start brings the first one forward.
+    if let Ok(p) = std::fs::read_to_string(home.join("app.port")) {
+        if let Ok(port) = p.trim().parse::<u16>() {
+            if let Ok(mut s) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), std::time::Duration::from_millis(500)) {
+                use std::io::Write;
+                let _ = s.write_all(b"POST /local/show HTTP/1.0\r\nContent-Length: 0\r\n\r\n");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                return;
+            }
+        }
+    }
+    let rt = tokio::runtime::Runtime::new().expect("tokio");
+    let local = Arc::new(Local { settings: Mutex::new(load(&home)), home: home.clone(), hosting: Mutex::new(None), host_error: Mutex::new(None), show: Mutex::new(None) });
+    let fixed_port: u16 = std::env::var("COMMS_APP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let listener = rt.block_on(tokio::net::TcpListener::bind(("127.0.0.1", fixed_port))).expect("local port");
+    let port = listener.local_addr().unwrap().port();
+    let _ = std::fs::write(home.join("app.port"), port.to_string());
+    let app = Router::new()
+        .route("/", get(crate::ui::index))
+        .route("/app.js", get(crate::ui::app_js))
+        .route("/crypto.js", get(crate::ui::crypto_js))
+        .route("/voice.js", get(crate::ui::voice_js))
+        .route("/style.css", get(crate::ui::style_css))
+        .route("/icon.svg", get(crate::ui::icon))
+        .route("/local/info", get(info))
+        .route("/local/hosting", post(set_hosting))
+        .route("/local/update", get(check_update).post(install_update))
+        .route("/local/show", post(show))
+        .route("/local/open", post(open_link))
+        .with_state(local.clone());
+    rt.spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    if local.settings.lock().unwrap().host_on {
+        let l = local.clone();
+        rt.spawn(async move { start_hosting(&l) });
+    }
+    let url = format!("http://127.0.0.1:{port}/");
+    if std::env::var_os("COMMS_HEADLESS").is_some() {
+        eprintln!("comms app (headless) on {url}");
+        rt.block_on(std::future::pending::<()>());
+    }
+    #[cfg(windows)]
+    {
+        let l = local.clone();
+        match crate::window::run(url.clone(), home.join("webview"), move |f| *l.show.lock().unwrap() = Some(f)) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(home.join("app.port"));
+                std::process::exit(0);
+            }
+            Err(e) => eprintln!("comms: {e}; using a browser window"),
+        }
+    }
+    open_app_window(&url, &home.join("browser-profile"));
+    // Keep serving while the browser window is open (closing it does not stop comms here;
+    // the hosted server, if on, keeps running too).
+    rt.block_on(std::future::pending::<()>());
+}

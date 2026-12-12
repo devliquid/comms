@@ -1,0 +1,39 @@
+[package]
+name = "comms"
+version = "0.1.0"
+edition = "2021"
+description = "Private chat, voice and screen sharing: a light desktop app and a server anyone can host"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.8"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "sync", "time", "signal", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+axum = { version = "0.8", features = ["ws", "multipart"] }
+tower-http = { version = "0.6", features = ["cors"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+mime_guess = "2"
+dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+wry = "0.58"
+tao = "0.38"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+# Linux: WebKitGTK's WebRTC support is incomplete, so the window there is an installed
+# browser in app mode (Chromium, Chrome, Edge, Brave or Firefox).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+strip = true
+opt-level = "s"
