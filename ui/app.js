@@ -526,6 +526,7 @@ function fileHtml(f, e2e, mid, i) {
   const type = f.type || '';
   const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
   const src = e2e ? '' : `src="${esc(f.url)}"`;
+  if (View3D.can(f.name)) return View3D.card(f, enc);
   if (type.startsWith('image/') && f.size < 30 * 1048576) return `<img class="media" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}" data-name="${esc(f.name)}" alt="${esc(f.name)}" data-act="open-media">`;
   if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<video class="media" controls preload="metadata" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}"></video>`;
   if (type.startsWith('audio/') && !e2e) return `<audio controls preload="none" src="${esc(f.url)}" style="margin-top:6px;display:block"></audio>`;
@@ -562,9 +563,10 @@ async function decryptedBlob(url, key, iv, type) {
 }
 function hydrateMedia(box) {
   for (const el of $$('[data-key]', box)) {
-    if (el.tagName === 'BUTTON' || el.src) continue;
+    if (el.tagName === 'BUTTON' || el.classList.contains('model3d') || el.src) continue;
     decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, el.dataset.type).then((u) => { el.src = u; }).catch(() => { el.replaceWith(Object.assign(document.createElement('div'), { className: 'small faint', textContent: 'Could not open this file.' })); });
   }
+  View3D.hydrate(box);
 }
 
 async function openDm(acc, m) {
@@ -1568,10 +1570,7 @@ async function settingsDialog(section = 'account') {
     $('#s-q').onchange = (e) => AudioPrefs.set({ quality: e.target.value });
     $('#s-a').onchange = (e) => AudioPrefs.set({ shareAudio: e.target.checked });
   } else if (section === 'look') {
-    sec.innerHTML = `<label>Theme</label><select id="l-t"><option value="dark">Dark</option><option value="light" ${store.get('theme') === 'light' ? 'selected' : ''}>Light</option></select>
-      <label class="check" style="margin-top:12px"><input type="checkbox" id="l-n" ${store.get('notify', true) ? 'checked' : ''}> Desktop notifications for private messages and mentions</label>`;
-    $('#l-t').onchange = (e) => { store.set('theme', e.target.value); document.documentElement.classList.toggle('light', e.target.value === 'light'); };
-    $('#l-n').onchange = (e) => { store.set('notify', e.target.checked); if (e.target.checked && 'Notification' in window) Notification.requestPermission(); };
+    Theme.editor(sec);
   } else if (section === 'sounds') {
     const ck = (id, key, label, def = true) => `<label class="check"><input type="checkbox" id="${id}" data-key="${key}" ${store.get(key, def) ? 'checked' : ''}> ${label}</label>`;
     sec.innerHTML = `${ck('s-on', 'sounds', 'Play sounds')}
@@ -1819,6 +1818,8 @@ document.addEventListener('click', async (e) => {
     case 'edit-cancel': e.preventDefault(); view.editing = null; refreshMain(); break;
     case 'del-msg': if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); } break;
     case 'react': toggleReaction(acc, id, el.dataset.emoji); break;
+    case 'v3d-load': View3D.load(el.closest('.model3d')); break;
+    case 'v3d-big': View3D.big(el.closest('.model3d')); break;
     case 'react-pick': { const r = el.getBoundingClientRect(); emojiPicker(r.left - 200, r.bottom + 4, (emo) => toggleReaction(acc, id, emo)); break; }
     case 'reply': startReply(acc, id); break;
     case 'cancel-reply': delete replying[el.dataset.c]; renderMain(); break;
@@ -1928,7 +1929,7 @@ window.commsBack = () => {
 
 // ---------- start ----------
 (async () => {
-  if (store.get('theme') === 'light') document.documentElement.classList.add('light');
+  Theme.apply();
   await localInfo();
   if (!Local.app && !Android) document.title = 'comms · ' + location.host;
   render();

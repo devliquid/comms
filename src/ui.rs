@@ -8,6 +8,8 @@ const APP_JS: &str = include_str!("../ui/app.js");
 const CRYPTO_JS: &str = include_str!("../ui/crypto.js");
 const VOICE_JS: &str = include_str!("../ui/voice.js");
 const KEEP_JS: &str = include_str!("../ui/keep.js");
+const THEME_JS: &str = include_str!("../ui/theme.js");
+const VIEW3D_JS: &str = include_str!("../ui/viewer3d.js");
 const STYLE: &str = include_str!("../ui/style.css");
 const ICON: &str = include_str!("../ui/icon.svg");
 
@@ -34,6 +36,12 @@ pub async fn crypto_js() -> impl IntoResponse {
 }
 pub async fn keep_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", KEEP_JS)
+}
+pub async fn theme_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", THEME_JS)
+}
+pub async fn viewer3d_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", VIEW3D_JS)
 }
 pub async fn voice_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", VOICE_JS)

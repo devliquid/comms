@@ -1,0 +1,194 @@
+// Themes and custom CSS, and the 3D viewer for STL, OBJ and 3MF files (in a channel and in an
+// encrypted conversation). Usage: node tests/look.mjs <comms binary> <scratch folder> [browser exe]
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+
+const [bin, scratch, browserArg] = process.argv.slice(2);
+const browser = browserArg || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+fs.rmSync(scratch, { recursive: true, force: true });
+fs.mkdirSync(scratch, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
+const procs = [];
+const PORT = 18781, HOST = `http://127.0.0.1:${PORT}`;
+procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', `127.0.0.1:${PORT}`, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: 'ignore' }));
+
+const cx = { crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob, console };
+vm.createContext(cx);
+vm.runInContext(fs.readFileSync(new URL('../ui/crypto.js', import.meta.url), 'utf8') + '\nthis.CX = CX;', cx);
+const CX = cx.CX;
+async function api(u, method, p, body) {
+  const r = await fetch(HOST + p, { method, headers: { ...(u.token ? { Authorization: 'Bearer ' + u.token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(v.error || r.status); e.status = r.status; throw e; }
+  return v;
+}
+async function apiUser(name) {
+  const keys = await CX.passwordKeys('pass ' + name, name);
+  const id = await CX.newIdentity();
+  const v = await api({}, 'POST', '/api/register', { name, display: name[0].toUpperCase() + name.slice(1), auth_key: keys.authKey, identity_pub: id.pub, key_backup: await CX.sealBackup(keys.sealKey, id.priv) });
+  const u = { name, token: v.token, id: v.user.id, events: [] };
+  u.ws = new WebSocket(HOST.replace('http', 'ws') + '/api/ws?token=' + v.token);
+  u.ws.onmessage = (e) => u.events.push(JSON.parse(e.data));
+  await new Promise((r) => (u.ws.onopen = r));
+  return u;
+}
+const status = async (f) => { try { await f(); return 200; } catch (e) { return e.status; } };
+
+async function openBrowser(name, port) {
+  const p = spawn(browser, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(scratch, 'profile-' + name)}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1400,880', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+  procs.push(p);
+  let target;
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch (e) {} if (!target) await sleep(150); }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0; const waiting = new Map(); const errors = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  };
+  const cmd = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  await cmd('Runtime.enable'); await cmd('Page.enable');
+  return {
+    name, errors, cmd,
+    async eval(expr) {
+      const r = await cmd('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true, userGesture: true });
+      if (r.result?.exceptionDetails) throw new Error(name + ': ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+      return r.result?.result?.value;
+    },
+    async until(expr, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await this.eval(expr); if (v) return v; } catch (e) {} await sleep(120); } return null; },
+    async shot(file) { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(scratch, file), Buffer.from(r.result.data, 'base64')); },
+    async go(url) { await cmd('Page.navigate', { url }); await sleep(600); },
+  };
+}
+const set = (sel, v) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }`;
+const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`;
+const key = (sel, k) => `document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }));`;
+async function signUp(p, name, pw) {
+  await p.go(HOST + '/');
+  await p.until(`return !!document.querySelector('[data-mode=up]')`);
+  await p.eval(click('[data-mode=up]'));
+  await p.eval(`${set('#au-name', name)} ${set('#au-display', name[0].toUpperCase() + name.slice(1))} ${set('#au-pw', pw)} ${set('#au-pw2', pw)} ${click('#au-go')}`);
+  return p.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 20000);
+}
+const post = (p, text, extra = '') => p.eval(`${set('textarea[data-draft=main]', text)} ${extra} await send('main'); return true;`);
+
+
+// ---- test models ----
+function cubeTris(s) { // 12 triangles, s mm
+  const v = [[0,0,0],[s,0,0],[s,s,0],[0,s,0],[0,0,s],[s,0,s],[s,s,s],[0,s,s]];
+  const f = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  return { v, f };
+}
+function stlBinary(w, d, h) {
+  const { v, f } = cubeTris(1);
+  const b = Buffer.alloc(84 + f.length * 50); b.writeUInt32LE(f.length, 80);
+  f.forEach((t, i) => t.forEach((k, j) => { const p = v[k]; [p[0] * w, p[1] * d, p[2] * h].forEach((x, a) => b.writeFloatLE(x, 84 + i * 50 + 12 + j * 12 + a * 4)); }));
+  return b;
+}
+function obj() { const { v, f } = cubeTris(10); return Buffer.from(v.map((p) => `v ${p.join(' ')}`).join('\n') + '\n' + f.map((t) => `f ${t.map((k) => k + 1).join(' ')}`).join('\n') + '\n'); }
+function crc32(buf) { let c, crc = ~0; for (const x of buf) { c = (crc ^ x) & 255; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1; crc = (crc >>> 8) ^ c; } return ~crc >>> 0; }
+function zip(files) {
+  const parts = [], central = []; let off = 0;
+  for (const [name, text] of files) {
+    const data = Buffer.from(text), comp = zlib.deflateRawSync(data), nb = Buffer.from(name), crc = crc32(data);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
+    parts.push(lh, nb, comp);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+    central.push(ch, nb); off += 30 + nb.length + comp.length;
+  }
+  const cd = Buffer.concat(central), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Buffer.concat([...parts, cd, e]);
+}
+function threeMf() {
+  const { v, f } = cubeTris(20);
+  const mesh = `<mesh><vertices>${v.map((p) => `<vertex x="${p[0]}" y="${p[1]}" z="${p[2]}"/>`).join('')}</vertices><triangles>${f.map((t, i) => `<triangle v1="${t[0]}" v2="${t[1]}" v3="${t[2]}"${i < 6 ? ' p1="1"' : ''}/>`).join('')}</triangles></mesh>`;
+  const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><basematerials id="1"><base name="Red" displaycolor="#FF0000"/><base name="Blue" displaycolor="#0000FF"/></basematerials><object id="2" type="model" pid="1" pindex="0">${mesh}</object><object id="3" type="model"><components><component objectid="2" transform="1 0 0 0 1 0 0 0 1 30 0 0"/></components></object></resources><build><item objectid="2"/><item objectid="3"/></build></model>`;
+  return zip([['[Content_Types].xml', '<Types/>'], ['_rels/.rels', '<Relationships><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'], ['3D/3dmodel.model', model]]);
+}
+const files = { 'bracket.stl': stlBinary(40, 20, 10), 'box.obj': obj(), 'pair.3mf': threeMf() };
+const asFile = (name) => `new File([Uint8Array.from(atob(${JSON.stringify(files[name].toString('base64'))}), c => c.charCodeAt(0))], ${JSON.stringify(name)})`;
+
+try {
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(HOST + '/api/info')).ok) break; } catch (e) {} await sleep(100); }
+  const A = await openBrowser('ann', 9331), B = await openBrowser('bob', 9332);
+  ok(await signUp(A, 'ann', 'password one'), 'Ann signs up');
+  ok(await signUp(B, 'bob', 'password two'), 'Bob signs up');
+  for (const p of [A, B]) await p.eval(`window.confirm = () => true; return 1`);
+
+  console.log('themes');
+  await A.eval(`settingsDialog('look'); return 1`);
+  ok(await A.until(`return document.querySelectorAll('.preset').length === 7`), 'Appearance shows 7 looks');
+  await A.eval(`document.querySelector('[data-preset=midnight]').click(); return 1`);
+  ok(await A.eval(`return getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim() === '#0b0d1a'`), 'choosing Midnight changes the colours at once');
+  await A.eval(`const i = document.querySelector('[data-var=accent]'); i.value = '#ff3366'; i.dispatchEvent(new Event('input')); return 1`);
+  ok(await A.eval(`return getComputedStyle(document.querySelector('button.primary') || document.body).getPropertyValue('--accent').trim() === '#ff3366'`), 'an own accent colour applies');
+  await A.eval(`${set('#th-css', '.msg .author { color: rgb(1, 2, 3) }')} return 1`);
+  await A.eval(`${set('#th-density', 'compact')} ${set('#th-radius', '4')} return 1`);
+  await sleep(400);
+  ok(await A.eval(`return document.getElementById('user-css').textContent.includes('rgb(1, 2, 3)') && document.body.classList.contains('compact') && getComputedStyle(document.documentElement).getPropertyValue('--radius').trim() === '4px'`), 'own CSS, compact spacing and corners apply');
+  const exported = await A.eval(`return Theme.exportJson()`);
+  await A.go(HOST + '/'); await A.until(`return accounts[0] && accounts[0].conn`, 15000);
+  ok(await A.eval(`return getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#ff3366' && document.getElementById('user-css').textContent.includes('rgb(1, 2, 3)')`), 'the look is kept after a restart');
+  await B.eval(`Theme.save(Theme.importJson(${JSON.stringify(exported)})); return 1`);
+  ok(await B.eval(`return getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim() === '#0b0d1a' && getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#ff3366'`), 'a saved theme loads on another device');
+  ok(await B.eval(`try { Theme.importJson('{"x":1}'); return false; } catch (e) { return true; }`), 'other files are refused');
+  ok(await A.eval(`return getComputedStyle(document.documentElement).getPropertyValue('--on-accent').trim() !== ''`), 'button text colour follows the accent');
+  await A.eval(`closeModal(); Theme.save({ ...Theme.get(), preset: 'light', base: 'light', colors: {}, css: '' }); return 1`);
+  ok(await A.eval(`return document.documentElement.classList.contains('light')`), 'Light still works');
+  await A.eval(`Theme.save({ ...Theme.get(), preset: 'dark', base: 'dark', colors: {}, css: '', density: 'cozy', radius: 10 }); return 1`);
+
+  console.log('3D models in a channel');
+  await A.eval(click('[data-act=new-space]'));
+  await A.eval(`${set('#ns-name', 'Makers')} ${click('#ns-create')}`);
+  await A.until(`return accounts[0].state.spaces.length === 1`);
+  const sp = await A.eval(`return accounts[0].state.spaces[0]`);
+  const ch = sp.channels.find((c) => c.kind === 'text').id;
+  await B.eval(`await accounts[0].api('POST', '/api/spaces/join', { code: ${JSON.stringify(sp.invite)} }); return 1`);
+  await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await B.until(`return accounts[0].state.spaces.length === 1`);
+  await B.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.until(`return !!document.querySelector('textarea[data-draft=main]')`);
+  for (const name of Object.keys(files)) await A.eval(`pending.main = [${asFile(name)}]; await send('main'); return 1`);
+  ok(await B.until(`return document.querySelectorAll('.model3d').length === 3`), 'Bob sees three 3D model cards');
+  ok(await B.until(`return document.querySelectorAll('.model3d canvas').length === 3`, 15000), 'small models open by themselves');
+  const stats = await B.until(`const out = {}; for (const [u, e] of View3D.live) if (e.viewer && e.viewer.frames > 0) out[[...document.querySelectorAll('.model3d')].find(c => c.dataset.url === u).dataset.name] = { t: e.viewer.triangles, s: e.viewer.size.map(v => Math.round(v)), col: !!e.model.col }; return Object.keys(out).length === 3 && out`, 15000);
+  ok(stats && stats['bracket.stl'].t === 12 && stats['bracket.stl'].s.join() === '40,20,10', 'STL: 12 triangles, 40 × 20 × 10');
+  ok(stats && stats['box.obj'].t === 12 && stats['box.obj'].s.join() === '10,10,10', 'OBJ: 12 triangles, 10 × 10 × 10');
+  ok(stats && stats['pair.3mf'].t === 24 && stats['pair.3mf'].s.join() === '50,20,20' && stats['pair.3mf'].col, '3MF: two placed parts (24 triangles, 50 × 20 × 20) with their colours');
+  ok(await B.eval(`return [...document.querySelectorAll('.v3d-info')].some(i => i.textContent.includes('40 × 20 × 10'))`), 'the card shows the size');
+  const painted = await B.eval(`const c = document.querySelector('.model3d canvas'); const gl = c.getContext('webgl'); const px = new Uint8Array(4); gl.readPixels(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]`);
+  ok(painted && (painted[0] + painted[1] + painted[2]) > 60, 'the model is drawn (centre pixel ' + painted + ')');
+  const before = await B.eval(`return [...View3D.live.values()][0].viewer.canvas`) === undefined;
+  await B.eval(`const c = document.querySelector('.model3d canvas'); window._c = c; const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 50, clientY: r.top + 50, pointerId: 1, bubbles: true })); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 120, clientY: r.top + 80, pointerId: 1, bubbles: true })); c.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true })); c.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, bubbles: true, cancelable: true })); return 1`);
+  await post(A, 'nice parts');
+  ok(await B.until(`return document.querySelector('.model3d canvas') === window._c`), 'an open model stays open (not reloaded) when new messages arrive');
+  await B.eval(`document.querySelector('.model3d [data-act=v3d-big]').click(); return 1`);
+  ok(await B.until(`return !!document.querySelector('.v3d-modal canvas')`), 'the ⤢ button shows the model big');
+  await B.shot('model-big.png');
+  await B.eval(`closeModal(); return 1`);
+  ok(await B.eval(`return !document.querySelector('.v3d-modal')`), 'and closes again');
+  await B.shot('models.png');
+
+  console.log('3D model in an encrypted conversation');
+  const conv = await A.eval(`const c = await accounts[0].api('POST', '/api/convs', { members: ['bob'] }); if (!accounts[0].conv(c.id)) accounts[0].state.convs.push(c); go({ kind: 'home', convId: c.id }); return c.id`);
+  await A.until(`return !!document.querySelector('textarea[data-draft=main]')`);
+  await A.eval(`pending.main = [${asFile('bracket.stl')}]; await send('main'); return 1`);
+  await B.until(`return !!accounts[0].conv('${conv}')`);
+  await B.eval(`go({ kind: 'home', convId: '${conv}' }); return 1`);
+  ok(await B.until(`const c = document.querySelector('#msgs .model3d'); const e = c && View3D.live.get(c.dataset.url); return e && e.viewer && e.viewer.triangles === 12`, 15000), 'an encrypted STL is decrypted and shown');
+
+  for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
+} catch (e) {
+  console.error(e); failed++;
+} finally {
+  for (const p of procs) try { p.kill(); } catch (e) {}
+}
+console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+process.exit(failed ? 1 : 0);

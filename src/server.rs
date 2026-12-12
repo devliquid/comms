@@ -213,6 +213,8 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/keep.js", get(crate::ui::keep_js))
         .route("/crypto.js", get(crate::ui::crypto_js))
         .route("/voice.js", get(crate::ui::voice_js))
+        .route("/theme.js", get(crate::ui::theme_js))
+        .route("/viewer3d.js", get(crate::ui::viewer3d_js))
         .route("/style.css", get(crate::ui::style_css))
         .route("/icon.svg", get(crate::ui::icon))
         .route("/api/info", get(info))
