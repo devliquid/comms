@@ -10,6 +10,7 @@ const VOICE_JS: &str = include_str!("../ui/voice.js");
 const KEEP_JS: &str = include_str!("../ui/keep.js");
 const THEME_JS: &str = include_str!("../ui/theme.js");
 const VIEW3D_JS: &str = include_str!("../ui/viewer3d.js");
+const CHANGES: &str = include_str!("../ui/changes.json");
 const STYLE: &str = include_str!("../ui/style.css");
 const ICON: &str = include_str!("../ui/icon.svg");
 
@@ -40,6 +41,11 @@ pub async fn keep_js() -> impl IntoResponse {
 pub async fn theme_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", THEME_JS)
 }
+/// What each version changed (shown in Settings > What's new).
+pub async fn changes_json() -> impl IntoResponse {
+    page("application/json; charset=utf-8", CHANGES)
+}
+
 pub async fn viewer3d_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", VIEW3D_JS)
 }

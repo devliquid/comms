@@ -1,0 +1,109 @@
+[
+  {
+    "version": "0.1.4",
+    "date": null,
+    "groups": [
+      {
+        "title": "Talk",
+        "items": [
+          "React to messages with emoji, reply to a message (with a quote you can click to jump to it), and edit or delete your own messages",
+          "Search a space or a private conversation, then jump to any result, even very old ones",
+          "@mentions with suggestions as you type, unread markers and mention counts that follow you across devices",
+          "Mute a channel, a whole space or a private conversation",
+          "Pin messages and see a channel's pins in one list",
+          "All of these work in private, end-to-end encrypted conversations too"
+        ]
+      },
+      {
+        "title": "People and moderation",
+        "items": [
+          "Roles: owner, admins and moderators; moderators can remove messages, pin, and kick or ban members",
+          "A list of banned people, to unban them from",
+          "Your status: online, away (also set by itself when you're idle), do not disturb or invisible, with your own short message"
+        ]
+      },
+      {
+        "title": "New",
+        "items": [
+          "Appearance editor: ready-made looks, your own colours, font, size, spacing, corners, and your own CSS; save and share a look as a file",
+          "3D viewer: STL, OBJ and 3MF files open right in the chat; turn, zoom and look at them full size, with their size in millimetres",
+          "Event cards for game nights and raids: Going, Maybe or Can't go, a limit on places, times shown in everyone's own time zone, a calendar file and a reminder",
+          "Watch together in calls: a shared player for a video from the chat, a link, or everyone's own copy of a file, kept in step for play, pause, skipping and speed",
+          "Game servers: a Servers tab in each space shows who's playing, the map and the version (Minecraft, Valheim, 7 Days to Die, ARK, Rust, Counter-Strike and other Steam games), and admins can run console commands (RCON and the 7 Days to Die console)",
+          "Sounds for messages, mentions and people joining or leaving a call, each with its own switch"
+        ]
+      },
+      {
+        "title": "Hosting",
+        "items": [
+          "Keep a host's files in a folder of your choice (another drive or a NAS share) or in an S3-compatible bucket, so big communities don't fill the host's disk or use up its bandwidth; settings and a test button in Host a server"
+        ]
+      },
+      {
+        "title": "Fixes",
+        "items": [
+          "The Windows app keeps what you saved between starts, and the sign-in box remembers the host, your name and (if you tick it) your password",
+          "People who join a space while you're online show as online straight away",
+          "The version is shown at the top of the app, and Settings has the list of what each version changed"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.3",
+    "date": "2026-12-12",
+    "groups": [
+      {
+        "title": "Fixes",
+        "items": [
+          "Microphone test: your settings and Hear myself take effect while the test runs",
+          "No echo cancellation while you listen to yourself, so you hear what others will hear"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.2",
+    "date": "2026-12-12",
+    "groups": [
+      {
+        "title": "New",
+        "items": [
+          "Voice typing: a microphone button by every message box",
+          "Push to talk in calls",
+          "Hosts can add a note next to their file size limit, and the sign-in box shows the limit"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-12-12",
+    "groups": [
+      {
+        "title": "Fixes",
+        "items": [
+          "Sign-up explains the name rule and names the character that isn't allowed",
+          "Invisible characters from copy and paste are removed from names",
+          "Host owners can remove an account with comms delete-user"
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-12-12",
+    "groups": [
+      {
+        "title": "First version",
+        "items": [
+          "Spaces with text channels, channels inside channels, threads and a wiki",
+          "Voice calls, camera and screen sharing straight between people, up to 4K and 60 frames a second with sound",
+          "Private conversations, their calls and files are end-to-end encrypted",
+          "Run your own host with one program, and talk with people on other hosts (name@host)",
+          "Windows app, Linux AppImage and Android app, each updating itself"
+        ]
+      }
+    ]
+  }
+]

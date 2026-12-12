@@ -249,6 +249,26 @@ try {
   ok(await B.until(`return !!document.querySelector('.stage .vtile')`), 'the call goes on as before');
   for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
 
+  console.log("version and what's new");
+  const ver = JSON.parse(fs.readFileSync(new URL('../ui/changes.json', import.meta.url), 'utf8'));
+  const cargo = fs.readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8').match(/^version = "(.+)"/m)[1];
+  ok(ver[0].version === cargo, `the newest entry in the list of changes is this version (${cargo})`);
+  ok(ver.every((v) => v.version && v.groups.length && v.groups.every((g) => g.title && g.items.length)), 'every version in the list has changes');
+  ok(await A.until(`return document.querySelector('.rail .ver')?.textContent === 'v${cargo}'`), 'the version shows at the top of the app');
+  ok(await A.eval(`return document.title.startsWith('comms ${cargo}')`), 'and in the window title');
+  await A.eval(click('.rail .ver'));
+  ok(await A.until(`return document.querySelectorAll('.settings .chg').length === ${ver.length}`), "clicking it opens What's new with every version");
+  ok(await A.eval(`const c = document.querySelector('.settings .chg.cur'); return c && c.querySelector('h4').textContent.includes('${cargo}') && c.textContent.includes('you have this one') && c.textContent.includes('Watch together')`), 'the version you have is marked');
+  ok(await A.eval(`return [...document.querySelectorAll('.settings .chg h4')].map(h => h.textContent).join('|').includes('0.1.0')`), 'down to the first version');
+  await A.shot('whats-new.png');
+  await A.eval(`closeModal(); store.set('seenVersion', '0.1.0'); document.querySelectorAll('.toast').forEach(t => t.remove()); await whatsNewOnce(); return 1`);
+  ok(await A.until(`return [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('updated to ${cargo}'))`), 'after an update the app says so once');
+  await A.eval(`[...document.querySelectorAll('.toast button')].find(b => /what's new/i.test(b.textContent)).click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('.settings .chg.cur')`), "and its button opens What's new");
+  await A.eval(`closeModal(); document.querySelectorAll('.toast').forEach(t => t.remove()); await whatsNewOnce(); return 1`);
+  ok(await A.eval(`return ![...document.querySelectorAll('.toast')].some(t => t.textContent.includes('updated to'))`), 'but not again');
+  ok((await fetch(HOST + '/changes.json')).ok, 'a host serves the list too');
+
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
 } catch (e) {
   console.error(e); failed++;

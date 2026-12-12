@@ -1,6 +1,6 @@
 [package]
 name = "comms"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Private chat, voice and screen sharing: a light desktop app and a server anyone can host"
 license = "MIT"

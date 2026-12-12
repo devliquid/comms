@@ -285,11 +285,40 @@ function render() {
   renderRail(); renderSide(); renderMain();
 }
 
+// ---------- version and what's new ----------
+const Changes = { list: null, async load() { if (!this.list) { try { this.list = await (await fetch('changes.json', { cache: 'no-cache' })).json(); } catch (e) { this.list = []; } } return this.list; } };
+function appVersion() {
+  try { if (Local.info && Local.info.version) return Local.info.version; } catch (e) {}
+  try { if (Android) return Android.version(); } catch (e) {}
+  return Changes.list && Changes.list[0] ? Changes.list[0].version : '';
+}
+function showVersion() {
+  const v = appVersion(); if (!v) return;
+  document.title = 'comms ' + v + (!Local.app && !Android ? ' · ' + location.host : '');
+  const el = $('.rail .ver'); if (el) el.textContent = 'v' + v;
+}
+function changesHtml(list, current) {
+  if (!list || !list.length) return '<p class="dim">The list of changes could not be loaded.</p>';
+  const day = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  return list.map((v) => `<div class="chg ${v.version === current ? 'cur' : ''}"><h4>comms ${esc(v.version)} <span class="small dim">${v.date ? day(v.date) : 'not released yet'}</span>${v.version === current ? ' <span class="chip">you have this one</span>' : ''}</h4>
+    ${v.groups.map((g) => `<div class="small dim chg-g">${esc(g.title)}</div><ul>${g.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`).join('')}</div>`).join('');
+}
+// After an update: say so once, with a way to see what changed.
+async function whatsNewOnce() {
+  await Changes.load(); showVersion();
+  const v = appVersion(); if (!v) return;
+  const seen = store.get('seenVersion', null);
+  store.set('seenVersion', v);
+  if (seen && seen !== v) {
+    toast(`comms was updated to ${v}.`, false, [["See what's new", () => settingsDialog('changes')]]);
+  }
+}
+
 function renderRail() {
   const rail = $('.rail'); if (!rail) return;
   let dmUnread = 0;
   for (const a of accounts) for (const c of a.state?.convs || []) if (c.last_seq > c.last_read && !isMuted(a, 'conv:' + c.id)) dmUnread++;
-  let h = `<div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
+  let h = `<div class="ver" data-act="whats-new" title="What's new in each version">${appVersion() ? 'v' + esc(appVersion()) : ''}</div><div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
   accounts.forEach((a, i) => {
     if (accounts.length > 1 || a.offline || a.signedOut) h += `<div class="host-label" title="${esc(a.host)}">${a.signedOut ? '⚠ ' : a.offline ? '○ ' : ''}${esc(a.info.name && a.info.name !== 'comms' ? a.info.name : a.host)}</div>`;
     for (const sp of a.state?.spaces || []) {
@@ -1793,7 +1822,7 @@ async function bansDialog(acc, sp) {
 let micTest = null;
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -1938,6 +1967,9 @@ async function settingsDialog(section = 'account') {
       <li>Your password never leaves your device: the host receives a key derived from it, and your encryption key is stored on the host sealed with a second key it never sees.</li>
       <li>Messages in a space's channels are readable by the host, like a forum, so it can show history to new members. Use a private conversation for anything personal.</li>
       <li>Anyone can run their own host and still talk to people on other hosts.</li></ul>`;
+  } else if (section === 'changes') {
+    sec.innerHTML = '<div class="dim">Loading…</div>';
+    Changes.load().then((list) => { sec.innerHTML = `<p>Everything each version of comms added or fixed, newest first.</p>${changesHtml(list, appVersion())}`; });
   } else if (section === 'about') {
     sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : Android ? Android.version() : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
       <p class="small dim">Hosts: ${accounts.map((a) => esc(a.host) + ' (' + esc(a.info.version || '?') + ')').join(', ')}</p>`;
@@ -2110,6 +2142,7 @@ document.addEventListener('click', async (e) => {
     case 'new-space': newSpaceDialog(); break;
     case 'add-account': adding = true; authMode = 'in'; render(); break;
     case 'settings': settingsDialog(); break;
+    case 'whats-new': settingsDialog('changes'); break;
     case 'conv': showMain(true); go({ acc: +el.dataset.acc, kind: 'home', convId: id, stage: false }); break;
     case 'new-conv': newConvDialog(); break;
     case 'channel': showMain(true); go({ channelId: +id, stage: false }); break;
@@ -2268,6 +2301,7 @@ window.commsBack = () => {
   await localInfo();
   if (!Local.app && !Android) document.title = 'comms · ' + location.host;
   render();
+  whatsNewOnce().then(renderRail);
   await Promise.all(accounts.map((a) => a.start()));
   if (view.acc >= accounts.length) view.acc = 0;
   render(); afterNavigate();
