@@ -395,15 +395,21 @@ class Call {
 class MicTest {
   async start(onLevel, hear) {
     const p = AudioPrefs.get();
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: p.input && p.input !== 'default' ? { exact: p.input } : undefined, noiseSuppression: p.noiseSuppression, echoCancellation: p.echoCancellation, autoGainControl: p.autoGain } });
-    this.ctx = new AudioContext();
+    // While you hear yourself, echo cancellation would treat your own voice coming out of the
+    // speakers as an echo and keep cutting it out, so it stays off for this test.
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: p.input && p.input !== 'default' ? { exact: p.input } : undefined,
+      noiseSuppression: p.noiseSuppression, echoCancellation: hear ? false : p.echoCancellation, autoGainControl: p.autoGain, channelCount: 1 } });
+    this.ctx = new AudioContext({ latencyHint: 'interactive' });
+    if (this.ctx.state === 'suspended') await this.ctx.resume().catch(() => {});
     const src = this.ctx.createMediaStreamSource(this.stream);
-    const g = this.ctx.createGain(); g.gain.value = p.inputGain;
+    this.gain = this.ctx.createGain(); this.gain.gain.value = p.inputGain;
     const an = this.ctx.createAnalyser(); an.fftSize = 512;
-    src.connect(g); g.connect(an);
-    if (hear) { g.connect(this.ctx.destination); if (p.output !== 'default' && this.ctx.setSinkId) this.ctx.setSinkId(p.output).catch(() => {}); }
+    src.connect(this.gain); this.gain.connect(an);
+    if (hear) { this.gain.connect(this.ctx.destination); if (p.output !== 'default' && this.ctx.setSinkId) this.ctx.setSinkId(p.output).catch(() => {}); }
     const buf = new Float32Array(512);
     this.timer = setInterval(() => { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; onLevel(20 * Math.log10(Math.sqrt(s / 512) + 1e-9)); }, 60);
+    const t = this.stream.getAudioTracks()[0];
+    this.settings = t && t.getSettings ? t.getSettings() : {};
   }
   stop() { clearInterval(this.timer); if (this.stream) this.stream.getTracks().forEach((t) => t.stop()); if (this.ctx) this.ctx.close(); }
 }

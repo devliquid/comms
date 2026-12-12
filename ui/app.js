@@ -1127,8 +1127,16 @@ async function settingsDialog(section = 'account') {
       <input type="range" id="a-thr" min="-90" max="-20" value="${p.gate}" style="width:100%">
       <div class="meter" style="margin-top:6px"><div id="a-lvl"></div><span class="thr" id="a-thrmark" style="left:${(p.gate + 90) / 70 * 100}%"></span></div>
       <div class="row" style="margin-top:12px"><button id="a-test">Test microphone</button><label class="check" style="margin:0"><input type="checkbox" id="a-hear"> Hear myself</label></div>
+      <div class="small dim" id="a-testinfo" style="margin-top:6px"></div>
       <p class="small dim" style="margin-top:14px">Each person in a call has their own volume (up to 400%), noise filter and output device: open the 🔊 button on their tile, or right-click them in the channel list.</p>`;
-    const apply = () => { if (Voice.call) Voice.call.openMic(); };
+    // The browser shares one microphone between a call and the test, so they reopen in order:
+    // the test lets go, the call reopens with the new settings, then the test starts again.
+    const apply = async () => {
+      const testing = !!micTest;
+      if (testing) { micTest.stop(); micTest = null; }
+      if (Voice.call) { await new Promise((r) => setTimeout(r, 150)); await Voice.call.openMic(); }
+      if (testing) startTest();
+    };
     $('#a-in').onchange = (e) => { AudioPrefs.set({ input: e.target.value }); apply(); };
     $('#a-out').onchange = (e) => { AudioPrefs.set({ output: e.target.value }); if (Voice.call) { if (Voice.call.ctx.setSinkId) Voice.call.ctx.setSinkId(e.target.value === 'default' ? '' : e.target.value).catch(() => {}); for (const pp of Voice.call.peers.values()) Voice.call.applyUser(pp); } };
     $('#a-gain').oninput = (e) => { AudioPrefs.set({ inputGain: e.target.value / 100 }); $('#a-gv').textContent = e.target.value + '%'; if (Voice.call && Voice.call.inGain) Voice.call.inGain.gain.value = e.target.value / 100; };
@@ -1140,11 +1148,24 @@ async function settingsDialog(section = 'account') {
       capturePttKey((k) => { if (k) { AudioPrefs.set({ ptt: k }); $('#a-pttkey').textContent = k.label; syncPtt(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } e.target.textContent = 'Change key'; });
     };
     $('#a-thr').oninput = (e) => { AudioPrefs.set({ gate: +e.target.value }); $('#a-thv').textContent = e.target.value + ' dB'; $('#a-thrmark').style.left = ((+e.target.value + 90) / 70 * 100) + '%'; };
-    $('#a-test').onclick = async () => {
-      if (micTest) { micTest.stop(); micTest = null; $('#a-test').textContent = 'Test microphone'; $('#a-lvl').style.width = 0; return; }
-      micTest = new MicTest();
-      try { await micTest.start((db) => { const el = $('#a-lvl'); if (el) el.style.width = Math.max(0, Math.min(100, (db + 90) / 70 * 100)) + '%'; }, $('#a-hear').checked); $('#a-test').textContent = 'Stop test'; } catch (e) { toast('Microphone: ' + e.message, true); micTest = null; }
+    // The test restarts whenever a setting changes, so what you hear is what the setting does.
+    const startTest = async () => {
+      const old = micTest; micTest = new MicTest();
+      if (old) { old.stop(); await new Promise((r) => setTimeout(r, 150)); }
+      const hear = $('#a-hear').checked;
+      try {
+        await micTest.start((db) => { const el = $('#a-lvl'); if (el) el.style.width = Math.max(0, Math.min(100, (db + 90) / 70 * 100)) + '%'; }, hear);
+        $('#a-test').textContent = 'Stop test';
+        const st = micTest.settings || {}, onOff = (v) => (v === true ? 'on' : v === false ? 'off' : '?');
+        $('#a-testinfo').textContent = `Testing: noise suppression ${onOff(st.noiseSuppression)}, echo cancellation ${onOff(st.echoCancellation)}${hear ? ' (always off while you hear yourself)' : ''}, automatic volume ${onOff(st.autoGainControl)}${st.sampleRate ? ` · ${st.sampleRate / 1000} kHz` : ''}.${hear ? ' Use headphones, or your speakers will feed back into the mic.' : ''}`;
+      } catch (e) { toast('Microphone: ' + e.message, true); micTest = null; $('#a-test').textContent = 'Test microphone'; }
     };
+    const stopTest = () => { if (micTest) micTest.stop(); micTest = null; $('#a-test').textContent = 'Test microphone'; $('#a-lvl').style.width = 0; $('#a-testinfo').textContent = ''; };
+    const retest = () => { if (micTest) startTest(); };
+    $('#a-test').onclick = () => (micTest ? stopTest() : startTest());
+    $('#a-hear').onchange = retest;
+    $('#a-out').addEventListener('change', retest);
+    $('#a-gain').addEventListener('input', (e) => { if (micTest && micTest.gain) micTest.gain.gain.value = e.target.value / 100; });
   } else if (section === 'stream') {
     const p = AudioPrefs.get();
     sec.innerHTML = `<p>Screen sharing is free at every quality. Streams go straight from you to each person watching, so the quality depends on your upload speed.</p>

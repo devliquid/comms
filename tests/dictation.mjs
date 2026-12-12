@@ -134,6 +134,27 @@ try {
   await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { code: 'F8', key: 'F8', keyCode: 119, bubbles: true }));`);
   ok(await until(`return document.querySelector('#a-pttkey').textContent === 'F8' && AudioPrefs.get().ptt.vk === 119`), 'a new key can be chosen by pressing it');
   await shot('dict-4-settings.png');
+
+  // the microphone test: settings take effect straight away, and hearing yourself has no echo cancellation
+  await ev(`document.querySelector('#a-hear').checked = true; document.querySelector('#a-test').click();`);
+  ok(await until(`return micTest && micTest.settings && micTest.settings.echoCancellation === false`), 'Hear myself tests without echo cancellation (it would cut your voice out)');
+  ok(await ev(`return micTest.settings.noiseSuppression === true`), 'noise suppression starts on');
+  const first = await ev(`window._t = micTest; return true`);
+  await ev(`const c = document.querySelector('#a-ns'); c.checked = false; c.dispatchEvent(new Event('change'));`);
+  ok(await until(`return micTest && micTest !== window._t && micTest.settings && micTest.settings.noiseSuppression === false`), 'turning noise suppression off restarts the test without it');
+  ok(await until(`return /noise suppression off, echo cancellation off/.test(document.querySelector('#a-testinfo').textContent)`), 'the page says which processing is on: ' + await ev(`return document.querySelector('#a-testinfo').textContent`));
+  ok(await until(`return Voice.call.micRaw.getAudioTracks()[0].getSettings().noiseSuppression === false`), 'the call\u2019s microphone follows the new setting too');
+  // Hear myself can be switched on and off while the test runs
+  await ev(`window._t = micTest; const h = document.querySelector('#a-hear'); h.checked = false; h.dispatchEvent(new Event('change'));`);
+  ok(await until(`return micTest && micTest !== window._t && micTest.settings && !/hear yourself/.test(document.querySelector('#a-testinfo').textContent)`), 'unticking Hear myself during the test takes effect at once');
+  await ev(`window._t = micTest; const h = document.querySelector('#a-hear'); h.checked = true; h.dispatchEvent(new Event('change'));`);
+  ok(await until(`return micTest && micTest !== window._t && micTest.settings && /hear yourself/.test(document.querySelector('#a-testinfo').textContent)`), 'ticking it again during the test takes effect at once');
+  await ev(`if (Voice.call) leaveCall();`);
+  await sleep(500);
+  await ev(`window._t = micTest; const c = document.querySelector('#a-ns'); c.checked = true; c.dispatchEvent(new Event('change'));`);
+  ok(await until(`return micTest && micTest !== window._t && micTest.settings && micTest.settings.noiseSuppression === true`), 'outside a call, noise suppression switches back on during the test');
+  await ev(`document.querySelector('#a-test').click();`);
+  ok(await until(`return micTest === null && document.querySelector('#a-test').textContent === 'Test microphone'`), 'Stop test stops it');
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
 } catch (e) {
   console.log('  FAIL ' + e.stack); failed++;
