@@ -18,6 +18,14 @@ is both the desktop app and a server ("host") that anyone can run. No paid tiers
 | **Wiki per space** | A Wiki tab with Markdown pages and `[[page]]` links, for rules, guides and FAQs. |
 | **Audio controls** | Pick your microphone and speakers. Mic volume goes up to 300%, with noise suppression, echo cancellation, auto gain and a noise gate with a level meter. **For each person in a call:** volume up to 400%, separate stream volume, an optional noise filter, mute-for-me, and their own output device (audio routing). |
 | **Voice typing** | A 🎤 button next to every message box: click it, talk, click it again, and your words appear in the box. In the desktop app, Whisper turns speech into text on your own computer (a 140 MB speech model, downloaded once and checksum-checked), so your voice never leaves it. On Android it uses the phone's speech service, preferring on-device recognition. |
+| **Messages** | Emoji reactions, replies with a quote that jumps to the original, editing and deleting your own messages, pins, and search across a space or a private conversation (results jump to any message, however old). @mentions suggest names as you type; unread markers and mention counts are kept on the host, so they follow you between devices. Mute a channel, a space or a conversation. All of this also works in end-to-end encrypted conversations, where reactions, edits and pins travel as sealed messages the host can't read. |
+| **People and moderation** | Owner, admins and moderators. Moderators remove messages, pin, kick and ban; admins also manage channels and name moderators. Banned people can't rejoin until unbanned. Your status: online, away (set by itself when you're idle), do not disturb (no sounds or alerts) or invisible, with a short message of your own. |
+| **Appearance** | Settings → Appearance: seven looks, your own colours, font, text size, spacing, corner roundness, and your own CSS. Save a look as a file and share it. |
+| **3D models in chat** | STL, OBJ and 3MF files open in the chat in a viewer you can turn and zoom, with colours from 3MF files and their size in millimetres; a full-size view too. Works for encrypted files. |
+| **Event cards** | Plan game nights and raids from a channel: Going, Maybe or Can't go, a limit on places, the time shown in each person's own time zone, a calendar file, and a reminder 10 minutes before (while comms is open). |
+| **Watch together** | In a call, 🎬 starts a shared player for a video from the chat, a link, or everyone's own copy of a file. Play, pause, skipping and speed stay in step for everyone (the host's clock keeps them within a fraction of a second); people who join later land at the same moment. |
+| **Game servers** | Each space has a Servers tab: live status (players and their names, the map, the version, ping) of Minecraft servers and of every game that answers the Steam server query (Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and more). Admins get a console for RCON and the 7 Days to Die telnet console. Console passwords stay on the host. A host on the internet only reaches public addresses unless started with `--allow-private-game-servers`; a host run from the app is on a home network and allows them. |
+| **Sounds** | Sounds for messages, mentions, people joining or leaving calls, mute and unmute, each with its own switch and a volume. |
 | **Push to talk** | Settings → Voice & audio: voice activity (the noise gate) or push to talk on any key or mouse side button. In the Windows app the key works even while another window is in front. Calls also get a "Hold to talk" button, which is how it works on phones. |
 
 Space channels can be read by the host, like a forum, so new members can see the history. Private conversations are end-to-end encrypted.
@@ -38,6 +46,11 @@ comms serve --host chat.example.com --name "Our place"
 | `--no-registration` | `COMMS_NO_REGISTRATION=1` | open |
 | `--stun-port` (UDP, built-in STUN; 0 = off) | `COMMS_STUN_PORT` | 3478 |
 | `--ice` (extra ICE/TURN servers, JSON) | `COMMS_ICE` | none |
+| `--files-dir` (where uploads go: another drive, a NAS share) | `COMMS_FILES_DIR` | `<data>/files` |
+| S3-compatible bucket for uploads (AWS, Cloudflare R2, Backblaze B2, MinIO...) | `COMMS_S3_ENDPOINT`, `COMMS_S3_BUCKET`, `COMMS_S3_REGION`, `COMMS_S3_KEY`, `COMMS_S3_SECRET`, `COMMS_S3_PUBLIC_URL`, `COMMS_S3_VIRTUAL_HOST=1` | off |
+| `--allow-private-game-servers` (game server status for 192.168.x.x and other private addresses) | `COMMS_PRIVATE_GAME_SERVERS=1` | off |
+
+**Own file storage.** With a bucket, uploads go to the bucket (signed, as `comms/<id>`) and downloads are sent there with a signed link that works for an hour (or to `COMMS_S3_PUBLIC_URL` for a public bucket), so files don't use the host's bandwidth. If the bucket can't be reached, the upload is kept on the host instead. Files in end-to-end encrypted conversations stay encrypted in the bucket. The app's Settings → Host a server has the same choices and a test button.
 
 Browsers only allow the microphone and camera on HTTPS pages, and hosts talk to each other over HTTPS. So put a public host behind HTTPS. The desktop app works with plain-HTTP hosts on your own network.
 
@@ -71,6 +84,10 @@ That release key must never be lost: Android only accepts updates signed with th
 
 **Building the desktop app** needs CMake and libclang for the speech engine. On Windows, CMake comes with Visual Studio and libclang from `pip install libclang` (point `LIBCLANG_PATH` at its `clang/native` folder). On Linux: `apt install cmake clang libclang-dev`. `cargo build --no-default-features` leaves voice typing out (the Docker host image does this).
 
+## Versions
+
+`ui/changes.json` lists what each version changed, newest first; the app shows it in Settings → What's new (and once after each update), with the version at the top of the app. When releasing: bump `Cargo.toml`, set that version's `date` in `ui/changes.json`, and run `node scripts/sync-site-changes.mjs` to put the list on the Free Apps page (then push the games site). A version with no date shows as "not released yet" in the app and is left off the page.
+
 ## Tests
 
 ```
@@ -79,6 +96,10 @@ node tests/e2e.mjs target/debug/comms(.exe) <scratch folder>      # two hosts: a
 node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real client in two headless Chrome windows: chat, wiki, E2EE, a live call, 1080p60 screen share
 node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing
 node tests/signin.mjs target/release/comms(.exe) <scratch folder>  # the app keeps its local address, your sign-in and settings across restarts; the sign-in box remembers host, name and (if ticked) password
+node tests/social.mjs target/debug/comms(.exe) <scratch folder>  # reactions, replies, edits, mentions and unread counts, mute, roles and bans, pins, search, status, sounds (also in E2EE conversations)
+node tests/look.mjs target/debug/comms(.exe) <scratch folder>    # appearance, 3D models, event cards across time zones, watch together, version and What's new
+node tests/storage.mjs target/debug/comms(.exe) <scratch folder> # uploads to another folder and to a stand-in S3 bucket that checks signatures; fallback when it fails
+node tests/games.mjs target/debug/comms(.exe) <scratch folder>   # stand-in Minecraft, Steam-query, RCON and telnet servers: status, console, permissions, private addresses
 node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```
 

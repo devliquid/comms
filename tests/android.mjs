@@ -82,6 +82,14 @@ try {
   ok(await signUp(A, `127.0.0.1:${PORT}`, 'ann', 'password one'), 'Ann creates an account in Chrome');
   ok(await P.eval(`return isPhone() && getComputedStyle(document.querySelector('.main')).display === 'none'`), 'the phone shows the lists first (one panel at a time)');
 
+  // version and what's new come from the app's own files
+  const phoneVer = await P.eval(`return Android.version()`);
+  ok(await P.until(`return document.querySelector('.rail .ver')?.textContent === 'v${phoneVer}'`), `the phone shows its version (${phoneVer}) at the top`);
+  await P.eval(click('.rail .ver'));
+  ok(await P.until(`return document.querySelectorAll('.settings .chg').length >= 5 && !!document.querySelector('.settings .chg.cur')`), "and What's new lists every version");
+  phoneShot('whats-new.png');
+  await P.eval(`closeModal(); return 1`);
+
   // space: Ann makes it, the phone joins
   await A.eval(click('[data-act=new-space]'));
   await A.eval(`${set('#ns-name', 'Game Night')} ${click('#ns-create')}`);
