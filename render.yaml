@@ -15,7 +15,7 @@ services:
     autoDeploy: false
     envVars:
       - key: COMMS_NAME
-        value: comms (test)
+        value: comms
       - key: COMMS_STUN_PORT
         value: "0"
       - key: COMMS_ICE
