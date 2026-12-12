@@ -214,6 +214,7 @@ function onEvent(acc, ev) {
       st.spaces = st.spaces.filter((s) => s.id !== ev.space);
       if (acc === curAcc() && view.spaceId === ev.space) go({ kind: 'home' }); else render();
       break;
+    case 'servers_changed': if (acc.servers) acc.servers.delete(ev.space); if (acc === curAcc() && view.spaceId === ev.space && view.tab === 'servers') loadServers(acc, ev.space, true); break;
     case 'pins_changed': acc.pins.delete(ev.channel_id); if (acc === curAcc() && view.panel === 'pins') renderRight(); break;
     case 'mutes': { const set = new Set(st.mutes || []); if (ev.muted) set.add(ev.target); else set.delete(ev.target); st.mutes = [...set]; renderSide(); renderRail(); if (acc === curAcc()) renderMain(); break; }
     case 'my_status': st.status = ev.status; st.status_text = ev.status_text; renderSide(); break;
@@ -334,7 +335,7 @@ function renderSide() {
     const admin = rank(sp.role) >= 2;
     const tab = view.tab || 'channels';
     h += `<div class="side-head"><span class="title">${esc(sp.name)}</span><button class="icon" data-act="space-menu" title="Space menu">▾</button></div>
-      <div class="subtabs"><button class="${tab === 'channels' ? 'on' : ''}" data-act="tab" data-tab="channels">Channels</button><button class="${tab === 'wiki' ? 'on' : ''}" data-act="tab" data-tab="wiki">Wiki</button></div><div class="list">`;
+      <div class="subtabs"><button class="${tab === 'channels' ? 'on' : ''}" data-act="tab" data-tab="channels">Channels</button><button class="${tab === 'wiki' ? 'on' : ''}" data-act="tab" data-tab="wiki">Wiki</button><button class="${tab === 'servers' ? 'on' : ''}" data-act="tab" data-tab="servers" title="Game servers">Servers</button></div><div class="list">`;
     if (tab === 'channels') {
       const kids = channelTree(sp);
       const closed = store.get('closed', {});
@@ -364,6 +365,11 @@ function renderSide() {
       };
       h += draw(0, 0);
       if (admin) h += `<div class="ch" data-act="add-sub" data-id="" style="margin-top:10px"><span class="ico">＋</span><span class="name">New channel</span></div>`;
+    } else if (tab === 'servers') {
+      const data = acc.servers?.get(sp.id);
+      if (!data) h += '<div class="dim small" style="padding:10px">Checking…</div>';
+      else for (const g of data.list) h += `<div class="ch" data-act="server-jump" data-gid="${g.id}"><span class="gdot ${g.status?.online ? 'up' : ''}"></span><span class="name">${esc(g.name)}</span>${g.status?.online ? `<span class="faint small">${g.status.players}/${g.status.max}</span>` : ''}</div>`;
+      if (data && !data.list.length) h += '<div class="dim small" style="padding:10px">No servers yet.</div>';
     } else {
       const pages = acc.wiki.get(sp.id);
       if (!pages) { h += '<div class="dim small" style="padding:10px">Loading…</div>'; loadWiki(acc, sp.id); }
@@ -432,6 +438,7 @@ function renderMainInner() {
     const sp = acc.space(view.spaceId);
     if (!sp) return;
     if ((view.tab || 'channels') === 'wiki') { renderWiki(main, acc, sp); return; }
+    if (view.tab === 'servers') { renderServers(main, acc, sp); return; }
     const ch = sp.channels.find((c) => c.id === view.channelId && c.kind === 'text');
     if (!ch) {
       const first = sp.channels.find((c) => c.kind === 'text');
@@ -1278,6 +1285,97 @@ function watchPickOwn() {
   i.click();
 }
 
+// ---------- game servers ----------
+const GAMES = {
+  minecraft: ['Minecraft (Java)', { query: 'minecraft', port: 25565, query_port: 0, console: 'rcon', console_port: 25575 }],
+  valheim: ['Valheim', { query: 'steam', port: 2456, query_port: 2457, console: 'none', console_port: 0 }],
+  sdtd: ['7 Days to Die', { query: 'steam', port: 26900, query_port: 26900, console: 'telnet', console_port: 8081 }],
+  ark: ['ARK: Survival Evolved', { query: 'steam', port: 7777, query_port: 27015, console: 'rcon', console_port: 27020 }],
+  rust: ['Rust', { query: 'steam', port: 28015, query_port: 28017, console: 'none', console_port: 0 }],
+  cs2: ['Counter-Strike 2', { query: 'steam', port: 27015, query_port: 27015, console: 'rcon', console_port: 27015 }],
+  gmod: ["Garry's Mod", { query: 'steam', port: 27015, query_port: 27015, console: 'rcon', console_port: 27015 }],
+  zomboid: ['Project Zomboid', { query: 'steam', port: 16261, query_port: 16261, console: 'rcon', console_port: 27015 }],
+  palworld: ['Palworld', { query: 'steam', port: 8211, query_port: 27015, console: 'rcon', console_port: 25575 }],
+  steam: ['Another Steam game', { query: 'steam', port: 27015, query_port: 0, console: 'none', console_port: 0 }],
+};
+const gameName = (g) => (GAMES[g] ? GAMES[g][0] : g || 'Game server');
+async function loadServers(acc, spaceId, quiet) {
+  if (!acc.servers) acc.servers = new Map();
+  if (acc.serversLoading === spaceId) return;
+  acc.serversLoading = spaceId;
+  try { const v = await acc.api('GET', `/api/spaces/${spaceId}/servers`); acc.servers.set(spaceId, { list: v.servers, at: Date.now() }); } catch (e) { if (!quiet) toast(e.message, true); if (!acc.servers.has(spaceId)) acc.servers.set(spaceId, { list: [], at: Date.now() }); }
+  acc.serversLoading = null;
+  if (acc === curAcc() && view.spaceId === spaceId && view.tab === 'servers') { renderSide(); renderMain(); }
+}
+setInterval(() => { const acc = curAcc(); if (acc && view.kind === 'space' && view.tab === 'servers' && !document.hidden && !$('.modal')) loadServers(acc, view.spaceId, true); }, 30000);
+function renderServers(main, acc, sp) {
+  $('#right').innerHTML = '';
+  const admin = rank(sp.role) >= 2;
+  const data = acc.servers?.get(sp.id);
+  if (!data) { main.innerHTML = '<div class="empty">Checking the servers…</div>'; loadServers(acc, sp.id); return; }
+  const head = `<div class="main-head"><span class="title">🎮 Game servers</span><span class="topic">Checked ${fmtTime(data.at)} · every 30 seconds while open</span><button class="ghost" data-act="servers-refresh">↻ Refresh</button>${admin ? '<button class="primary" data-act="server-add">＋ Add server</button>' : ''}</div>`;
+  if (!data.list.length) { main.innerHTML = head + `<div class="empty"><h2>No game servers yet</h2><p>See who's playing on your servers, the map and the version, right here.${admin ? ' Admins can also run console commands.' : ''}</p>${admin ? '<button class="primary" data-act="server-add">Add a server</button>' : '<p class="dim">Admins of this space can add them.</p>'}</div>`; return; }
+  main.innerHTML = head + `<div class="servers">${data.list.map((g) => {
+    const st = g.status || {}, on = st.online;
+    const addr = g.address + (g.port ? ':' + g.port : '');
+    const pct = on && st.max ? Math.min(100, Math.round((st.players / st.max) * 100)) : 0;
+    return `<div class="gsrv ${on ? 'up' : 'down'}" data-gid="${g.id}"><div class="row"><span class="gdot"></span><div class="grow" style="min-width:0"><div class="gname">${esc(g.name)}${st.password ? ' <span title="Needs a password">🔒</span>' : ''}</div><div class="small dim">${esc(gameName(g.game))}${on && st.name && st.name !== g.name ? ' · ' + esc(st.name) : ''}</div></div>
+      ${admin ? `<button class="icon" data-act="server-edit" data-gid="${g.id}" title="Edit">⚙</button>` : ''}</div>
+      <div class="gaddr"><code>${esc(addr)}</code><button class="icon" data-act="server-copy" data-addr="${esc(addr)}" title="Copy the address">⧉</button></div>
+      ${on ? `<div class="gplayers"><b>${st.players}</b> / ${st.max} playing${st.bots ? ` <span class="faint">(+${st.bots} bots)</span>` : ''}<div class="gbar"><i style="width:${pct}%"></i></div></div>
+        <div class="small dim">${[st.map && '🗺 ' + esc(st.map), st.version && 'v' + esc(st.version), st.ping != null && st.ping + ' ms'].filter(Boolean).join(' · ')}</div>
+        ${st.names && st.names.length ? `<div class="gnames">${st.names.slice(0, 24).map((n) => `<span>${esc(n)}</span>`).join('')}</div>` : ''}`
+      : `<div class="gdown">Offline${st.error && st.error !== 'offline' ? ' <span class="faint">(' + esc(st.error) + ')</span>' : ''}</div>`}
+      ${admin && g.console !== 'none' ? `<div class="row" style="margin-top:8px"><button data-act="server-console" data-gid="${g.id}">⌨ Console</button>${g.console_set ? '' : '<span class="small faint">no console password saved</span>'}</div>` : ''}
+    </div>`;
+  }).join('')}</div>`;
+}
+function serverDialog(acc, sp, g) {
+  const v = g || { name: '', game: 'minecraft', address: '', ...GAMES.minecraft[1] };
+  const m = modal(`<h3>${g ? 'Edit game server' : 'Add a game server'}</h3>
+    <label>Game</label><select id="gs-game">${Object.entries(GAMES).map(([k, x]) => `<option value="${k}" ${v.game === k ? 'selected' : ''}>${esc(x[0])}</option>`).join('')}</select>
+    <label>Name</label><input id="gs-name" maxlength="80" value="${esc(v.name)}" placeholder="Our survival world">
+    <div class="grid2"><div><label>Address</label><input id="gs-addr" value="${esc(v.address)}" placeholder="play.example.com or 203.0.113.5"></div><div><label>Game port</label><input id="gs-port" type="number" value="${v.port || ''}"></div>
+    <div><label>Status (query) port <span class="faint">0 = game port</span></label><input id="gs-qport" type="number" value="${v.query_port || 0}"></div>
+    <div><label>Status check</label><select id="gs-query"><option value="steam">Steam server query</option><option value="minecraft" ${v.query === 'minecraft' ? 'selected' : ''}>Minecraft server list</option></select></div></div>
+    <details ${v.console && v.console !== 'none' ? 'open' : ''}><summary>Console for admins (optional)</summary>
+      <div class="grid2"><div><label>Console</label><select id="gs-con"><option value="none">None</option><option value="rcon" ${v.console === 'rcon' ? 'selected' : ''}>RCON</option><option value="telnet" ${v.console === 'telnet' ? 'selected' : ''}>Telnet (7 Days to Die)</option></select></div><div><label>Console port</label><input id="gs-cport" type="number" value="${v.console_port || 0}"></div></div>
+      <label>Console password ${g && g.console_set ? '(saved; leave empty to keep it)' : ''}</label><input id="gs-cpw" type="password" autocomplete="new-password">
+      <p class="small dim">The password stays on the host and is never shown to anyone. Only the owner and admins of this space can use the console.</p></details>
+    <div class="err" id="gs-err"></div><div class="actions">${g ? '<button class="ghost" id="gs-del" style="margin-right:auto;color:var(--danger)">Remove</button>' : ''}<button data-x="c">Cancel</button><button class="primary" id="gs-save">${g ? 'Save' : 'Add'}</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  $('#gs-game').onchange = (e) => { const p = GAMES[e.target.value][1]; $('#gs-port').value = p.port; $('#gs-qport').value = p.query_port; $('#gs-query').value = p.query; $('#gs-con').value = p.console; $('#gs-cport').value = p.console_port; };
+  $('#gs-save').onclick = async () => {
+    const body = { name: $('#gs-name').value, game: $('#gs-game').value, address: $('#gs-addr').value.trim(), port: +$('#gs-port').value, query_port: +$('#gs-qport').value || 0, query: $('#gs-query').value, console: $('#gs-con').value, console_port: +$('#gs-cport').value || 0, console_password: $('#gs-cpw').value };
+    try { await acc.api(g ? 'PATCH' : 'POST', g ? `/api/servers/${g.id}` : `/api/spaces/${sp.id}/servers`, body); closeModal(); loadServers(acc, sp.id); } catch (e) { $('#gs-err').textContent = e.message; }
+  };
+  const del = $('#gs-del'); if (del) del.onclick = async () => { if (!confirm(`Remove ${g.name} from this space? (The game server itself is not touched.)`)) return; try { await acc.api('DELETE', `/api/servers/${g.id}`); closeModal(); loadServers(acc, sp.id); } catch (e) { toast(e.message, true); } };
+}
+function serverConsole(acc, g) {
+  const hist = store.get('consoleHistory', []);
+  let hi = hist.length;
+  const m = modal(`<div class="row"><h3 class="grow" style="margin:0">⌨ ${esc(g.name)}</h3><button class="icon" data-x="c">✕</button></div><p class="small dim">Commands go straight to the server's ${g.console === 'telnet' ? 'telnet console' : 'RCON console'}. ${g.game === 'minecraft' ? 'Try <code>list</code> or <code>say hello</code>.' : g.game === 'sdtd' ? 'Try <code>lp</code> (list players) or <code>say hello</code>.' : 'Try <code>status</code>.'}</p>
+    <pre class="console-out" id="con-out"></pre><div class="row"><input id="con-in" class="grow mono" placeholder="Command" autocomplete="off"><button class="primary" id="con-go">Run</button></div>`, 'wide');
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  const out = $('#con-out'), inp = $('#con-in');
+  const add = (cls, text) => { const d = document.createElement('div'); d.className = cls; d.textContent = text; out.appendChild(d); out.scrollTop = out.scrollHeight; };
+  const run = async () => {
+    const cmd = inp.value.trim(); if (!cmd) return;
+    inp.value = ''; hist.push(cmd); store.set('consoleHistory', hist.slice(-50)); hi = hist.length;
+    add('cmd', '> ' + cmd);
+    $('#con-go').disabled = true;
+    try { const r = await acc.api('POST', `/api/servers/${g.id}/console`, { command: cmd }); add('res', r.output.trim() || '(no output)'); } catch (e) { add('err', e.message); }
+    $('#con-go').disabled = false; inp.focus();
+  };
+  $('#con-go').onclick = run;
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') run();
+    else if (e.key === 'ArrowUp' && hi > 0) { e.preventDefault(); inp.value = hist[--hi]; }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.min(hist.length, hi + 1); inp.value = hist[hi] || ''; }
+  };
+  setTimeout(() => inp.focus(), 50);
+}
+
 // ---------- calls ----------
 const Voice = { call: null };
 async function joinCall(acc, room, label) {
@@ -2042,6 +2140,12 @@ document.addEventListener('click', async (e) => {
     case 'edit-cancel': e.preventDefault(); view.editing = null; refreshMain(); break;
     case 'del-msg': if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); } break;
     case 'react': toggleReaction(acc, id, el.dataset.emoji); break;
+    case 'servers-refresh': loadServers(acc, view.spaceId); break;
+    case 'server-add': serverDialog(acc, acc.space(view.spaceId)); break;
+    case 'server-edit': { const g = acc.servers.get(view.spaceId).list.find((x) => x.id === +el.dataset.gid); if (g) serverDialog(acc, acc.space(view.spaceId), g); break; }
+    case 'server-console': { const g = acc.servers.get(view.spaceId).list.find((x) => x.id === +el.dataset.gid); if (g) serverConsole(acc, g); break; }
+    case 'server-copy': navigator.clipboard.writeText(el.dataset.addr).then(() => toast('Address copied'), () => toast(el.dataset.addr)); break;
+    case 'server-jump': { showMain(true); const c = $(`.gsrv[data-gid="${el.dataset.gid}"]`); if (c) flash(c); break; }
     case 'watch-start': watchStartDialog(); break;
     case 'watch-stop': watchSend(null); break;
     case 'watch-own': watchPickOwn(); break;

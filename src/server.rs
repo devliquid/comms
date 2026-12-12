@@ -41,6 +41,8 @@ pub struct Config {
     pub extra_ice: Vec<Value>,
     /// Where uploaded files go: the data folder, another folder, or a bucket.
     pub storage: crate::storage::Storage,
+    /// Allow game servers on private network addresses.
+    pub private_game_servers: bool,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -63,6 +65,8 @@ pub struct AppState {
     voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
     /// room -> what the call is watching together (the shared player's state)
     watch: Mutex<HashMap<String, Value>>,
+    /// game server id -> (when, status), so many people looking don't flood the server
+    game_status: Mutex<HashMap<i64, (std::time::Instant, Value)>>,
     fails: Mutex<HashMap<String, (u32, i64)>>,
     next_conn: AtomicU64,
     http: reqwest::Client,
@@ -215,6 +219,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         clients: Mutex::new(HashMap::new()),
         voice: Mutex::new(HashMap::new()),
         watch: Mutex::new(HashMap::new()),
+        game_status: Mutex::new(HashMap::new()),
         fails: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
@@ -255,6 +260,9 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/messages/{id}/reactions", post(react))
         .route("/api/messages/{id}/pin", post(pin_message))
         .route("/api/search", get(search))
+        .route("/api/spaces/{id}/servers", get(list_game_servers).post(add_game_server))
+        .route("/api/servers/{id}", patch(edit_game_server).delete(delete_game_server))
+        .route("/api/servers/{id}/console", post(game_console))
         .route("/api/channels/{id}/events", post(create_event))
         .route("/api/events/{id}/rsvp", post(rsvp))
         .route("/api/mutes/{target}", put(mute).delete(unmute))
@@ -1213,6 +1221,178 @@ async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rsvp
     };
     s.push(&members, &json!({"t": "message_changed", "message": msg}));
     Ok(Json(msg))
+}
+
+// ---------- game servers ----------
+
+#[derive(Deserialize)]
+struct GameReq {
+    name: Option<String>,
+    game: Option<String>,
+    /// "minecraft" or "steam"
+    query: Option<String>,
+    address: Option<String>,
+    port: Option<u16>,
+    query_port: Option<u16>,
+    /// "none", "rcon" or "telnet"
+    console: Option<String>,
+    console_port: Option<u16>,
+    /// Kept on the host, never sent to anyone; empty keeps the saved one.
+    console_password: Option<String>,
+}
+
+fn game_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({"id": r.get::<_, i64>(0)?, "space_id": r.get::<_, i64>(1)?, "name": r.get::<_, String>(2)?, "game": r.get::<_, String>(3)?, "query": r.get::<_, String>(4)?,
+              "address": r.get::<_, String>(5)?, "port": r.get::<_, i64>(6)?, "query_port": r.get::<_, i64>(7)?, "console": r.get::<_, String>(8)?,
+              "console_port": r.get::<_, i64>(9)?, "console_set": !r.get::<_, String>(10)?.is_empty()}))
+}
+const GAME_SELECT: &str = "SELECT id, space_id, name, game, query, address, port, query_port, console, console_port, console_password FROM game_servers";
+
+async fn game_status(s: &AppState, g: &Value) -> Value {
+    let id = g["id"].as_i64().unwrap_or(0);
+    if let Some((t, v)) = s.game_status.lock().unwrap().get(&id) {
+        if t.elapsed() < std::time::Duration::from_secs(20) {
+            return v.clone();
+        }
+    }
+    let addr = g["address"].as_str().unwrap_or("");
+    let port = g["query_port"].as_u64().filter(|p| *p > 0).unwrap_or(g["port"].as_u64().unwrap_or(0)) as u16;
+    let v = match crate::games::resolve(addr, port, s.cfg.private_game_servers).await {
+        Err(e) => json!({"online": false, "error": e}),
+        Ok(a) => {
+            let r = if g["query"] == "minecraft" { crate::games::minecraft(a, addr).await } else { crate::games::steam(a).await };
+            r.unwrap_or_else(|e| json!({"online": false, "error": e}))
+        }
+    };
+    s.game_status.lock().unwrap().insert(id, (std::time::Instant::now(), v.clone()));
+    v
+}
+
+async fn list_game_servers(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, false)?;
+    let list: Vec<Value> = {
+        let c = s.db.lock().unwrap();
+        let mut st = c.prepare(&format!("{GAME_SELECT} WHERE space_id=?1 ORDER BY position, id")).map_err(dberr)?;
+        let v = st.query_map([id], game_row).map_err(dberr)?.flatten().collect();
+        v
+    };
+    let statuses = futures_util::future::join_all(list.iter().map(|g| game_status(&s, g))).await;
+    let out: Vec<Value> = list.into_iter().zip(statuses).map(|(mut g, st)| { g["status"] = st; g }).collect();
+    Ok(Json(json!({"servers": out})))
+}
+
+fn clean_game(r: &GameReq, old: Option<&Value>) -> Result<(String, String, String, String, i64, i64, String, i64), ApiErr> {
+    let pick = |v: &Option<String>, k: &str, n: usize| v.clone().map(|x| x.trim().chars().take(n).collect::<String>()).unwrap_or_else(|| old.and_then(|o| o[k].as_str()).unwrap_or("").to_string());
+    let num = |v: Option<u16>, k: &str| v.map(|x| x as i64).unwrap_or_else(|| old.and_then(|o| o[k].as_i64()).unwrap_or(0));
+    let name = pick(&r.name, "name", 80);
+    let address = pick(&r.address, "address", 253);
+    let query = pick(&r.query, "query", 20);
+    let console = pick(&r.console, "console", 20);
+    let port = num(r.port, "port");
+    if name.is_empty() || address.is_empty() || port == 0 {
+        return Err(bad("a server needs a name, an address and a port"));
+    }
+    if !address.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+        return Err(bad("the address is a name like play.example.com or an IP address"));
+    }
+    if !["minecraft", "steam"].contains(&query.as_str()) || !["none", "rcon", "telnet"].contains(&console.as_str()) {
+        return Err(bad("unknown kind of server"));
+    }
+    Ok((name, pick(&r.game, "game", 60), query, address, port, num(r.query_port, "query_port"), console, num(r.console_port, "console_port")))
+}
+
+async fn add_game_server(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<GameReq>) -> R {
+    let u = s.auth(&h)?;
+    need_role(&s, id, u.id, true)?;
+    let (name, game, query, address, port, qport, console, cport) = clean_game(&r, None)?;
+    let v = {
+        let c = s.db.lock().unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM game_servers WHERE space_id=?1", [id], |r| r.get(0)).map_err(dberr)?;
+        if n >= 25 {
+            return Err(bad("a space can list 25 game servers"));
+        }
+        c.execute(
+            "INSERT INTO game_servers(space_id, name, game, query, address, port, query_port, console, console_port, console_password, position, created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            params![id, name, game, query, address, port, qport, console, cport, r.console_password.clone().unwrap_or_default(), n, db::now()],
+        )
+        .map_err(dberr)?;
+        let gid = c.last_insert_rowid();
+        c.query_row(&format!("{GAME_SELECT} WHERE id=?1"), [gid], game_row).map_err(dberr)?
+    };
+    let members = db::space_members(&s.db.lock().unwrap(), id);
+    s.push(&members, &json!({"t": "servers_changed", "space": id}));
+    Ok(Json(v))
+}
+
+fn game_space(s: &AppState, gid: i64) -> Result<Value, ApiErr> {
+    let c = s.db.lock().unwrap();
+    c.query_row(&format!("{GAME_SELECT} WHERE id=?1"), [gid], game_row).optional().map_err(dberr)?.ok_or_else(not_found)
+}
+
+async fn edit_game_server(State(s): S, h: HeaderMap, Path(gid): Path<i64>, Json(r): Json<GameReq>) -> R {
+    let u = s.auth(&h)?;
+    let old = game_space(&s, gid)?;
+    let space = old["space_id"].as_i64().unwrap_or(0);
+    need_role(&s, space, u.id, true)?;
+    let (name, game, query, address, port, qport, console, cport) = clean_game(&r, Some(&old))?;
+    {
+        let c = s.db.lock().unwrap();
+        c.execute(
+            "UPDATE game_servers SET name=?1, game=?2, query=?3, address=?4, port=?5, query_port=?6, console=?7, console_port=?8 WHERE id=?9",
+            params![name, game, query, address, port, qport, console, cport, gid],
+        )
+        .map_err(dberr)?;
+        if let Some(pw) = r.console_password.as_ref().filter(|p| !p.is_empty()) {
+            c.execute("UPDATE game_servers SET console_password=?1 WHERE id=?2", params![pw, gid]).map_err(dberr)?;
+        }
+    }
+    s.game_status.lock().unwrap().remove(&gid);
+    let members = db::space_members(&s.db.lock().unwrap(), space);
+    s.push(&members, &json!({"t": "servers_changed", "space": space}));
+    Ok(Json(game_space(&s, gid)?))
+}
+
+async fn delete_game_server(State(s): S, h: HeaderMap, Path(gid): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let old = game_space(&s, gid)?;
+    let space = old["space_id"].as_i64().unwrap_or(0);
+    need_role(&s, space, u.id, true)?;
+    s.db.lock().unwrap().execute("DELETE FROM game_servers WHERE id=?1", [gid]).map_err(dberr)?;
+    let members = db::space_members(&s.db.lock().unwrap(), space);
+    s.push(&members, &json!({"t": "servers_changed", "space": space}));
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ConsoleReq {
+    command: String,
+}
+
+/// Runs a console command on the game server (admins and the owner only).
+async fn game_console(State(s): S, h: HeaderMap, Path(gid): Path<i64>, Json(r): Json<ConsoleReq>) -> R {
+    let u = s.auth(&h)?;
+    let g = game_space(&s, gid)?;
+    let space = g["space_id"].as_i64().unwrap_or(0);
+    need_role(&s, space, u.id, true)?;
+    let command = r.command.trim().to_string();
+    if command.is_empty() || command.len() > 1000 || command.contains('\n') || command.contains('\r') {
+        return Err(bad("one command at a time"));
+    }
+    let password: String = s.db.lock().unwrap().query_row("SELECT console_password FROM game_servers WHERE id=?1", [gid], |r| r.get(0)).map_err(dberr)?;
+    let kind = g["console"].as_str().unwrap_or("none");
+    if kind == "none" {
+        return Err(bad("this server has no console set up"));
+    }
+    let port = g["console_port"].as_u64().unwrap_or(0) as u16;
+    let addr = crate::games::resolve(g["address"].as_str().unwrap_or(""), port, s.cfg.private_game_servers).await.map_err(|e| bad(&e))?;
+    eprintln!("game console: {} ran \"{}\" on {}", u.name, command.chars().take(80).collect::<String>(), g["name"].as_str().unwrap_or(""));
+    let out = if kind == "telnet" { crate::games::telnet(addr, &password, &command).await } else { crate::games::rcon(addr, &password, &command).await };
+    s.game_status.lock().unwrap().remove(&gid);
+    match out {
+        Ok(text) => Ok(Json(json!({"ok": true, "output": text.chars().take(20000).collect::<String>()}))),
+        Err(e) => Err(ApiErr(StatusCode::BAD_GATEWAY, e)),
+    }
 }
 
 // ---------- wiki ----------

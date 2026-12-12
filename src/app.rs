@@ -65,6 +65,8 @@ fn host_cfg(l: &Local) -> crate::server::Config {
         stun_port: Some(3478),
         extra_ice: vec![],
         storage: s.host_storage.clone(),
+        // a host on this computer is on a home network, where game servers usually are too
+        private_game_servers: true,
     }
 }
 

@@ -6,6 +6,7 @@
 
 mod app;
 mod db;
+mod games;
 mod dictate;
 mod server;
 mod storage;
@@ -54,6 +55,10 @@ enum Cmd {
         /// folder. A bucket is set with COMMS_S3_* settings in the environment (see the README).
         #[arg(long)]
         files_dir: Option<String>,
+        /// Let spaces add game servers on private network addresses (192.168.x.x and the like).
+        /// Fine for a host at home; leave it off for a host on the internet.
+        #[arg(long)]
+        allow_private_game_servers: bool,
         /// UDP port of the built-in STUN server (default 3478; 0 turns it off).
         #[arg(long)]
         stun_port: Option<u16>,
@@ -98,7 +103,7 @@ pub fn home() -> PathBuf {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, files_dir, stun_port, ice }) => {
+        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, files_dir, allow_private_game_servers, stun_port, ice }) => {
             let port = port.or_else(|| env("PORT").and_then(|p| p.parse().ok())).unwrap_or(8740);
             let host = host
                 .or_else(|| env("COMMS_HOST"))
@@ -120,6 +125,7 @@ fn main() {
                 stun_port: (stun != 0).then_some(stun),
                 extra_ice: ice.unwrap_or_default(),
                 storage: storage::Storage::from_env(files_dir),
+                private_game_servers: allow_private_game_servers || env("COMMS_PRIVATE_GAME_SERVERS").is_some(),
             };
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             if let Err(e) = rt.block_on(server::serve(cfg)) {

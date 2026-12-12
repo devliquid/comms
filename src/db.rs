@@ -44,6 +44,10 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
          CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
             title TEXT NOT NULL, game TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '', starts INTEGER NOT NULL, minutes INTEGER NOT NULL DEFAULT 60,
             max_going INTEGER NOT NULL DEFAULT 0, tz TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS game_servers(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            name TEXT NOT NULL, game TEXT NOT NULL DEFAULT '', query TEXT NOT NULL DEFAULT 'steam', address TEXT NOT NULL, port INTEGER NOT NULL,
+            query_port INTEGER NOT NULL DEFAULT 0, console TEXT NOT NULL DEFAULT 'none', console_port INTEGER NOT NULL DEFAULT 0,
+            console_password TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS rsvps(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
             answer TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(event_id, user_id));",
     )?;
