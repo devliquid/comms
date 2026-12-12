@@ -1,16 +1,15 @@
-# Render blueprint: a comms host for TESTING on Render's free plan.
+# Render blueprint: a comms host on Render's Starter instance with a persistent disk.
 #
-# Limits of the free plan (read before inviting people):
-#  - The disk is wiped on every deploy and restart: accounts, spaces and files disappear.
-#    (A paid plan can add a persistent disk: see the commented lines below.)
-#  - The service sleeps after ~15 minutes without visitors; the first visit wakes it (~1 min).
-#  - No UDP, so the built-in STUN server is off and calls use Cloudflare's public STUN
+#  - Accounts, spaces, messages and files are kept on the disk (/data) across deploys and restarts.
+#    (To try it for free instead: plan: free and remove the disk. Then everything is wiped on
+#    restart and the service sleeps after ~15 minutes without visitors.)
+#  - No UDP on Render, so the built-in STUN server is off and calls use Cloudflare's public STUN
 #    server to find a way between networks (it only sees IP addresses, never the call).
 services:
   - type: web
     name: comms-host
     runtime: docker
-    plan: free
+    plan: starter
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/info
     autoDeploy: false
@@ -25,8 +24,7 @@ services:
         value: "200"
     # COMMS_HOST defaults to Render's own address (RENDER_EXTERNAL_HOSTNAME); set it if you
     # add your own domain.
-    # Paid plans only — keep data across restarts:
-    # disk:
-    #   name: comms-data
-    #   mountPath: /data
-    #   sizeGB: 5
+    disk:
+      name: comms-data
+      mountPath: /data
+      sizeGB: 5

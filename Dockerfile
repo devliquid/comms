@@ -10,9 +10,10 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
  && useradd --system --home /data comms && mkdir -p /data && chown comms /data
 COPY --from=build /src/target/release/comms /usr/local/bin/comms
-USER comms
 ENV COMMS_DATA=/data
 VOLUME /data
 EXPOSE 8740 3478/udp
 HEALTHCHECK CMD curl -fs http://127.0.0.1:${PORT:-8740}/api/info || exit 1
-CMD ["comms", "serve"]
+# Starts as root only to hand the data folder to the comms user (a mounted disk can arrive
+# owned by root), then runs the host as that user.
+CMD ["sh", "-c", "chown -R comms /data 2>/dev/null; exec setpriv --reuid=comms --regid=comms --init-groups comms serve"]
