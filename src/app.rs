@@ -26,6 +26,12 @@ pub struct Settings {
     /// Where the hosted server keeps files (a folder or a bucket).
     #[serde(default)]
     pub host_storage: crate::storage::Storage,
+    /// The desktop (and Start menu) shortcut was made once; a deleted one stays deleted.
+    #[serde(default)]
+    pub shortcuts_made: bool,
+    /// The program the shortcuts open, so they can follow it when it moves.
+    #[serde(default)]
+    pub shortcut_target: Option<String>,
 }
 
 struct Local {
@@ -428,6 +434,17 @@ pub fn run() {
         rt.spawn(async move { start_hosting(&l) });
     }
     let url = format!("http://127.0.0.1:{port}/");
+    {
+        let (made, target) = { let s = local.settings.lock().unwrap(); (s.shortcuts_made, s.shortcut_target.clone()) };
+        #[cfg(target_os = "linux")]
+        add_menu_entry(); // the icon the desktop shortcut uses
+        if let Some((m, t)) = crate::shortcut::ensure(made, target.as_deref()) {
+            let mut s = local.settings.lock().unwrap();
+            s.shortcuts_made = m;
+            s.shortcut_target = Some(t);
+            save(&home, &s);
+        }
+    }
     if std::env::var_os("COMMS_HEADLESS").is_some() {
         eprintln!("comms app (headless) on {url}");
         rt.block_on(std::future::pending::<()>());
@@ -443,8 +460,6 @@ pub fn run() {
             Err(e) => eprintln!("comms: {e}; using a browser window"),
         }
     }
-    #[cfg(target_os = "linux")]
-    add_menu_entry();
     // comms ends with its window, unless it is hosting a server for friends.
     if let Some(mut child) = open_app_window(&url, &home.join("browser-profile")) {
         let _ = child.wait();
