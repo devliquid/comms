@@ -251,8 +251,109 @@ try {
     await A.eval(`document.querySelector('#con-in').value = 'list'; document.querySelector('#con-go').click(); return 1`); await A.until(`return !!document.querySelector('#con-out .res')`);
     await A.shot('console.png'); await A.eval(`closeModal(); return 1`);
     await A.eval(click('.main-head [data-act=server-add]')); await A.until(`return !!document.querySelector('#gs-game')`);
-    await A.eval(`${set('#gs-game', 'sdtd')} ${set('#gs-name', 'Horde nights')} ${set('#gs-addr', 'play.example.com')} return 1`);
+    await A.eval(`${set('#gs-game', '7 Days to Die')} document.querySelector('#gs-game').dispatchEvent(new Event('change', { bubbles: true })); ${set('#gs-name', 'Horde nights')} ${set('#gs-addr', 'play.example.com')} return 1`);
     await A.shot('server-add.png'); await A.eval(`closeModal(); go({ tab: 'channels', channelId: ${lobby.id} }); return 1`);
+  });
+
+  // 0.1.6: roles, channel permissions, forums, chat extras, saved, webhooks and bots
+  await step('roles', async () => {
+    await api(ann, 'POST', `/api/spaces/${sp.id}/roles`, { name: 'Builders', color: '#e67e22', perms: ['manage_wiki', 'pin'] });
+    await api(ann, 'POST', `/api/spaces/${sp.id}/roles`, { name: 'Streamers', color: '#9b6ddf', perms: ['mention_everyone'] });
+    const v = await api(ann, 'GET', `/api/spaces/${sp.id}`);
+    const b = v.roles.find((r) => r.name === 'Builders'), s2 = v.roles.find((r) => r.name === 'Streamers');
+    await api(ann, 'PUT', `/api/spaces/${sp.id}/members/${dan.id}/roles`, { roles: [b.id] });
+    await api(ann, 'PUT', `/api/spaces/${sp.id}/members/${bob.id}/roles`, { roles: [s2.id] });
+    await A.eval(`go({ tab: 'channels', channelId: ${lobby.id} }); return 1`); await sleep(700);
+    await A.eval(`rolesDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await A.until(`return !!document.querySelector('.matrix')`); await sleep(400);
+    await A.shot('roles.png'); await A.eval(`closeModal(); return 1`);
+    await A.eval(`[...document.querySelectorAll('#right .member')].find(m => m.textContent.includes('Dan')).click(); return 1`); await sleep(300);
+    await A.eval(`[...document.querySelectorAll('.menu > *')].find(e => e.textContent.includes('Roles'))?.click(); return 1`); await A.until(`return !!document.querySelector('.modal input[type=checkbox]')`);
+    await A.shot('member-roles.png'); await A.eval(`closeModal(); return 1`);
+  });
+  const news = await mk('announcements', 'text', null, 'News from the admins');
+  await api(ann, 'PUT', `/api/channels/${news.id}/overrides`, { overrides: [{ target: 'member', deny: ['send'] }] });
+  await say(ann, news.id, 'Game Night moves to **Saturday** this week. See you there!');
+  await step('channel permissions', async () => {
+    await A.eval(`overridesDialog(accounts[0], accounts[0].space(${sp.id}), accounts[0].space(${sp.id}).channels.find(c => c.id === ${news.id})); return 1`); await A.until(`return !!document.querySelector('.matrix.ov')`); await sleep(300);
+    await A.shot('channel-perms.png'); await A.eval(`closeModal(); return 1`);
+    await A.eval(`channelDialog(accounts[0], accounts[0].space(${sp.id}), null, null); return 1`); await A.until(`return !!document.querySelector('#cd-kind')`);
+    await A.eval(`${set('#cd-kind', 'forum')} ${set('#cd-name', 'help')} ${set('#cd-tags', 'Question, Mods, Bug, Showcase')} return 1`); await sleep(200);
+    await A.shot('new-forum.png'); await A.eval(`closeModal(); return 1`);
+  });
+  await step('forum', async () => {
+    const f = (await api(ann, 'POST', `/api/spaces/${sp.id}/channels`, { name: 'help', kind: 'forum', topic: 'Ask anything', tags: ['Question', 'Mods', 'Bug', 'Showcase'] })).id;
+    const q1 = await say(dan, f, 'Every time I log in, the server says my version is too old. I updated yesterday.', { title: 'Server says my game is out of date', tags: ['Question', 'Bug'] });
+    await say(cat, f, 'Look at the screenshots channel for my longhouse. It took three evenings!', { title: 'Finished the longhouse', tags: ['Showcase'] });
+    await say(bob, f, 'Which mods do people use for building? I would like more roof pieces.', { title: 'Building mods?', tags: ['Mods', 'Question'] });
+    await say(bob, f, 'Try restarting Steam: it only picks up the update after that.', { thread_root: q1.id });
+    await say(dan, f, 'That did it, thanks!', { thread_root: q1.id });
+    await A.eval(`go({ channelId: ${f} }); return 1`); await A.until(`return document.querySelectorAll('.post-card').length === 3`);
+    await A.eval(`document.querySelector('.post-card[data-id="${q1.id}"]').click(); return 1`); await A.until(`return document.querySelectorAll('#thread-msgs .msg').length >= 3`); await sleep(400);
+    await A.shot('forum.png');
+    await A.eval(`view.thread = null; view.newPost = true; renderMain(); return 1`); await A.until(`return !!document.querySelector('#fp-title')`);
+    await A.eval(`${set('#fp-title', 'Lost my pickaxe near the swamp')} ${set('#fp-body', 'Did anyone see a pickaxe in the swamp by the second base?')} document.querySelector('.fp-tag[data-tag=Question]').click(); return 1`);
+    await A.shot('forum-new.png'); await A.eval(`view.newPost = false; go({ channelId: ${lobby.id} }); return 1`);
+  });
+  await step('chat extras', async () => {
+    await A.eval(`const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#f2c94c'; g.beginPath(); g.arc(32, 32, 30, 0, 7); g.fill(); g.fillStyle = '#3b2a1a'; g.fillRect(19, 20, 8, 12); g.fillRect(37, 20, 8, 12); g.beginPath(); g.arc(32, 38, 14, 0.15 * Math.PI, 0.85 * Math.PI); g.lineWidth = 5; g.strokeStyle = '#3b2a1a'; g.stroke();
+      const b = await new Promise((r) => c.toBlob(r, 'image/png')); const up = await upload(accounts[0], b, 'yay.png'); await accounts[0].api('POST', '/api/spaces/${sp.id}/emojis', { name: 'yay', file: up.id }); return 1`);
+    await say(bob, lobby.id, "Here is the little script that backs up the world every night:\n```python\nimport shutil, datetime\n\n# copy the world folder, with today's date in the name\nday = datetime.date.today().isoformat()\nshutil.make_archive(f'backups/world-{day}', 'zip', 'worlds/main')\nprint('Saved', day)\n```");
+    await say(cat, lobby.id, 'Finished the new film, the ending is wild: ||the ship was the base all along||');
+    const pm = await api(cat, 'POST', `/api/channels/${lobby.id}/polls`, { question: 'What do we play on Saturday?', options: ['Valheim', 'Minecraft', '7 Days to Die'], hours: 48 });
+    for (const [u, o] of [[bob, 0], [cat, 0], [dan, 1]]) await api(u, 'POST', `/api/polls/${pm.poll.id}/vote`, { options: [o] });
+    await say(dan, lobby.id, '/roll 1d20 to see who goes first');
+    await say(dan, lobby.id, 'Poll is in, Valheim it is :yay:');
+    await A.until(`return !!document.querySelector('#msgs .poll') && !!document.querySelector('#msgs img.cemoji')`); await sleep(600);
+    await A.eval(`document.querySelector('#msgs').scrollTop = 1e9; return 1`); await sleep(300);
+    await A.shot('chat-extras.png');
+    await A.eval(`[...document.querySelectorAll('#msgs .spoiler')].pop().click(); return 1`);
+    await A.eval(`const t = document.querySelector('textarea[data-draft=main]'); t.focus(); t.value = '/'; t.selectionStart = t.selectionEnd = 1; t.dispatchEvent(new Event('input', { bubbles: true })); return 1`); await A.until(`return !!document.querySelector('#slash-pop')`);
+    await A.shot('slash.png'); await A.eval(`closeSlash(); document.querySelector('textarea[data-draft=main]').value = ''; return 1`);
+    await A.eval(`[...document.querySelectorAll('#msgs .codeblock')].pop().querySelector('[data-act=run-code]') || 1; return 1`);
+  });
+  await step('run code', async () => {
+    await say(cat, lobby.id, 'A tiny page for the event countdown:\n```html\n<h2 style="font-family:sans-serif;color:#1db99a">Game Night</h2>\n<p id="t" style="font:20px sans-serif"></p>\n<script>\n  const left = 2 * 24 * 3600;\n  document.getElementById("t").textContent = Math.floor(left / 3600) + " hours to go";\n</script>\n```');
+    await A.until(`return [...document.querySelectorAll('#msgs .codeblock')].some(c => c.dataset.lang === 'html')`);
+    await A.eval(`[...document.querySelectorAll('#msgs .codeblock')].filter(c => c.dataset.lang === 'html').pop().querySelector('[data-act=run-code]').click(); return 1`); await sleep(1200);
+    await A.eval(`document.querySelector('#msgs').scrollTop = 1e9; return 1`); await sleep(300);
+    await A.shot('run-code.png');
+  });
+  await step('inline thread and saved', async () => {
+    await A.eval(`toggleInline(accounts[0], ${m4.id}); return 1`); await A.until(`return !!document.querySelector('.inline-thread .iline')`);
+    await A.eval(`document.querySelector('.msg[data-mid="${m4.id}"]').scrollIntoView({ block: 'start' }); return 1`); await sleep(300);
+    await A.shot('thread-inline.png'); await A.eval(`toggleInline(accounts[0], ${m4.id}); return 1`);
+    await A.eval(`await toggleSave(accounts[0], ${m6.id}); await toggleSave(accounts[0], ${m4.id}); document.querySelectorAll('.toast').forEach(t => t.remove()); return 1`);
+    await A.eval(click('.main-head [data-act=saved]')); await A.until(`return document.querySelectorAll('#right .hit').length >= 2`); await sleep(300);
+    await A.shot('saved.png'); await A.eval(click('[data-act=close-panel]'));
+    await A.eval(click('.main-head [data-act=search]')); await A.until(`return !!document.querySelector('#search-q')`);
+    await A.eval(`${set('#search-q', 'from:bob has:code')} document.querySelector('#search-q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 1`);
+    await A.until(`return document.querySelectorAll('#search-hits .hit').length >= 1`); await sleep(300);
+    await A.shot('search-filters.png'); await A.eval(click('[data-act=close-panel]'));
+  });
+  await step('emojis', async () => { await A.eval(`emojisDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(500); await A.shot('emojis.png'); await A.eval(`closeModal(); return 1`); });
+  await step('webhooks and bots', async () => {
+    const hook = await api(ann, 'POST', `/api/channels/${builds.id}/webhooks`, { name: 'Printer' });
+    const gh = await api(ann, 'POST', `/api/channels/${builds.id}/webhooks`, { name: 'GitHub' });
+    await fetch(HOST + hook.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: '✅ Print finished: **shelf-bracket.gcode**', username: 'Printer', embeds: [{ fields: [{ name: 'Time', value: '1 h 42 min' }, { name: 'Filament', value: '23 g PETG' }] }] }) });
+    await fetch(HOST + gh.path + '/github', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-GitHub-Event': 'push' }, body: JSON.stringify({ ref: 'refs/heads/main', pusher: { name: 'cat' }, repository: { full_name: 'cat/valheim-world-tools', html_url: 'https://example.com/cat/valheim-world-tools' }, commits: [{ id: 'a1b2c3d4e5', url: 'https://example.com/c/1', message: 'Back up the world every night', author: { name: 'Cat' } }] }) });
+    const botMade = await api(cat, 'POST', '/api/bots', { name: 'dice-bot', display: 'Dice' });
+    await api(ann, 'POST', `/api/spaces/${sp.id}/bots`, { name: 'dice-bot' });
+    await say(dan, builds.id, '!coin');
+    await api({ token: botMade.token }, 'POST', `/api/channels/${builds.id}/messages`, { body: '🪙 Heads', reply_to: null });
+    await A.eval(`go({ channelId: ${builds.id} }); return 1`); await A.until(`return document.querySelectorAll('#msgs .botag').length >= 3`); await sleep(500);
+    await A.eval(`document.querySelector('#msgs').scrollTop = 1e9; return 1`); await sleep(300);
+    await A.shot('webhooks-chat.png');
+    await A.eval(`integrationsDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await A.until(`return !!document.querySelector('.hookurl')`); await sleep(300);
+    await A.shot('integrations.png'); await A.eval(`closeModal(); return 1`);
+  });
+  await step('other server', async () => {
+    await A.eval(`go({ tab: 'servers' }); return 1`); await A.until(`return document.querySelectorAll('.gsrv').length >= 2`);
+    await A.eval(click('.main-head [data-act=server-add]')); await A.until(`return !!document.querySelector('#gs-kind')`);
+    await A.eval(`document.querySelector('#gs-kind [data-k=other]').click(); ${set('#gs-what', 'File server')} ${set('#gs-name', 'Our NAS')} ${set('#gs-addr', '127.0.0.1')} ${set('#gs-port', '25711')} return 1`);
+    await A.shot('server-other.png'); await A.eval(`${click('#gs-save')} return 1`);
+    await api(ann, 'POST', `/api/spaces/${sp.id}/servers`, { name: 'Terraria world', game: 'Terraria', query: 'tcp', address: '127.0.0.1', port: 25710, console: 'none' });
+    await A.until(`return document.querySelectorAll('.gsrv.up').length >= 4`, 10000); await sleep(500);
+    await A.shot('servers-all.png'); await A.eval(`go({ tab: 'channels', channelId: ${lobby.id} }); return 1`);
   });
 
   // private conversation
@@ -300,7 +401,7 @@ try {
   });
 
   // settings
-  const sections = [['account', 'settings-account.png'], ['audio', 'settings-audio.png'], ['stream', 'settings-stream.png'], ['look', 'settings-look.png'], ['sounds', 'settings-sounds.png'], ['host', 'settings-host.png'], ['update', 'settings-update.png'], ['privacy', 'settings-privacy.png'], ['changes', 'settings-changes.png'], ['about', 'settings-about.png']];
+  const sections = [['account', 'settings-account.png'], ['audio', 'settings-audio.png'], ['stream', 'settings-stream.png'], ['look', 'settings-look.png'], ['sounds', 'settings-sounds.png'], ['chat', 'settings-chat.png'], ['bots', 'settings-bots.png'], ['host', 'settings-host.png'], ['update', 'settings-update.png'], ['privacy', 'settings-privacy.png'], ['changes', 'settings-changes.png'], ['about', 'settings-about.png']];
   for (const [sec, file] of sections) await step('settings ' + sec, async () => { await A.eval(`closeModal(); document.querySelectorAll('.toast').forEach(t => t.remove()); settingsDialog('${sec}'); return 1`); await sleep(900); await A.shot(file); });
   await step('theme light', async () => { await A.eval(`closeModal(); Theme.save({ ...Theme.get(), preset: 'light' }); Theme.apply(); go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(800); await A.shot('theme-light.png');
     await A.eval(`Theme.save({ ...Theme.get(), preset: 'forest' }); Theme.apply(); return 1`); await sleep(500); await A.shot('theme-forest.png'); await A.eval(`Theme.save({ ...Theme.get(), preset: 'dark' }); Theme.apply(); return 1`); });

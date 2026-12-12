@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:">
+<title>comms code sandbox</title>
+<style>
+  body { margin: 0; font: 13px/1.45 Consolas, "Cascadia Mono", monospace; background: #fff; color: #1b232c; }
+  #out { margin: 0; padding: 8px 10px; white-space: pre-wrap; }
+  #out .err { color: #c0392b; } #out .warn { color: #a66d00; } #out .faint { color: #8a96a3; }
+</style>
+</head>
+<body>
+<!-- Code from a chat message runs here: this frame has no network (the page's rules block every
+     request) and no access to comms (it is sandboxed into an origin of its own). -->
+<script>
+window.addEventListener('message', (e) => {
+  const { lang, code } = e.data || {};
+  if (typeof code !== 'string') return;
+  if (lang === 'js') {
+    document.body.innerHTML = '<pre id="out"></pre>';
+    const out = document.getElementById('out');
+    const show = (cls, args) => {
+      const line = document.createElement('div');
+      if (cls) line.className = cls;
+      line.textContent = args.map((a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a, null, 1); } catch (x) { return String(a); } }).join(' ');
+      out.appendChild(line);
+    };
+    console.log = console.info = console.debug = (...a) => show('', a);
+    console.warn = (...a) => show('warn', a);
+    console.error = (...a) => show('err', a);
+    window.onerror = (m) => { show('err', [String(m)]); return true; };
+    try {
+      const r = (0, eval)(code);
+      if (r !== undefined) show('faint', ['→', r]);
+      if (!out.childNodes.length) show('faint', ['(the code ran; use console.log to show something)']);
+    } catch (x) { show('err', [x.name + ': ' + x.message]); }
+    return;
+  }
+  const html = lang === 'css'
+    ? '<style>' + code + '</style><h3>Heading</h3><p>A paragraph with <a href="#">a link</a> and <b>bold text</b>.</p><button>A button</button><div class="box">.box</div>'
+    : code;
+  document.open();
+  document.write(html);
+  document.close();
+});
+</script>
+</body>
+</html>

@@ -1,5 +1,60 @@
 [
   {
+    "version": "0.1.6",
+    "date": null,
+    "groups": [
+      {
+        "title": "Roles and permissions",
+        "items": [
+          "Make your own roles with a name and a colour, and tick what each may do in a table of every permission (Space menu → Roles & permissions)",
+          "Give people roles from their name in the member list; names show in their top role's colour",
+          "Each channel can allow or turn off permissions per role (⚙ on the channel → 🛡 Permissions): private channels, read-only announcement channels and more. Channels inside it follow along",
+          "You can only hand out permissions you have yourself, and only change roles below your own"
+        ]
+      },
+      {
+        "title": "Forums and threads",
+        "items": [
+          "Forum channels: each topic is a post of its own with a title, tags and its own replies, sorted by newest activity or newest post, and filtered by tag",
+          "Side threads can open right under their message (▸ Show here) and fold away again"
+        ]
+      },
+      {
+        "title": "Finding and keeping messages",
+        "items": [
+          "Search has filters: from someone, in a channel, has a file, picture, video, link, code, 3D model or poll, before and after a date, pinned only. You can also type them: from:ann has:image before:2026-12-01",
+          "🔖 saves any message for later; Saved lists them all in one place (private conversations are saved on your device only)"
+        ]
+      },
+      {
+        "title": "Writing",
+        "items": [
+          "Code blocks find the language by themselves and get colours, line numbers and a Copy button. Web code (HTML, CSS, JavaScript) can be run in a sealed-off box with no internet",
+          "Code you paste goes into a code block by itself (Settings → Chat can turn this off)",
+          "Spoilers: ||hidden text|| stays hidden until someone clicks it",
+          "Slash commands: /shrug, /tableflip, /unflip, /me, /spoiler, /roll 2d6+1 (rolled by the host, so nobody can fake it), /poll, /code and /help. Type / to see them",
+          "Polls with 2 to 10 answers, one or several picks each, and an end time; the results show once you've voted",
+          "Spaces can have their own emojis (Space menu → Emojis), used as :name: in messages and as reactions"
+        ]
+      },
+      {
+        "title": "Webhooks and bots",
+        "items": [
+          "Webhooks: a secret address other programs post to, like a 3D printer, Home Assistant or your own scripts. GitHub works too: pushes, pull requests, issues and releases come in as short summaries",
+          "Bots: make one in Settings → Bots and add it to a space. It signs in with a key and can chat, react, make polls and moderate, as far as its roles allow",
+          "A bot kit for JavaScript (one file, nothing to install), served by every host at /sdk/comms-bot.mjs, with example bots and a guide (docs/bot-api.md)"
+        ]
+      },
+      {
+        "title": "Servers",
+        "items": [
+          "Type any game's name when you add a game server, not only the ones on the list",
+          "Add servers that aren't games (a website, a file or voice server, Home Assistant): comms shows whether their port answers, or just lists them"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.5",
     "date": "2026-12-12",
     "groups": [

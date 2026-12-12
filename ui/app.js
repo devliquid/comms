@@ -49,12 +49,17 @@ function md(text, opts = {}) {
   const slots = [];
   const keep = (html) => { slots.push(html); return '\u0000' + (slots.length - 1) + '\u0000'; };
   let s = String(text || '');
-  s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => keep('<pre><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>'));
+  s = s.replace(/```([\w+#.-]*)[ \t]*\n?([\s\S]*?)```/g, (m, lang, code) => keep(Code.block(code, lang)));
   s = s.replace(/`([^`\n]+)`/g, (m, code) => keep('<code>' + esc(code) + '</code>'));
   s = esc(s);
+  s = s.replace(/¯\\_\(ツ\)_\/¯/g, (m) => keep(m)); // the shrug's _ are not italics
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => keep(`<a href="${url}" data-ext target="_blank" rel="noopener noreferrer">${label}</a>`));
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, (m, pre, url) => pre + keep(`<a href="${url}" data-ext target="_blank" rel="noopener noreferrer">${url}</a>`));
   if (opts.wiki) s = s.replace(/\[\[([a-z0-9-]+)(?:\|([^\]]+))?\]\]/gi, (m, slug, label) => keep(`<a href="#" data-wiki="${slug.toLowerCase()}">${label || slug}</a>`));
+  // ||spoiler|| stays hidden until clicked; :name: is one of the space's own emojis.
+  s = s.replace(/\|\|([^|\n](?:[^\n]*?[^|\n])?)\|\|/g, '<span class="spoiler" data-act="spoiler" title="Spoiler: click to show">$1</span>');
+  const emo = opts.emojis || (typeof emojiMap === 'function' ? emojiMap() : null);
+  if (emo) s = s.replace(/:([a-z0-9_]{2,32}):/g, (m, n) => emo.has(n) ? keep(`<img class="cemoji${/^\s*:[a-z0-9_]+:\s*$/.test(text) ? ' big' : ''}" src="${esc(emo.get(n))}" alt=":${n}:" title=":${n}:">`) : m);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/(^|\W)_([^_\n]+)_(?=\W|$)/g, '$1<i>$2</i>').replace(/~~([^~\n]+)~~/g, '<s>$1</s>');
   s = s.replace(/(^|\s)@([a-z0-9_.-]{2,32}(?:@[a-z0-9.:-]+)?)/gi, (m, pre, n) => pre + `<span class="mention">@${n}</span>`);
   if (opts.wiki) {
@@ -188,6 +193,7 @@ function onEvent(acc, ev) {
       const mine = m.author.id === st.user.id, ment = !mine && mentions(acc, m.body);
       if (!m.thread_root && ch) { if (open) markRead(acc, m.channel_id, m.id); else if (!mine) { ch.unread = (ch.unread || 0) + 1; if (ment) ch.mentions = (ch.mentions || 0) + 1; } }
       acc.typing.delete(m.channel_id + ':' + m.author.id);
+      if (ch && ch.kind === 'forum') forumTouched(acc, ch.id);
       if (ment) { notify(acc, m.author.display + ' mentioned you', m.body); sfx('mention', acc); }
       else if (!mine && !open && !m.thread_root && ch && !chMuted(acc, sp, ch)) { notify(acc, m.author.display + ' in #' + ch.name, m.body, true); sfx('message', acc); }
       refreshMain(); renderSide(); renderRail();
@@ -198,6 +204,7 @@ function onEvent(acc, ev) {
       for (const list of [acc.msgs.get(m.channel_id), m.thread_root ? acc.threads.get(m.thread_root) : acc.threads.get(m.id)]) {
         if (!list) continue; const i = list.findIndex((x) => x.id === m.id); if (i >= 0) list[i] = m;
       }
+      if (m.title) forumTouched(acc, m.channel_id);
       refreshMain();
       break;
     }
@@ -205,6 +212,7 @@ function onEvent(acc, ev) {
       const list = acc.msgs.get(ev.channel_id); if (list) acc.msgs.set(ev.channel_id, list.filter((x) => x.id !== ev.id));
       if (ev.thread_root) { const t = acc.threads.get(ev.thread_root); if (t) acc.threads.set(ev.thread_root, t.filter((x) => x.id !== ev.id)); }
       if (view.thread === ev.id) view.thread = null;
+      forumTouched(acc, ev.channel_id);
       refreshMain();
       break;
     }
@@ -219,6 +227,7 @@ function onEvent(acc, ev) {
     case 'servers_changed': if (acc.servers) acc.servers.delete(ev.space); if (acc === curAcc() && view.spaceId === ev.space && view.tab === 'servers') loadServers(acc, ev.space, true); break;
     case 'pins_changed': acc.pins.delete(ev.channel_id); if (acc === curAcc() && view.panel === 'pins') renderRight(); break;
     case 'mutes': { const set = new Set(st.mutes || []); if (ev.muted) set.add(ev.target); else set.delete(ev.target); st.mutes = [...set]; renderSide(); renderRail(); if (acc === curAcc()) renderMain(); break; }
+    case 'saved': { const set = savedSet(acc); if (ev.saved) set.add(String(ev.id)); else set.delete(String(ev.id)); acc.savedList = null; refreshMain(); break; }
     case 'my_status': st.status = ev.status; st.status_text = ev.status_text; renderSide(); break;
     case 'wiki_changed': acc.wiki.delete(ev.space); if (acc === curAcc() && view.spaceId === ev.space && view.tab === 'wiki') loadWiki(acc, ev.space); break;
     case 'conv': if (!acc.conv(ev.conv.id)) st.convs.push(ev.conv); render(); break;
@@ -365,7 +374,7 @@ function renderSide() {
   } else {
     const sp = acc.space(view.spaceId);
     if (!sp) { view.kind = 'home'; return renderSide(); }
-    const admin = rank(sp.role) >= 2;
+    const admin = can(sp, 'manage_channels'), wikiAdmin = can(sp, 'manage_wiki');
     const tab = view.tab || 'channels';
     h += `<div class="side-head"><span class="title">${esc(sp.name)}</span><button class="icon" data-act="space-menu" title="Space menu">▾</button></div>
       <div class="subtabs"><button class="${tab === 'channels' ? 'on' : ''}" data-act="tab" data-tab="channels">Channels</button><button class="${tab === 'wiki' ? 'on' : ''}" data-act="tab" data-tab="wiki">Wiki</button><button class="${tab === 'servers' ? 'on' : ''}" data-act="tab" data-tab="servers" title="Game servers">Servers</button></div><div class="list">`;
@@ -383,7 +392,7 @@ function renderSide() {
             out += `<div class="ch cat" data-act="toggle" data-id="${c.id}">${caret || '<span class="caret"></span>'}<span class="name">${esc(c.name)}</span>${acts}</div>`;
           } else {
             const on = view.channelId === c.id;
-            const ico = c.kind === 'voice' ? '🔊' : '#';
+            const ico = c.kind === 'voice' ? '🔊' : c.kind === 'forum' ? '🗂' : '#';
             const muted = chMuted(acc, sp, c);
             const badge = c.mentions ? `<span class="badge sm" title="${c.mentions} mention${c.mentions === 1 ? '' : 's'}">${c.mentions}</span>` : '';
             out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${c.kind === 'voice' ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${acts}</div>`;
@@ -401,14 +410,14 @@ function renderSide() {
     } else if (tab === 'servers') {
       const data = acc.servers?.get(sp.id);
       if (!data) h += '<div class="dim small" style="padding:10px">Checking…</div>';
-      else for (const g of data.list) h += `<div class="ch" data-act="server-jump" data-gid="${g.id}"><span class="gdot ${g.status?.online ? 'up' : ''}"></span><span class="name">${esc(g.name)}</span>${g.status?.online ? `<span class="faint small">${g.status.players}/${g.status.max}</span>` : ''}</div>`;
+      else for (const g of data.list) h += `<div class="ch" data-act="server-jump" data-gid="${g.id}"><span class="gdot ${g.status?.online ? 'up' : g.status && g.status.online == null ? 'idle' : ''}"></span><span class="name">${esc(g.name)}</span>${g.status?.online && g.status.players != null ? `<span class="faint small">${g.status.players}/${g.status.max}</span>` : ''}</div>`;
       if (data && !data.list.length) h += '<div class="dim small" style="padding:10px">No servers yet.</div>';
     } else {
       const pages = acc.wiki.get(sp.id);
       if (!pages) { h += '<div class="dim small" style="padding:10px">Loading…</div>'; loadWiki(acc, sp.id); }
       else {
         for (const p of pages) h += `<div class="ch ${view.wikiSlug === p.slug ? 'on' : ''}" data-act="wiki-page" data-slug="${esc(p.slug)}"><span class="ico">📄</span><span class="name">${esc(p.title)}</span></div>`;
-        if (admin) h += `<div class="ch" data-act="wiki-new" style="margin-top:8px"><span class="ico">＋</span><span class="name">New page</span></div>`;
+ if (wikiAdmin) h += `<div class="ch" data-act="wiki-new" style="margin-top:8px"><span class="ico">＋</span><span class="name">New page</span></div>`;
       }
     }
     h += '</div>';
@@ -465,21 +474,22 @@ function renderMainInner() {
     const title = convTitle(acc, c);
     const live = acc.state.voice['conv:' + c.id];
     h = `<div class="main-head">${avatar(title, 'sm')}<span class="title">${esc(title)}</span><span class="lock" data-act="safety" title="Check the safety numbers">🔒 End-to-end encrypted</span><span class="grow"></span>
-      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search this conversation">🔍</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
+      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search this conversation">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message ' + title)}`;
   } else {
     const sp = acc.space(view.spaceId);
     if (!sp) return;
     if ((view.tab || 'channels') === 'wiki') { renderWiki(main, acc, sp); return; }
     if (view.tab === 'servers') { renderServers(main, acc, sp); return; }
-    const ch = sp.channels.find((c) => c.id === view.channelId && c.kind === 'text');
+    const ch = sp.channels.find((c) => c.id === view.channelId && (c.kind === 'text' || c.kind === 'forum'));
     if (!ch) {
-      const first = sp.channels.find((c) => c.kind === 'text');
+      const first = sp.channels.find((c) => c.kind === 'text' || c.kind === 'forum');
       if (first) { view.channelId = first.id; return renderMain(); }
       main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
     }
-    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
-      <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message #' + ch.name)}`;
+    if (ch.kind === 'forum') { renderForum(main, acc, sp, ch); return; }
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+      <div class="messages" id="msgs"></div><div class="typing"></div>${can(sp, 'send', ch) ? composer('main', 'Message #' + ch.name) : '<div class="readonly">🔒 You can read this channel but not write in it.</div>'}`;
   }
   main.innerHTML = h;
   for (const [k, d] of Object.entries(drafts)) { const t = $(`textarea[data-draft="${k}"]`); if (t) { t.value = d.v; autoGrow(t); if (d.f) { t.focus(); t.selectionStart = t.selectionEnd = d.s; } } }
@@ -490,7 +500,7 @@ function composer(id, placeholder) {
   const files = pending[id] || [];
   const rp = replying[id];
   return `<div class="composer" data-composer="${id}">${rp ? `<div class="replying">↩ Replying to <b>${esc(rp.author)}</b> <span class="faint">${esc(rp.text.slice(0, 80))}</span><button class="icon" data-act="cancel-reply" data-c="${id}" title="Cancel the reply">✕</button></div>` : ''}${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="box">${id === 'main' && view.kind === 'space' ? '<button class="icon" data-act="new-event" title="Plan an event (game night, raid, meetup)">📅</button>' : ''}<button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+    <div class="box">${id === 'main' && view.kind === 'space' ? '<button class="icon" data-act="new-event" title="Plan an event (game night, raid, meetup)">📅</button>' : ''}${view.kind === 'space' ? `<button class="icon" data-act="new-poll" data-c="${id}" title="Start a poll">📊</button>` : ''}<button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}${id === 'main' ? ' (type / for commands)' : ''}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
 const replying = {}; // composer id -> the message being replied to
@@ -532,7 +542,9 @@ function drawMessages(acc, list, opts) {
   let html = '', prev = null;
   const me = opts.e2e ? acc.addr : acc.state.user.id;
   const sp = view.kind === 'space' ? acc.space(view.spaceId) : null;
-  const mod = opts.e2e || (sp && rank(sp.role) >= 1);
+  const chan = sp && curChannel(acc, sp);
+  const mod = opts.e2e || can(sp, 'pin', chan), cleaner = can(sp, 'manage_messages', chan);
+  const saved = savedSet(acc);
   for (const m of list) {
     const day = fmtDay(m.created);
     if (!prev || fmtDay(prev.created) !== day) html += `<div class="day">${day}</div>`;
@@ -542,21 +554,22 @@ function drawMessages(acc, list, opts) {
     const tools = [];
     if (!m.error) tools.push(`<button class="icon" data-act="react-pick" data-id="${mid}" title="Add a reaction">😀</button>`);
     if (!opts.thread && !m.error) tools.push(`<button class="icon" data-act="reply" data-id="${mid}" title="Reply">↩</button>`);
-    if (!opts.e2e && !opts.thread && !m.thread_root) tools.push(`<button class="icon" data-act="thread" data-id="${mid}" title="Reply in a thread">💬</button>`);
-    if (mine && !m.error && !m.event) tools.push(`<button class="icon" data-act="edit-msg" data-id="${mid}" title="Edit">✎</button>`);
+    if (!opts.e2e && !opts.thread && !m.thread_root && chan && chan.kind !== 'forum') tools.push(`<button class="icon" data-act="thread" data-id="${mid}" title="Reply in a thread">💬</button>`);
+    if (!m.error) tools.push(`<button class="icon ${saved.has(String(m.id)) ? 'on' : ''}" data-act="save-msg" data-id="${mid}" title="${saved.has(String(m.id)) ? 'Remove from Saved' : 'Save for later'}">🔖</button>`);
+    if (mine && !m.error && !m.event && !m.poll) tools.push(`<button class="icon" data-act="edit-msg" data-id="${mid}" title="Edit">✎</button>`);
     if (mod && !opts.thread && !m.error) tools.push(`<button class="icon" data-act="pin" data-id="${mid}" title="${m.pinned_at ? 'Unpin' : 'Pin to the top'}">${m.pinned_at ? '📍' : '📌'}</button>`);
-    if (mine || (!opts.e2e && mod)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
+    if (mine || (!opts.e2e && cleaner)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
     tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
     const editing = view.editing === String(m.id);
     const reply = m.reply ? (m.reply.gone ? '<div class="reply gone">↩ <i>The original message was deleted</i></div>' : `<div class="reply" data-act="jump" data-id="${esc(m.reply.id)}" title="Show the original message">↩ <b>${esc(m.reply.author)}</b> ${esc((m.reply.body || (m.reply.files ? '📎 a file' : '')).slice(0, 120))}</div>`) : '';
-    const reacts = (m.reactions || []).length ? `<div class="reacts">${m.reactions.map((r) => `<button class="react ${r.users.includes(me) ? 'mine' : ''}" data-act="react" data-id="${mid}" data-emoji="${esc(r.emoji)}" title="${esc(reactNames(acc, r.users, opts.e2e))}">${esc(r.emoji)} <b>${r.users.length}</b></button>`).join('')}<button class="react add" data-act="react-pick" data-id="${mid}" title="Add a reaction">＋</button></div>` : '';
-    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.author.display)}<div class="grow">
-      ${reply}${follow ? '' : `<div class="head"><span class="author">${esc(m.author.display)}</span><span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
+    const reacts = (m.reactions || []).length ? `<div class="reacts">${m.reactions.map((r) => `<button class="react ${r.users.includes(me) ? 'mine' : ''}" data-act="react" data-id="${mid}" data-emoji="${esc(r.emoji)}" title="${esc(r.emoji + ' · ' + reactNames(acc, r.users, opts.e2e))}">${reactEmoji(r.emoji)} <b>${r.users.length}</b></button>`).join('')}<button class="react add" data-act="react-pick" data-id="${mid}" title="Add a reaction">＋</button></div>` : '';
+    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.as_name || m.author.display)}<div class="grow">
+      ${reply}${m.title && !m.thread_root ? `<div class="post-title">${esc(m.title)}</div>${(m.tags || []).length ? `<div class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}` : ''}${follow ? '' : `<div class="head"><span class="author" ${roleColor(sp, m.author.id)}>${esc(m.as_name || m.author.display)}</span>${m.bot === 'bot' ? '<span class="botag" title="A bot: a program, not a person">BOT</span>' : m.bot === 'hook' ? `<span class="botag hook" title="Posted by a webhook${m.as_name ? ' (' + esc(m.author.display) + ')' : ''}">HOOK</span>` : ''}<span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
-        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
+        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.poll ? pollCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
       ${reacts}
-      ${m.replies ? `<div class="thread-chip" data-act="thread" data-id="${m.id}">💬 ${m.replies} ${m.replies === 1 ? 'reply' : 'replies'} <span class="faint">· ${fmtTime(m.last_reply)}</span></div>` : ''}
+      ${m.replies && !opts.thread ? threadChip(acc, m) : ''}
       </div>${editing ? '' : `<div class="tools">${tools.join('')}</div>`}</div>`;
     prev = m;
   }
@@ -661,7 +674,7 @@ function renderMembers() {
   // you are always in your own list as online (with your status), even though the host doesn't send you your own presence
   const me = acc.state?.user?.id, isOn = (m) => acc.online.has(m.id) || (m.id === me && !!acc.conn);
   const on = sp.members.filter(isOn), off = sp.members.filter((m) => !isOn(m));
-  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div>${esc(m.display)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
+  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div ${roleColor(sp, m.id)}>${esc(m.display)}${m.bot === 'bot' ? ' <span class="botag">BOT</span>' : ''}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : topRole(sp, m) ? `<span class="role" ${roleColor(sp, m.id)}>${esc(topRole(sp, m).name)}</span>` : ''}</div>`;
   box.innerHTML = (isPhone() ? '<div class="row"><b class="grow">Members</b><button class="icon" data-act="close-members">✕</button></div>' : '') + `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
 }
 
@@ -678,7 +691,7 @@ function renderWiki(main, acc, sp) {
   const pages = acc.wiki.get(sp.id);
   $('#right').innerHTML = '';
   if (!pages) { main.innerHTML = '<div class="empty">Loading…</div>'; return; }
-  const admin = rank(sp.role) >= 2;
+  const admin = can(sp, 'manage_wiki');
   if (view.wikiEdit) {
     const p = pages.find((x) => x.slug === view.wikiSlug) || { slug: '', title: '', body: '' };
     main.innerHTML = `<div class="main-head"><span class="title">${p.slug ? 'Edit page' : 'New page'}</span><span class="grow"></span><button class="ghost" data-act="wiki-cancel">Cancel</button><button class="primary" data-act="wiki-save">Save</button></div>
@@ -724,8 +737,13 @@ let lastTyping = 0;
 async function send(cid) {
   const acc = curAcc();
   const ta = $(`textarea[data-draft="${cid}"]`); if (!ta) return;
-  const text = ta.value.trim(); const files = pending[cid] || [];
+  let text = ta.value.trim(); const files = pending[cid] || [];
   if (!text && !files.length) return;
+  if (text.startsWith('/')) {
+    const out = await slashCommand(acc, cid, text);
+    if (out == null) { ta.value = ''; autoGrow(ta); closeSlash(); return; }
+    text = out;
+  }
   const up = ta.closest('.composer').querySelector('.upl');
   ta.value = ''; autoGrow(ta);
   pending[cid] = [];
@@ -779,6 +797,9 @@ function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scro
 // ---------- ranks, mutes and read marks ----------
 const RANKS = { owner: 3, admin: 2, moderator: 1, member: 0 };
 function rank(role) { return RANKS[role] || 0; }
+// What you may do in a space (or in one of its channels), as the host worked it out from your roles.
+function can(sp, perm, ch) { if (!sp) return false; if (ch && ch.perms) return ch.perms.includes(perm); return (sp.perms || []).includes(perm); }
+const curChannel = (acc, sp) => sp && sp.channels.find((c) => c.id === view.channelId);
 function isMuted(acc, target) { return !!(acc && acc.state && (acc.state.mutes || []).includes(target)); }
 function chMuted(acc, sp, ch) { return isMuted(acc, 'ch:' + ch.id) || (!!sp && isMuted(acc, 'sp:' + sp.id)); }
 async function setMute(acc, target, on) {
@@ -875,7 +896,10 @@ function emojiPicker(x, y, pick) {
   const recent = store.get('recentEmoji', []);
   const list = [...new Set([...recent, ...EMOJI])].slice(0, 32);
   const el = document.createElement('div'); el.className = 'emoji-pick';
-  el.innerHTML = list.map((e) => `<button data-e="${esc(e)}">${esc(e)}</button>`).join('') + '<input placeholder="or type any emoji" maxlength="8">';
+  const own = emojiMap();
+  el.innerHTML = list.filter((e) => !/^:\w+:$/.test(e) || (own && own.has(e.slice(1, -1)))).map((e) => `<button data-e="${esc(e)}">${reactEmoji(e)}</button>`).join('')
+    + (own ? `<div class="emoji-own"><div class="small faint">This space's emojis</div>${[...own.keys()].map((n) => `<button data-e=":${n}:" title=":${n}:">${reactEmoji(':' + n + ':')}</button>`).join('')}</div>` : '')
+    + '<input placeholder="or type any emoji" maxlength="34">';
   document.body.appendChild(el);
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
@@ -990,28 +1014,40 @@ async function dmView(acc, convId, list) {
 }
 
 // ---------- search and pinned messages (the right-hand panel) ----------
-const Search = { hits: [], q: '', done: false, here: false, token: null };
+const Search = { hits: [], q: '', done: false, here: false, token: null, f: { from: '', in: '', has: '', after: '', before: '', pinned: false } };
 function highlight(text, q) {
   const words = (q || '').split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!words.length) return esc(text);
   return text.split(new RegExp('(' + words.join('|') + ')', 'gi')).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
 }
+// A message's text for a one-line preview: without code fences and spoiler bars.
+function plainText(b) { return String(b).replace(/```[\w+#.-]*\n?/g, '').replace(/\|\|([^|]*)\|\|/g, '▒▒▒'); }
 function hitHtml(m, kind, i, q) {
   const where = m.channel_name ? `#${esc(m.channel_name)} · ` : '';
-  const text = m.body ? m.body.slice(0, 300) : (m.files || []).map((f) => '📎 ' + f.name).join('  ');
+  const text = m.body ? plainText(m.body).slice(0, 300) : (m.files || []).map((f) => '📎 ' + f.name).join('  ');
   return `<div class="hit" data-act="${kind === 'pin' ? 'jump' : 'search-hit'}" data-id="${esc(m.id)}" data-i="${i}">${avatar(m.author.display, 'sm')}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where}${new Date(m.created).toLocaleString()}</span></div><div class="hit-body">${highlight(text, q)}</div></div></div>`;
 }
 async function renderPanel(right, acc) {
   const head = (t) => `<div class="main-head"><span class="title">${t}</span><span class="grow"></span><button class="icon" data-act="close-panel" title="Close">✕</button></div>`;
+  if (view.panel === 'saved') { renderSaved(right, acc, head); return; }
   if (view.panel === 'search') {
     if (!$('#search-q') || right.dataset.panel !== 'search') {
       right.dataset.panel = 'search';
-      right.innerHTML = `<div class="panel">${head('🔍 Search')}<div class="search-box"><input id="search-q" placeholder="${view.kind === 'home' ? 'Search this conversation' : 'Search this space'}" value="${esc(Search.q)}">${view.kind === 'space' ? `<label class="check small"><input type="checkbox" id="search-here" ${Search.here ? 'checked' : ''}> Only this channel</label>` : ''}</div><div class="messages search-hits" id="search-hits"></div></div>`;
+      const f = Search.f, sp = view.kind === 'space' ? acc.space(view.spaceId) : null;
+      const people = sp ? sp.members : (acc.conv(view.convId)?.members || []).map((a) => ({ id: a, display: a.endsWith('@' + acc.host) ? a.split('@')[0] : a }));
+      const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+      const HAS = [['', 'Anything'], ['file', '📎 A file'], ['image', '🖼 A picture'], ['video', '🎞 A video'], ['link', '🔗 A link'], ['code', '⌨ Code'], ['model', '🧊 A 3D model'], ...(sp ? [['poll', '📊 A poll'], ['event', '📅 An event']] : [])];
+      right.innerHTML = `<div class="panel">${head('🔍 Search')}<div class="search-box"><input id="search-q" placeholder="${view.kind === 'home' ? 'Search this conversation' : 'Search this space'}" value="${esc(Search.q)}" title="You can also type from:name, in:channel, has:image, before:2026-12-01, after:2026-11-01, is:pinned">
+        <div class="filters"><label>From<select data-f="from">${opt('', 'Anyone', f.from)}${people.map((m) => opt(m.id, m.display, f.from)).join('')}</select></label>
+        ${sp ? `<label>In<select data-f="in">${opt('', 'The whole space', f.in)}${sp.channels.filter((c) => c.kind === 'text' || c.kind === 'forum').map((c) => opt(c.id, '# ' + c.name, f.in)).join('')}</select></label>` : ''}
+        <label>Has<select data-f="has">${HAS.map(([v, l]) => opt(v, l, f.has)).join('')}</select></label>
+        <label>After<input type="date" data-f="after" value="${esc(f.after)}"></label><label>Before<input type="date" data-f="before" value="${esc(f.before)}"></label>
+        <label class="check small"><input type="checkbox" data-f="pinned" ${f.pinned ? 'checked' : ''}> Pinned only</label>${filtersOn() ? '<button class="ghost small" data-act="search-clear">Clear filters</button>' : ''}</div></div><div class="messages search-hits" id="search-hits"></div></div>`;
       const inp = $('#search-q'); let t;
       inp.oninput = () => { clearTimeout(t); t = setTimeout(() => runSearch(acc, inp.value), 250); };
       inp.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(t); runSearch(acc, inp.value); } if (e.key === 'Escape') { view.panel = null; renderMain(); } };
-      const here = $('#search-here'); if (here) here.onchange = () => { Search.here = here.checked; runSearch(acc, inp.value); };
-      if (Search.q) runSearch(acc, Search.q);
+      right.querySelectorAll('[data-f]').forEach((el) => (el.onchange = () => { Search.f[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; right.dataset.panel = ''; renderPanel(right, acc); runSearch(acc, inp.value); }));
+      if (Search.q || filtersOn()) runSearch(acc, Search.q);
     }
     drawHits();
     return;
@@ -1035,24 +1071,56 @@ async function renderPanel(right, acc) {
   }
   right.innerHTML = `<div class="panel">${head('📌 Pinned')}<div class="messages" id="pins-list">${pins.length ? pins.map((m, i) => hitHtml(m, 'pin', i)).join('') : `<div class="empty"><p>Nothing is pinned here yet.</p><p class="small faint">${view.kind === 'home' ? 'Use 📌 on a message to pin it.' : 'Moderators can pin messages with 📌.'}</p></div>`}</div></div>`;
 }
+const filtersOn = () => Object.values(Search.f).some(Boolean);
+// Typed filters (from:ann in:general has:image before:2026-12-01 after:… is:pinned) on top of the menus.
+function searchFilters(acc, q) {
+  const f = { ...Search.f }, sp = view.kind === 'space' ? acc.space(view.spaceId) : null;
+  const words = [];
+  for (const w of q.trim().split(/\s+/).filter(Boolean)) {
+    const m = /^(from|in|has|before|after|is):(.+)$/i.exec(w);
+    if (!m) { words.push(w); continue; }
+    const k = m[1].toLowerCase(), v = m[2].replace(/^[@#]/, '').toLowerCase();
+    if (k === 'from') { const p = sp ? sp.members.find((x) => x.name.toLowerCase() === v || x.display.toLowerCase() === v) : (acc.conv(view.convId)?.members || []).find((a) => a.toLowerCase() === v || a.split('@')[0].toLowerCase() === v); f.from = p ? (sp ? p.id : p) : '-'; }
+    else if (k === 'in' && sp) { const c = sp.channels.find((x) => x.name.toLowerCase() === v); f.in = c ? c.id : '-'; }
+    else if (k === 'has') f.has = v;
+    else if (k === 'before' || k === 'after') f[k] = v;
+    else if (k === 'is' && v === 'pinned') f.pinned = true;
+  }
+  const day = (d, end) => { const t = new Date(d + (end ? 'T00:00:00' : 'T00:00:00')).getTime(); return isNaN(t) ? null : t + (end ? 0 : 86400000); };
+  return { words: words.map((w) => w.toLowerCase()), f, after: f.after ? day(f.after, false) : null, before: f.before ? day(f.before, true) : null };
+}
+const HAS_TEST = {
+  file: (m) => (m.files || []).length > 0, image: (m) => (m.files || []).some((f) => /^image\//.test(f.type || '')), video: (m) => (m.files || []).some((f) => /^video\//.test(f.type || '')),
+  link: (m) => /https?:\/\//.test(m.body || ''), code: (m) => /```|`[^`]+`/.test(m.body || ''), model: (m) => (m.files || []).some((f) => View3D.can(f.name)),
+};
 async function runSearch(acc, q) {
   Search.q = q;
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) { Search.hits = []; Search.done = false; drawHits(); return; }
+  const { words, f, after, before } = searchFilters(acc, q);
+  if (!words.length && !Object.values(f).some(Boolean)) { Search.hits = []; Search.done = false; drawHits(); return; }
   const token = (Search.token = {});
   let hits;
   if (view.kind === 'home') {
     // Only this device can read a private conversation, so it is searched here.
-    hits = (acc.dmShown.get(view.convId) || []).filter((m) => { const hay = ((m.body || '') + ' ' + (m.files || []).map((f) => f.name).join(' ') + ' ' + m.author.display).toLowerCase(); return words.every((w) => hay.includes(w)); }).reverse().slice(0, 100);
-  } else {
-    try { const p = new URLSearchParams({ q }); if (Search.here) p.set('channel', view.channelId); else p.set('space', view.spaceId); hits = (await acc.api('GET', '/api/search?' + p)).messages; } catch (e) { toast(e.message, true); hits = []; }
+    hits = (acc.dmShown.get(view.convId) || []).filter((m) => {
+      const hay = ((m.body || '') + ' ' + (m.files || []).map((x) => x.name).join(' ') + ' ' + m.author.display).toLowerCase();
+      return words.every((w) => hay.includes(w)) && (!f.from || m.sender === f.from) && (!f.has || (HAS_TEST[f.has] || (() => false))(m)) && (!f.pinned || m.pinned_at) && (after == null || m.created >= after) && (before == null || m.created < before);
+    }).reverse().slice(0, 100);
+  } else if (f.from === '-' || f.in === '-') hits = [];
+  else {
+    try {
+      const p = new URLSearchParams({ q: words.join(' ') });
+      if (f.in) p.set('channel', f.in); else p.set('space', view.spaceId);
+      if (f.from) p.set('from', f.from); if (f.has) p.set('has', f.has); if (f.pinned) p.set('pinned', 'true');
+      if (after != null) p.set('after', after); if (before != null) p.set('before', before);
+      hits = (await acc.api('GET', '/api/search?' + p)).messages;
+    } catch (e) { toast(e.message, true); hits = []; }
   }
   if (Search.token !== token) return;
   Search.hits = hits; Search.done = true; drawHits();
 }
 function drawHits() {
   const box = $('#search-hits'); if (!box) return;
-  box.innerHTML = !Search.q.trim() ? `<div class="empty"><p class="small faint">Find messages, file names and people.${view.kind === 'home' ? ' Private conversations are searched on this device only.' : ''}</p></div>`
+  box.innerHTML = !Search.q.trim() && !filtersOn() ? `<div class="empty"><p class="small faint">Find messages, file names and people. Pick filters above, or type them: <code>from:ann</code> <code>in:general</code> <code>has:image</code> <code>before:2026-12-01</code> <code>is:pinned</code>.${view.kind === 'home' ? ' Private conversations are searched on this device only.' : ''}</p></div>`
     : !Search.done ? '' : Search.hits.length ? `<div class="small faint" style="padding:6px 14px">${Search.hits.length}${Search.hits.length >= 50 && view.kind === 'space' ? '+' : ''} found</div>` + Search.hits.map((m, i) => hitHtml(m, 'search', i, Search.q)).join('') : '<div class="empty"><p>Nothing found.</p></div>';
 }
 async function openHit(acc, m) {
@@ -1334,6 +1402,7 @@ const GAMES = {
   steam: ['Another Steam game', { query: 'steam', port: 27015, query_port: 0, console: 'none', console_port: 0 }],
 };
 const gameName = (g) => (GAMES[g] ? GAMES[g][0] : g || 'Game server');
+const serverKind = (g) => (isOther(g) ? (g.game || 'Server') : gameName(g.game));
 async function loadServers(acc, spaceId, quiet) {
   if (!acc.servers) acc.servers = new Map();
   if (acc.serversLoading === spaceId) return;
@@ -1345,19 +1414,19 @@ async function loadServers(acc, spaceId, quiet) {
 setInterval(() => { const acc = curAcc(); if (acc && view.kind === 'space' && view.tab === 'servers' && !document.hidden && !$('.modal')) loadServers(acc, view.spaceId, true); }, 30000);
 function renderServers(main, acc, sp) {
   $('#right').innerHTML = '';
-  const admin = rank(sp.role) >= 2;
+  const admin = can(sp, 'manage_servers');
   const data = acc.servers?.get(sp.id);
   if (!data) { main.innerHTML = '<div class="empty">Checking the servers…</div>'; loadServers(acc, sp.id); return; }
-  const head = `<div class="main-head"><span class="title">🎮 Game servers</span><span class="topic">Checked ${fmtTime(data.at)} · every 30 seconds while open</span><button class="ghost" data-act="servers-refresh">↻ Refresh</button>${admin ? '<button class="primary" data-act="server-add">＋ Add server</button>' : ''}</div>`;
-  if (!data.list.length) { main.innerHTML = head + `<div class="empty"><h2>No game servers yet</h2><p>See who's playing on your servers, the map and the version, right here.${admin ? ' Admins can also run console commands.' : ''}</p>${admin ? '<button class="primary" data-act="server-add">Add a server</button>' : '<p class="dim">Admins of this space can add them.</p>'}</div>`; return; }
+  const head = `<div class="main-head"><span class="title">🎮 Servers</span><span class="topic">Checked ${fmtTime(data.at)} · every 30 seconds while open</span><button class="ghost" data-act="servers-refresh">↻ Refresh</button>${admin ? '<button class="primary" data-act="server-add">＋ Add server</button>' : ''}</div>`;
+  if (!data.list.length) { main.innerHTML = head + `<div class="empty"><h2>No servers yet</h2><p>See who's playing on your game servers, the map and the version, right here, or whether any other server of yours (a website, a voice or file server) is up.${admin ? ' You can also run console commands on game servers.' : ''}</p>${admin ? '<button class="primary" data-act="server-add">Add a server</button>' : '<p class="dim">People who manage servers in this space can add them.</p>'}</div>`; return; }
   main.innerHTML = head + `<div class="servers">${data.list.map((g) => {
-    const st = g.status || {}, on = st.online;
+    const st = g.status || {}, on = st.online, unchecked = st.online == null;
     const addr = g.address + (g.port ? ':' + g.port : '');
     const pct = on && st.max ? Math.min(100, Math.round((st.players / st.max) * 100)) : 0;
-    return `<div class="gsrv ${on ? 'up' : 'down'}" data-gid="${g.id}"><div class="row"><span class="gdot"></span><div class="grow" style="min-width:0"><div class="gname">${esc(g.name)}${st.password ? ' <span title="Needs a password">🔒</span>' : ''}</div><div class="small dim">${esc(gameName(g.game))}${on && st.name && st.name !== g.name ? ' · ' + esc(st.name) : ''}</div></div>
+    return `<div class="gsrv ${on ? 'up' : 'down'}" data-gid="${g.id}"><div class="row"><span class="gdot ${unchecked ? 'idle' : ''}"></span><div class="grow" style="min-width:0"><div class="gname">${esc(g.name)}${st.password ? ' <span title="Needs a password">🔒</span>' : ''}</div><div class="small dim">${isOther(g) ? '🖥 ' : ''}${esc(serverKind(g))}${on && st.name && st.name !== g.name ? ' · ' + esc(st.name) : ''}</div></div>
       ${admin ? `<button class="icon" data-act="server-edit" data-gid="${g.id}" title="Edit">⚙</button>` : ''}</div>
       <div class="gaddr"><code>${esc(addr)}</code><button class="icon" data-act="server-copy" data-addr="${esc(addr)}" title="Copy the address">⧉</button></div>
-      ${on ? `<div class="gplayers"><b>${st.players}</b> / ${st.max} playing${st.bots ? ` <span class="faint">(+${st.bots} bots)</span>` : ''}<div class="gbar"><i style="width:${pct}%"></i></div></div>
+      ${unchecked ? '<div class="small faint">Not checked</div>' : on && st.players == null ? `<div class="gplayers">Up${st.ping != null ? ` <span class="faint">· ${st.ping} ms</span>` : ''}</div>` : on ? `<div class="gplayers"><b>${st.players}</b> / ${st.max} playing${st.bots ? ` <span class="faint">(+${st.bots} bots)</span>` : ''}<div class="gbar"><i style="width:${pct}%"></i></div></div>
         <div class="small dim">${[st.map && '🗺 ' + esc(st.map), st.version && 'v' + esc(st.version), st.ping != null && st.ping + ' ms'].filter(Boolean).join(' · ')}</div>
         ${st.names && st.names.length ? `<div class="gnames">${st.names.slice(0, 24).map((n) => `<span>${esc(n)}</span>`).join('')}</div>` : ''}`
       : `<div class="gdown">Offline${st.error && st.error !== 'offline' ? ' <span class="faint">(' + esc(st.error) + ')</span>' : ''}</div>`}
@@ -1365,26 +1434,46 @@ function renderServers(main, acc, sp) {
     </div>`;
   }).join('')}</div>`;
 }
+// A game from the list, or any name typed in; "other" servers are not games at all.
+const gameKey = (typed) => { const t = typed.trim().toLowerCase(); const k = Object.keys(GAMES).find((k) => k === t || GAMES[k][0].toLowerCase() === t); return k || typed.trim(); };
+const isOther = (g) => !!g && g.kind === 'other';
 function serverDialog(acc, sp, g) {
   const v = g || { name: '', game: 'minecraft', address: '', ...GAMES.minecraft[1] };
-  const m = modal(`<h3>${g ? 'Edit game server' : 'Add a game server'}</h3>
-    <label>Game</label><select id="gs-game">${Object.entries(GAMES).map(([k, x]) => `<option value="${k}" ${v.game === k ? 'selected' : ''}>${esc(x[0])}</option>`).join('')}</select>
+  let other = isOther(v);
+  const m = modal(`<h3>${g ? 'Edit server' : 'Add a server'}</h3>
+    <div class="seg" id="gs-kind"><button data-k="game" class="${other ? '' : 'on'}">🎮 Game server</button><button data-k="other" class="${other ? 'on' : ''}">🖥 Other server</button></div>
+    <div id="gs-game-box"><label>Game <span class="faint">(pick one or type any name)</span></label><input id="gs-game" list="gs-games" maxlength="60" value="${esc(other ? '' : gameName(v.game))}" placeholder="Minecraft, Terraria, Satisfactory…"><datalist id="gs-games">${Object.values(GAMES).map((x) => `<option value="${esc(x[0])}">`).join('')}</datalist></div>
+    <div id="gs-what-box"><label>What it is <span class="faint">(optional)</span></label><input id="gs-what" maxlength="60" value="${esc(other ? v.game || '' : '')}" placeholder="Website, voice server, file server, Home Assistant…"></div>
     <label>Name</label><input id="gs-name" maxlength="80" value="${esc(v.name)}" placeholder="Our survival world">
-    <div class="grid2"><div><label>Address</label><input id="gs-addr" value="${esc(v.address)}" placeholder="play.example.com or 203.0.113.5"></div><div><label>Game port</label><input id="gs-port" type="number" value="${v.port || ''}"></div>
-    <div><label>Status (query) port <span class="faint">0 = game port</span></label><input id="gs-qport" type="number" value="${v.query_port || 0}"></div>
-    <div><label>Status check</label><select id="gs-query"><option value="steam">Steam server query</option><option value="minecraft" ${v.query === 'minecraft' ? 'selected' : ''}>Minecraft server list</option></select></div></div>
-    <details ${v.console && v.console !== 'none' ? 'open' : ''}><summary>Console for admins (optional)</summary>
+    <div class="grid2"><div><label>Address</label><input id="gs-addr" value="${esc(v.address)}" placeholder="play.example.com or 203.0.113.5"></div><div><label>Port</label><input id="gs-port" type="number" value="${v.port || ''}"></div>
+    <div class="gs-gameonly"><label>Status (query) port <span class="faint">0 = game port</span></label><input id="gs-qport" type="number" value="${v.query_port || 0}"></div>
+    <div><label>Status check</label><select id="gs-query"></select></div></div>
+    <details class="gs-gameonly" ${v.console && v.console !== 'none' ? 'open' : ''}><summary>Console for admins (optional)</summary>
       <div class="grid2"><div><label>Console</label><select id="gs-con"><option value="none">None</option><option value="rcon" ${v.console === 'rcon' ? 'selected' : ''}>RCON</option><option value="telnet" ${v.console === 'telnet' ? 'selected' : ''}>Telnet (7 Days to Die)</option></select></div><div><label>Console port</label><input id="gs-cport" type="number" value="${v.console_port || 0}"></div></div>
       <label>Console password ${g && g.console_set ? '(saved; leave empty to keep it)' : ''}</label><input id="gs-cpw" type="password" autocomplete="new-password">
-      <p class="small dim">The password stays on the host and is never shown to anyone. Only the owner and admins of this space can use the console.</p></details>
+      <p class="small dim">The password stays on the host and is never shown to anyone. Only people allowed to manage servers can use the console.</p></details>
     <div class="err" id="gs-err"></div><div class="actions">${g ? '<button class="ghost" id="gs-del" style="margin-right:auto;color:var(--danger)">Remove</button>' : ''}<button data-x="c">Cancel</button><button class="primary" id="gs-save">${g ? 'Save' : 'Add'}</button></div>`);
   m.querySelector('[data-x=c]').onclick = closeModal;
-  $('#gs-game').onchange = (e) => { const p = GAMES[e.target.value][1]; $('#gs-port').value = p.port; $('#gs-qport').value = p.query_port; $('#gs-query').value = p.query; $('#gs-con').value = p.console; $('#gs-cport').value = p.console_port; };
+  const checks = () => other ? [['tcp', 'See whether the port is open'], ['none', "Don't check it"]] : [['steam', 'Steam server query'], ['minecraft', 'Minecraft server list'], ['tcp', 'Only whether the port is open']];
+  const setKind = (o, keepQuery) => {
+    other = o;
+    m.querySelectorAll('#gs-kind button').forEach((b) => b.classList.toggle('on', (b.dataset.k === 'other') === o));
+    $('#gs-game-box').hidden = o; $('#gs-what-box').hidden = !o;
+    m.querySelectorAll('.gs-gameonly').forEach((e) => (e.hidden = o));
+    const q = $('#gs-query'), want = keepQuery || (o ? 'tcp' : 'steam');
+    q.innerHTML = checks().map(([k, l]) => `<option value="${k}" ${k === want ? 'selected' : ''}>${l}</option>`).join('');
+    if (o) $('#gs-con').value = 'none';
+  };
+  setKind(other, v.query);
+  m.querySelectorAll('#gs-kind button').forEach((b) => (b.onclick = () => setKind(b.dataset.k === 'other')));
+  $('#gs-game').onchange = (e) => { const k = gameKey(e.target.value); if (!GAMES[k]) { if (!g && e.target.value.trim()) { $('#gs-con').value = 'none'; $('#gs-qport').value = 0; } return; } const p = GAMES[k][1]; $('#gs-port').value = p.port; $('#gs-qport').value = p.query_port; $('#gs-query').value = p.query; $('#gs-con').value = p.console; $('#gs-cport').value = p.console_port; };
   $('#gs-save').onclick = async () => {
-    const body = { name: $('#gs-name').value, game: $('#gs-game').value, address: $('#gs-addr').value.trim(), port: +$('#gs-port').value, query_port: +$('#gs-qport').value || 0, query: $('#gs-query').value, console: $('#gs-con').value, console_port: +$('#gs-cport').value || 0, console_password: $('#gs-cpw').value };
+    const game = other ? $('#gs-what').value.trim() : gameKey($('#gs-game').value);
+    if (!other && !game) { $('#gs-err').textContent = 'Pick a game or type its name (or choose Other server).'; return; }
+    const body = { kind: other ? 'other' : 'game', name: $('#gs-name').value, game, address: $('#gs-addr').value.trim(), port: +$('#gs-port').value, query_port: other ? 0 : +$('#gs-qport').value || 0, query: $('#gs-query').value, console: other ? 'none' : $('#gs-con').value, console_port: other ? 0 : +$('#gs-cport').value || 0, console_password: other ? '' : $('#gs-cpw').value };
     try { await acc.api(g ? 'PATCH' : 'POST', g ? `/api/servers/${g.id}` : `/api/spaces/${sp.id}/servers`, body); closeModal(); loadServers(acc, sp.id); } catch (e) { $('#gs-err').textContent = e.message; }
   };
-  const del = $('#gs-del'); if (del) del.onclick = async () => { if (!confirm(`Remove ${g.name} from this space? (The game server itself is not touched.)`)) return; try { await acc.api('DELETE', `/api/servers/${g.id}`); closeModal(); loadServers(acc, sp.id); } catch (e) { toast(e.message, true); } };
+  const del = $('#gs-del'); if (del) del.onclick = async () => { if (!confirm(`Remove ${g.name} from this space? (The server itself is not touched.)`)) return; try { await acc.api('DELETE', `/api/servers/${g.id}`); closeModal(); loadServers(acc, sp.id); } catch (e) { toast(e.message, true); } };
 }
 function serverConsole(acc, g) {
   const hist = store.get('consoleHistory', []);
@@ -1758,18 +1847,30 @@ async function safetyDialog() {
 async function channelDialog(acc, sp, ch, parentId) {
   const parents = [['', '(top level)'], ...sp.channels.filter((c) => !ch || c.id !== ch.id).map((c) => [String(c.id), (c.kind === 'category' ? '▸ ' : c.kind === 'voice' ? '🔊 ' : '# ') + c.name])];
   const m = modal(`<h3>${ch ? 'Edit channel' : 'New channel'}</h3>
-    ${ch ? '' : `<label>Type</label><select id="cd-kind"><option value="text"># Text</option><option value="voice">🔊 Voice</option><option value="category">▸ Category (a heading that holds channels)</option></select>`}
+    ${ch ? '' : `<label>Type</label><select id="cd-kind"><option value="text"># Text</option><option value="voice">🔊 Voice</option><option value="forum">🗂 Forum (posts with titles and tags)</option><option value="category">▸ Category (a heading that holds channels)</option></select>`}
     <label>Name</label><input id="cd-name" value="${esc(ch ? ch.name : '')}"><label>Topic</label><input id="cd-topic" value="${esc(ch ? ch.topic : '')}">
+    <div id="cd-tags-box" ${ch && ch.kind === 'forum' ? '' : 'hidden'}><label>Tags people can put on posts <span class="faint">(comma between them)</span></label><input id="cd-tags" value="${esc(ch ? (ch.tags || []).join(', ') : '')}" placeholder="Question, Help, Showcase, Bug"></div>
+    ${ch ? '' : `<label class="check"><input type="checkbox" id="cd-private"> Private: only admins see it until you allow roles or people in Permissions</label>`}
     <label>Inside (channels can nest inside any channel)</label><select id="cd-parent">${parents.map((p) => `<option value="${p[0]}" ${String((ch ? ch.parent_id : parentId) || '') === p[0] ? 'selected' : ''}>${esc(p[1])}</option>`).join('')}</select>
-    <div class="err" id="cd-err"></div><div class="actions">${ch ? '<button class="danger" data-x="del" style="margin-right:auto">Delete</button>' : ''}<button data-x="c">Cancel</button><button class="primary" data-x="ok">${ch ? 'Save' : 'Create'}</button></div>`);
+    <div class="err" id="cd-err"></div><div class="actions">${ch ? '<button class="danger" data-x="del">Delete</button>' : ''}${ch && can(sp, 'manage_roles') ? '<button data-x="perm">🛡 Permissions</button>' : ''}<span class="grow"></span><button data-x="c">Cancel</button><button class="primary" data-x="ok">${ch ? 'Save' : 'Create'}</button></div>`);
   m.querySelector('[data-x=c]').onclick = closeModal;
+  const kindSel = $('#cd-kind'); if (kindSel) kindSel.onchange = () => { $('#cd-tags-box').hidden = kindSel.value !== 'forum'; };
+  const permB = m.querySelector('[data-x=perm]'); if (permB) permB.onclick = () => overridesDialog(acc, sp, ch);
   if (ch) m.querySelector('[data-x=del]').onclick = async () => { if (!confirm(`Delete "${ch.name}" and everything in it (messages and channels inside)?`)) return; try { await acc.api('DELETE', '/api/channels/' + ch.id); closeModal(); } catch (e) { $('#cd-err').textContent = e.message; } };
   m.querySelector('[data-x=ok]').onclick = async () => {
     const parent = $('#cd-parent').value;
     const body = { name: $('#cd-name').value, topic: $('#cd-topic').value };
+    if (!$('#cd-tags-box').hidden) body.tags = $('#cd-tags').value.split(',').map((t) => t.trim()).filter(Boolean);
     try {
       if (ch) { if (parent) body.parent_id = +parent; else body.top_level = true; await acc.api('PATCH', '/api/channels/' + ch.id, body); }
-      else { body.kind = $('#cd-kind').value; if (parent) body.parent_id = +parent; await acc.api('POST', `/api/spaces/${sp.id}/channels`, body); }
+      else {
+        body.kind = $('#cd-kind').value; if (parent) body.parent_id = +parent;
+        const made = await acc.api('POST', `/api/spaces/${sp.id}/channels`, body);
+        if ($('#cd-private').checked && made && made.id) {
+          await acc.api('PUT', `/api/channels/${made.id}/overrides`, { overrides: [{ target: 'member', deny: ['view'] }, { target: 'moderator', deny: ['view'] }] });
+          closeModal(); toast('Private channel made. Use 🛡 Permissions on it to let roles in.'); return;
+        }
+      }
       closeModal();
     } catch (e) { $('#cd-err').textContent = e.message; }
   };
@@ -1777,14 +1878,17 @@ async function channelDialog(acc, sp, ch, parentId) {
 
 function spaceMenu(x, y) {
   const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
-  const admin = rank(sp.role) >= 2;
+  const admin = rank(sp.role) >= 2, mch = can(sp, 'manage_channels');
   const items = [];
   const sm = isMuted(acc, 'sp:' + sp.id);
   items.push({ label: sm ? '🔔 Unmute space' : '🔕 Mute space', fn: () => setMute(acc, 'sp:' + sp.id, !sm) });
   items.push({ label: '✓ Mark all as read', fn: () => { for (const c of sp.channels) if (c.unread || c.mentions) markRead(acc, c.id); } });
-  if (rank(sp.role) >= 1) items.push({ label: '⛔ Banned people', fn: () => bansDialog(acc, sp) });
-  if (admin) items.push({ label: '✉ Invite people', fn: () => inviteDialog(acc, sp) });
-  if (admin) items.push({ label: '＋ New channel', fn: () => channelDialog(acc, sp, null, null) });
+  if (can(sp, 'ban')) items.push({ label: '⛔ Banned people', fn: () => bansDialog(acc, sp) });
+  if (sp.invite) items.push({ label: '✉ Invite people', fn: () => inviteDialog(acc, sp) });
+  if (mch) items.push({ label: '＋ New channel', fn: () => channelDialog(acc, sp, null, null) });
+  if (can(sp, 'manage_roles')) items.push({ label: '🛡 Roles & permissions', fn: () => rolesDialog(acc, sp) });
+  if (can(sp, 'manage_emojis')) items.push({ label: '😀 Emojis', fn: () => emojisDialog(acc, sp) });
+  if (can(sp, 'manage_integrations')) items.push({ label: '🔌 Webhooks & bots', fn: () => integrationsDialog(acc, sp) });
   if (admin) items.push({ label: '✎ Rename space', fn: async () => { const v = await ask('Rename space', [{ id: 'n', label: 'Name', value: sp.name }], 'Save'); if (v) acc.api('PATCH', '/api/spaces/' + sp.id, { name: v.n }).catch((e) => toast(e.message, true)); } });
   if (sp.role === 'owner') items.push({ label: '🗑 Delete space', danger: true, fn: async () => { if (confirm(`Delete "${sp.name}" for everyone? This cannot be undone.`)) acc.api('DELETE', '/api/spaces/' + sp.id).catch((e) => toast(e.message, true)); } });
   else items.push({ label: '⎋ Leave space', danger: true, fn: async () => { if (confirm(`Leave "${sp.name}"?`)) acc.api('POST', `/api/spaces/${sp.id}/leave`).catch((e) => toast(e.message, true)); } });
@@ -1805,12 +1909,15 @@ function memberMenu(x, y, uid) {
   if (uid !== acc.state.user.id) items.push({ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } });
   items.push({ label: '@ Mention', fn: () => insertText('main', '@' + m.name + ' ') });
   const mine = rank(sp.role), theirs = rank(m.role);
+  if (can(sp, 'manage_roles') && (sp.roles || []).some((r) => !r.base)) items.push({ label: '🛡 Roles…', fn: () => memberRolesDialog(acc, sp, m) });
   if (uid !== acc.state.user.id && theirs < mine) {
     const roles = [['admin', 'Make admin'], ['moderator', 'Make moderator'], ['member', 'Make member']].filter(([r]) => rank(r) < mine && r !== m.role);
     if (mine >= 2) for (const [r, label] of roles) items.push({ label, fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: r }).catch((e) => toast(e.message, true)) });
-    if (mine >= 1) {
-      items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}? They can come back with an invite code.`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
-      items.push({ label: 'Ban from space', danger: true, fn: async () => { const v = await ask(`Ban ${m.display}?`, [{ id: 'r', label: 'Reason (optional, only moderators see it)', value: '' }], 'Ban', `<p class="small dim">They leave ${esc(sp.name)} and can't come back with an invite code until someone unbans them.</p>`); if (v) acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: uid, reason: v.r }).then(() => toast(m.display + ' is banned')).catch((e) => toast(e.message, true)); } });
+  }
+  if (uid !== acc.state.user.id && (theirs < mine || mine < 2 && theirs === 0)) {
+    if (can(sp, 'kick') || can(sp, 'ban')) {
+      if (can(sp, 'kick')) items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}? They can come back with an invite code.`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
+      if (can(sp, 'ban')) items.push({ label: 'Ban from space', danger: true, fn: async () => { const v = await ask(`Ban ${m.display}?`, [{ id: 'r', label: 'Reason (optional, only moderators see it)', value: '' }], 'Ban', `<p class="small dim">They leave ${esc(sp.name)} and can't come back with an invite code until someone unbans them.</p>`); if (v) acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: uid, reason: v.r }).then(() => toast(m.display + ' is banned')).catch((e) => toast(e.message, true)); } });
     }
   }
   menu(x, y, items);
@@ -1828,7 +1935,7 @@ async function bansDialog(acc, sp) {
 let micTest = null;
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['chat', 'Chat'], ['bots', 'Bots'], ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -1916,6 +2023,10 @@ async function settingsDialog(section = 'account') {
     $('#s-a').onchange = (e) => AudioPrefs.set({ shareAudio: e.target.checked });
   } else if (section === 'look') {
     Theme.editor(sec);
+  } else if (section === 'chat') {
+    chatSettings(sec);
+  } else if (section === 'bots') {
+    botsSettings(sec);
   } else if (section === 'sounds') {
     const ck = (id, key, label, def = true) => `<label class="check"><input type="checkbox" id="${id}" data-key="${key}" ${store.get(key, def) ? 'checked' : ''}> ${label}</label>`;
     sec.innerHTML = `${ck('s-on', 'sounds', 'Play sounds')}
@@ -2268,6 +2379,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (t.matches && t.matches('textarea[data-draft]')) {
     if (Mention.open && mentionKey(e, t)) return;
+    if (Slash.open && slashKey(e, t)) return;
     if (e.key === 'ArrowUp' && !t.value && !e.shiftKey) { const last = lastOwnMessage(curAcc()); if (last) { e.preventDefault(); startEdit(String(last.id)); return; } }
     if (e.key === 'Escape' && replying[t.dataset.draft]) { delete replying[t.dataset.draft]; renderMain(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(t.dataset.draft); return; }
@@ -2275,7 +2387,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') { closeMenu(); if ($('#modal-layer').innerHTML) closeModal(); }
 });
-document.addEventListener('input', (e) => { if (e.target.matches('textarea[data-draft]')) { autoGrow(e.target); mentionInput(e.target); } if (e.target.matches('textarea.edit')) autoGrow(e.target); });
+document.addEventListener('input', (e) => { if (e.target.matches('textarea[data-draft]')) { autoGrow(e.target); mentionInput(e.target); slashInput(e.target); } if (e.target.matches('textarea.edit')) autoGrow(e.target); });
 function addFiles(cid, files) {
   if (!files || !files.length) return;
   pending[cid] = (pending[cid] || []).concat([...files]);
@@ -2284,7 +2396,11 @@ function addFiles(cid, files) {
 }
 document.addEventListener('paste', (e) => {
   const t = e.target.closest && e.target.closest('textarea[data-draft]');
-  if (t && e.clipboardData.files.length) { e.preventDefault(); addFiles(t.dataset.draft, e.clipboardData.files); }
+  if (t && e.clipboardData.files.length) { e.preventDefault(); addFiles(t.dataset.draft, e.clipboardData.files); return; }
+  // Pasted code goes into a code block by itself (Settings > Appearance can turn this off).
+  const text = t && e.clipboardData.getData('text/plain');
+  const lang = text && store.get('autoCode', true) && !/```/.test(t.value) ? Code.looksLikeCode(text) : '';
+  if (lang) { e.preventDefault(); const at = t.selectionStart; const block = (at && t.value[at - 1] !== '\n' ? '\n' : '') + '```' + lang + '\n' + text.replace(/\n+$/, '') + '\n```\n'; t.setRangeText(block, at, t.selectionEnd, 'end'); autoGrow(t); toast('Put the pasted code in a ' + Code.LANGS[lang].name + ' code block', false, [['Undo', () => { t.value = t.value.replace(block, text); autoGrow(t); }]]); }
 });
 document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('.main, .panel')) e.preventDefault(); });
 document.addEventListener('drop', (e) => {

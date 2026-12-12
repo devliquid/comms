@@ -6,7 +6,9 @@
 
 mod app;
 mod db;
+mod features;
 mod games;
+mod perms;
 mod shortcut;
 mod dictate;
 mod server;

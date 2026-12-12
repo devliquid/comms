@@ -259,7 +259,7 @@ try {
   ok(await A.eval(`return document.title.startsWith('comms ${cargo}')`), 'and in the window title');
   await A.eval(click('.rail .ver'));
   ok(await A.until(`return document.querySelectorAll('.settings .chg').length === ${ver.length}`), "clicking it opens What's new with every version");
-  ok(await A.eval(`const c = document.querySelector('.settings .chg.cur'); return c && c.querySelector('h4').textContent.includes('${cargo}') && c.textContent.includes('you have this one') && c.textContent.includes('Watch together')`), 'the version you have is marked');
+  ok(await A.eval(`const c = document.querySelector('.settings .chg.cur'); return c && c.querySelector('h4').textContent.includes('${cargo}') && c.textContent.includes('you have this one') && c.textContent.includes(${JSON.stringify(ver.find((v) => v.version === cargo).groups[0].items[0].slice(0, 40))})`), 'the version you have is marked, with its changes');
   ok(await A.eval(`return [...document.querySelectorAll('.settings .chg h4')].map(h => h.textContent).join('|').includes('0.1.0')`), 'down to the first version');
   await A.shot('whats-new.png');
   await A.eval(`closeModal(); store.set('seenVersion', '0.1.0'); document.querySelectorAll('.toast').forEach(t => t.remove()); await whatsNewOnce(); return 1`);

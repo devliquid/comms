@@ -76,18 +76,18 @@
     <li><a href="#install">Getting comms</a><ul><li>Windows, Linux, Android · desktop shortcut · updates</li></ul></li>
     <li><a href="#account">Your account</a><ul><li>Hosts · creating an account · signing in · several hosts</li></ul></li>
     <li><a href="#tour">A tour of the screen</a></li>
-    <li><a href="#spaces">Spaces and channels</a><ul><li>Create or join · invite · channels inside channels · roles</li></ul></li>
-    <li><a href="#messages">Messages</a><ul><li>Pictures and files · reactions · replies · editing · threads · mentions · pins · search · voice typing</li></ul></li>
+    <li><a href="#spaces">Spaces and channels</a><ul><li>Create or join · invite · channels inside channels · forums · roles</li></ul></li>
+    <li><a href="#messages">Messages</a><ul><li>Pictures and files · reactions · replies · editing · threads · mentions · pins · code · spoilers · slash commands · polls · saved messages · search · voice typing</li></ul></li>
     <li><a href="#private">Private conversations</a><ul><li>End-to-end encryption · safety numbers</li></ul></li>
     <li><a href="#calls">Voice calls, camera and screen sharing</a></li>
     <li><a href="#watch">Watch together</a></li>
     <li><a href="#events">Event cards</a></li>
     <li><a href="#models">3D models</a></li>
     <li><a href="#wiki">The wiki</a></li>
-    <li><a href="#servers">Game servers</a></li>
+    <li><a href="#servers">Servers</a><ul><li>Game servers · any game · servers that aren't games · the console</li></ul></li>
     <li><a href="#status">Your status, sounds and alerts</a></li>
     <li><a href="#settings">Settings, page by page</a></li>
-    <li><a href="#moderation">Running a space: moderation</a></li>
+    <li><a href="#moderation">Running a space</a><ul><li>Roles and permissions · channel permissions · moderation · emojis · webhooks · bots</li></ul></li>
     <li><a href="#hosting">Hosting your own server</a></li>
     <li><a href="#phone">comms on a phone</a></li>
     <li><a href="#trouble">Questions and problems</a></li>
@@ -241,8 +241,22 @@
     <li><b>Voice channel</b> (🔊): click it to join the call. Everyone in it is listed under it.</li>
     <li><b>Category</b>: a heading that groups channels, such as TALK or GAMES. Click it to fold it.</li>
     <li><b>Channels inside channels</b>: point at a channel and click <b>＋</b> to add one inside it, up to 6 levels deep. A ▼ folds them away.</li>
-    <li><b>⚙ Edit</b>: rename a channel, give it a topic (shown at the top), move it, or delete it.</li>
+    <li><b>Forum</b> (🗂): every topic is a post of its own (see below).</li>
+    <li><b>⚙ Edit</b>: rename a channel, give it a topic (shown at the top), move it, or delete it. <b>🛡 Permissions</b> in the same box sets who may see and use it (chapter 16).</li>
+    <li><b>Private</b>: tick it when you make a channel and only admins, and the roles you let in later, can see it.</li>
   </ul>
+  <h3>Forums</h3>
+  <p>A forum channel suits questions, help and show-and-tell. Instead of one long conversation, each topic is a <b>post</b> with a title, tags and its own replies, so answers stay together and old questions are easy to find again.</p>
+  <figure class="half"><img src="img/new-forum.png"><figcaption>Making a forum with the tags people can pick.</figcaption></figure>
+  <ul>
+    <li><b>＋ New post</b>: type a title and a message and click the tags that fit, then <b>Post</b>.</li>
+    <li>Click a post to read it and its replies on the right; reply there.</li>
+    <li>Click a tag at the top to see only those posts. The menu on the right sorts by <b>Newest activity</b> (posts with new replies come first) or <b>Newest posts</b>.</li>
+  </ul>
+  <div class="two">
+    <figure><img src="img/forum-new.png"><figcaption>Writing a post.</figcaption></figure>
+    <figure><img src="img/forum.png"><figcaption>A post and its replies.</figcaption></figure>
+  </div>
   <h3>Roles</h3>
   <table>
     <tr><th>Role</th><th>What they can do</th></tr>
@@ -251,13 +265,13 @@
     <tr><td><b>Moderator</b></td><td>Remove anyone's messages, pin messages, and kick or ban members.</td></tr>
     <tr><td><b>Member</b></td><td>Read and write in channels, join calls, answer events, react.</td></tr>
   </table>
-  <p>To change someone's role, click them in the member list (see chapter 16).</p>
+  <p>On top of these, a space can have <b>roles of its own</b>, like Builders or Streamers, with exactly the permissions you choose, and channels can have their own rules. Chapter 16 explains how.</p>
 </section>
 
 <!-- 6 -->
 <section id="messages">
   <h2>6. Messages</h2>
-  <p>Type in the message box and press <kbd>Enter</kbd> to send. <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Messages can use simple formatting: <code>**bold**</code>, <code>*italic*</code>, <code>~~crossed out~~</code>, <code>`code`</code> and <code>```</code> blocks of code. Links are clickable, and <code>[text](https://…)</code> makes a link with your own words.</p>
+  <p>Type in the message box and press <kbd>Enter</kbd> to send. <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Messages can use simple formatting: <code>**bold**</code>, <code>*italic*</code>, <code>~~crossed out~~</code>, <code>`code`</code>, <code>```</code> blocks of code and <code>||spoilers||</code>. Links are clickable, and <code>[text](https://…)</code> makes a link with your own words.</p>
   <h3>Pictures, videos and files</h3>
   <p>Click <b>📎</b>, drag files onto the window, or paste a picture. Pictures and videos show in the chat; videos can be played and skipped through. Other files show with their name and size and a download button. The host decides how big files can be (often 100 or 500 MB); the sign-in box shows the limit.</p>
   <h3>The message tools</h3>
@@ -274,6 +288,8 @@
   <h4>Threads</h4>
   <p>Click 💬 to start a thread on a message, or click <b>"2 replies"</b> under one. The thread opens on the right, so a side conversation doesn't fill up the channel.</p>
   <figure><img src="img/thread.png"><figcaption>A thread about the boat, on the right.</figcaption></figure>
+  <p>To glance at a thread without leaving your place, click <b>▸ Show here</b> next to its reply count: it unfolds right under the message. <b>▾ Hide</b> folds it away again.</p>
+  <figure><img src="img/thread-inline.png"><figcaption>A thread unfolded under its message.</figcaption></figure>
   <h3>Mentions</h3>
   <p>Type <b>@</b> and the first letters of a name: comms suggests people. Pick one with the arrow keys and <kbd>Enter</kbd> (or click). The person gets a notification and a number on the space, even if they muted the channel. Messages that mention you have a yellow edge. <code>@everyone</code> reaches everyone in the space.</p>
   <figure><img src="img/mention.png"><figcaption>Typing @c suggests Cat.</figcaption></figure>
@@ -282,9 +298,34 @@
   <h3>Pins</h3>
   <p>Moderators and up can pin important messages (📌 in the message tools). Click <b>📌</b> at the top of a channel to see all its pins, and click one to jump to it.</p>
   <figure><img src="img/pins.png"><figcaption>The pinned messages of #lobby.</figcaption></figure>
+  <h3>Code</h3>
+  <p>Put code between two lines of three backticks (<code>```</code>). comms works out the language by itself (you can also name it: <code>```python</code>), and shows the code in colour with line numbers and a <b>⧉ Copy</b> button. When you paste code into the message box, comms puts it in a code block for you, with an <b>Undo</b> in case you didn't want that.</p>
+  <p>Web code (HTML, CSS, JavaScript and SVG) has a <b>▶ Run</b> button that shows what it does, right in the chat. It runs in a sealed-off box: it can't reach the internet, your account or anything else in comms.</p>
+  <figure><img src="img/run-code.png"><figcaption>A small web page, run in the chat.</figcaption></figure>
+  <h3>Spoilers, slash commands, polls and the space's own emojis</h3>
+  <figure><img src="img/chat-extras.png"><figcaption>Code, a hidden spoiler, a poll, a dice roll and a space emoji.</figcaption></figure>
+  <ul>
+    <li><b>Spoilers</b>: <code>||the ending||</code> stays covered until someone clicks it.</li>
+    <li><b>Slash commands</b>: type <b>/</b> at the start of a message to see them.
+      <table>
+        <tr><td><code>/roll 2d6+1</code></td><td>Rolls dice. The host rolls them, so nobody can fake a result. Write <code>1d20</code>, <code>3d6</code>, <code>d100</code> and so on.</td></tr>
+        <tr><td><code>/poll</code></td><td>Makes a poll (also 📊 in the message box).</td></tr>
+        <tr><td><code>/shrug</code>, <code>/tableflip</code>, <code>/unflip</code></td><td>Add the little faces to your message.</td></tr>
+        <tr><td><code>/me waves</code></td><td>Says what you're doing, in italics.</td></tr>
+        <tr><td><code>/spoiler</code>, <code>/code</code></td><td>Hide the text, or put it in a code block.</td></tr>
+      </table></li>
+    <li><b>Polls</b>: click 📊, type a question and 2 to 10 answers, and choose whether people may pick more than one and when it closes. The results show once you've voted. The person who made it (or a moderator) can close it early.</li>
+    <li><b>The space's own emojis</b>: type <code>:name:</code> or pick them at the top of the emoji picker. Chapter 16 shows how to add them.</li>
+  </ul>
+  <figure class="half"><img src="img/slash.png"><figcaption>Typing / shows the commands.</figcaption></figure>
+  <h3>Saved messages</h3>
+  <p>Click <b>🔖</b> in a message's tools to save it for later, and <b>🔖</b> at the top of the screen to see everything you saved, from every space. Click one to jump to it, or ✕ to take it off the list. Only you see your saved messages; ones from private conversations are kept on your device only.</p>
+  <figure><img src="img/saved.png"><figcaption>Saved messages.</figcaption></figure>
   <h3>Search</h3>
   <p>Click <b>🔍</b> at the top, type words and press <kbd>Enter</kbd>. comms searches the whole space (or the private conversation you are in). Click a result to jump to it, however old it is.</p>
   <figure><img src="img/search.png"><figcaption>Searching for "boat".</figcaption></figure>
+  <p>The filters under the search box narrow it down: <b>From</b> someone, <b>In</b> a channel, <b>Has</b> a file, picture, video, link, code, 3D model or poll, <b>After</b> and <b>Before</b> a date, and <b>Pinned only</b>. You can also type them with your words: <code>from:bob</code>, <code>in:lobby</code>, <code>has:image</code>, <code>after:2026-12-01</code>, <code>is:pinned</code>.</p>
+  <figure><img src="img/search-filters.png"><figcaption>Bob's messages with code in them.</figcaption></figure>
   <h3>Voice typing</h3>
   <p>Click <b>🎤</b> in the message box, speak, and click it again: your words appear in the box, ready to check and send. On Windows and Linux the speech is turned into text <b>on your own computer</b> (the first time, comms downloads a 140 MB speech model once), so your voice never leaves it. On Android the phone's speech service does it.</p>
   <h3>Muting</h3>
@@ -406,21 +447,28 @@
 
 <!-- 13 -->
 <section id="servers">
-  <h2>13. Game servers</h2>
+  <h2>13. Servers</h2>
   <p>The <b>Servers</b> tab of a space shows your group's game servers live: whether they are up, who is playing, the map, the version and the ping. It checks again every 30 seconds while it is open.</p>
   <figure><img src="img/servers.png"><figcaption>A Minecraft and a Valheim server, with the players on them.</figcaption></figure>
   <h3>Which games</h3>
-  <p><b>Minecraft</b> (Java edition), and every game that answers the standard <b>Steam server query</b>: Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and many more.</p>
+  <p><b>Minecraft</b> (Java edition), and every game that answers the standard <b>Steam server query</b>: Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and many more. For these, comms shows the players, map and version.</p>
+  <p>Any other game works too: type its name. comms then checks whether the server's port answers and shows <b>Up</b> with the ping, or you can choose not to check it at all.</p>
   <h3>Adding a server (owners and admins)</h3>
   <ol class="steps">
     <li>Open the <b>Servers</b> tab and click <b>＋ Add server</b>.</li>
-    <li>Pick the game: comms fills in its usual ports.</li>
+    <li>Type the game's name. For games comms knows, the list suggests them as you type and fills in their usual ports.</li>
     <li>Give it a name and type its <b>address</b> (such as <code>play.example.com</code> or an IP address) and <b>game port</b>. Some games answer on a different <b>status port</b> (Valheim uses the game port + 1); change it if your server uses other ports.</li>
     <li>Optionally set up the <b>console</b> (below), then click <b>Add</b>.</li>
   </ol>
   <figure class="half"><img src="img/server-add.png"><figcaption>Adding a 7 Days to Die server.</figcaption></figure>
+  <h3>Servers that aren't games</h3>
+  <p>Click <b>🖥 Other server</b> at the top of the Add box to list anything else your group uses: a website, a file server, a voice server, Home Assistant. <b>What it is</b> is a short description shown on the card. As the status check, pick <b>See whether the port is open</b> (comms shows Up or Offline) or <b>Don't check</b> (it is only listed, with its address to copy).</p>
+  <div class="two">
+    <figure><img src="img/server-other.png"><figcaption>Adding a file server.</figcaption></figure>
+    <figure><img src="img/servers-all.png"><figcaption>Two game servers, a game comms doesn't know, and a file server.</figcaption></figure>
+  </div>
   <h3>The admin console</h3>
-  <p>Owners and admins can send commands to the game server from comms. Set up <b>RCON</b> (Minecraft, ARK, Counter-Strike, Project Zomboid, Palworld…) or the <b>telnet console</b> (7 Days to Die) with its port and password when adding the server. Then click <b>⌨ Console</b> on the server's card, type a command and press <kbd>Enter</kbd>. <kbd>↑</kbd> brings back earlier commands.</p>
+  <p>Owners and admins (and roles with that permission) can send commands to the game server from comms. Set up <b>RCON</b> (Minecraft, ARK, Counter-Strike, Project Zomboid, Palworld…) or the <b>telnet console</b> (7 Days to Die) with its port and password when adding the server. Then click <b>⌨ Console</b> on the server's card, type a command and press <kbd>Enter</kbd>. <kbd>↑</kbd> brings back earlier commands.</p>
   <figure><img src="img/console.png"><figcaption>"list" on a Minecraft server.</figcaption></figure>
   <div class="note"><b>Safety:</b> the console password stays on the host and is never shown to anyone, not even admins. Members can see the servers but can't use the console. A host on the internet only checks servers on public addresses; a host run at home from the comms app can also check servers on your home network.</div>
 </section>
@@ -477,6 +525,11 @@
   </div>
   <h3>Sounds &amp; alerts</h3>
   <p>See chapter 14.</p>
+  <h3>Chat</h3>
+  <p>Whether code you paste goes into a code block by itself, whether spoilers start uncovered for you, and whether code blocks show line numbers.</p>
+  <figure><img src="img/settings-chat.png"><figcaption>Settings → Chat.</figcaption></figure>
+  <h3>Bots</h3>
+  <p>Make and manage your bots (chapter 16).</p>
   <h3>Host a server</h3>
   <p>Run a comms host on this computer (Windows and Linux apps). See chapter 17.</p>
   <h3>Updates</h3>
@@ -493,11 +546,32 @@
 
 <!-- 16 -->
 <section id="moderation">
-  <h2>16. Running a space: moderation</h2>
+  <h2>16. Running a space</h2>
+  <h3>Roles and permissions</h3>
+  <p>Every space has the built-in roles from chapter 5. Owners and admins (and anyone given the permission to manage roles) can open <b>space menu → 🛡 Roles &amp; permissions</b> to change what each role may do, and to make roles of their own.</p>
+  <figure><img src="img/roles.png"><figcaption>The table of roles and what they may do.</figcaption></figure>
+  <ul>
+    <li><b>Everyone</b> is what every member can do. <b>Moderator</b> adds to that for moderators.</li>
+    <li><b>＋ New role</b> makes a role with a name and a colour. People with a role get its permissions on top of their own, and their name shows in its colour.</li>
+    <li>Tick or untick a box to change a permission. Permissions marked <i>(space)</i> are about the space as a whole; the others can also be set per channel.</li>
+    <li>The arrows under a role move it up or down: higher roles are listed first. You can only change roles below your own, and only hand out permissions you have yourself. Admins and the owner can always do everything.</li>
+  </ul>
+  <p>To give someone a role, click them in the member list and choose <b>🛡 Roles…</b>.</p>
+  <figure class="half"><img src="img/member-roles.png"><figcaption>Giving Dan the Builders role.</figcaption></figure>
+  <h3>Permissions per channel</h3>
+  <p>Open a channel's ⚙ and click <b>🛡 Permissions</b>. Each box goes through three settings when you click it: <b>/</b> (the same as in the rest of the space), <b>✓</b> (allowed here) and <b>✕</b> (not allowed here). Channels inside it follow along unless they have their own settings. Some examples:</p>
+  <ul>
+    <li><b>An announcements channel</b>: ✕ on <i>Send messages</i> for Everyone. Everyone can read it; only admins and the roles you tick can write.</li>
+    <li><b>A private channel</b>: <b>🔒 Make private</b> hides it from everyone except admins; then ✓ <i>See the channel</i> for the roles that should get in.</li>
+    <li><b>A quiet room</b>: ✕ on <i>Attach files</i> or <i>Add reactions</i>.</li>
+  </ul>
+  <figure><img src="img/channel-perms.png"><figcaption>Only admins can write in #announcements.</figcaption></figure>
+  <h3>Moderation</h3>
   <p>Click someone in the member list for their menu. What you can do depends on your role.</p>
   <figure><img src="img/member-menu.png"><figcaption>The menu for Dan, as seen by the owner.</figcaption></figure>
   <ul>
     <li><b>Message privately</b> and <b>Mention</b>: for everyone.</li>
+    <li><b>🛡 Roles…</b>: give them roles of the space (see above).</li>
     <li><b>Make admin</b> (owner only), <b>Make moderator</b> (owner and admins), <b>Make member</b>: change roles. Nobody can change their own role or that of someone at their level or above.</li>
     <li><b>Remove from space</b> (kick): they can come back with an invite code.</li>
     <li><b>Ban from space</b>: removes them and stops them from rejoining. You can give a reason that only moderators see. The space menu's <b>Banned people</b> lists them, with <b>Unban</b>.</li>
@@ -508,6 +582,29 @@
     <li>Make a new invite code if the old one was shared too widely.</li>
     <li>Give trusted friends the moderator role so someone can always help.</li>
   </ul>
+  <h3>The space's own emojis</h3>
+  <p><b>space menu → 😀 Emojis</b> adds pictures (PNG, GIF, WebP or JPEG, up to 512 KB, square looks best) as emojis everyone in the space can use as <code>:name:</code> and as reactions. Up to 200 per space.</p>
+  <figure class="half"><img src="img/emojis.png"><figcaption>The space's emojis.</figcaption></figure>
+  <h3>Webhooks: let other programs post</h3>
+  <p>A webhook is a secret address that another program can post messages to, without an account: a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, GitHub, or a script of your own. Open <b>space menu → 🔌 Webhooks &amp; bots</b>, type a name, pick the channel and click <b>＋ Webhook</b>. <b>Copy</b> gives you the address to paste into the other program.</p>
+  <ul>
+    <li><b>GitHub</b>: in the repository's settings, add a webhook with <b>Copy for GitHub</b> as the payload URL and content type <code>application/json</code>. Pushes, pull requests, issues, comments, releases and finished workflow runs appear as short summaries.</li>
+    <li><b>How to post to a webhook</b> in the same box shows an example. Messages from webhooks have a <b>HOOK</b> badge.</li>
+    <li>Keep the address private: anyone who has it can post in that channel. 🗑 deletes a webhook, and its address stops working at once.</li>
+  </ul>
+  <div class="two">
+    <figure><img src="img/integrations.png"><figcaption>Webhooks &amp; bots.</figcaption></figure>
+    <figure><img src="img/webhooks-chat.png"><figcaption>A printer, GitHub and a bot posting.</figcaption></figure>
+  </div>
+  <h3>Bots</h3>
+  <p>A bot is a program with an account of its own that can chat, react, make polls and moderate: a quiz game, a dice roller, a word filter, a welcome message. Messages from bots have a <b>BOT</b> badge.</p>
+  <ol class="steps">
+    <li>Whoever writes the bot makes its account in <b>Settings → Bots</b> and copies its <b>key</b> (shown only once) into the bot program.</li>
+    <li>Someone who runs the space adds it in <b>space menu → 🔌 Webhooks &amp; bots</b>, by its name.</li>
+    <li>What the bot may do is set with roles, like for people. To let it delete messages or kick people, give it a role with those permissions.</li>
+  </ol>
+  <figure><img src="img/settings-bots.png"><figcaption>Settings → Bots.</figcaption></figure>
+  <p>For people who write bots: every host offers a ready-made JavaScript bot kit at <code>/sdk/comms-bot.mjs</code>, with a guide at <code>/sdk/bot-api.md</code> that explains it and the API for other languages, and two example bots (<code>/sdk/dice-and-trivia.mjs</code>, <code>/sdk/word-filter.mjs</code>). Bots can't join voice calls, start private conversations or make spaces.</p>
 </section>
 
 <!-- 17 -->
@@ -583,7 +680,7 @@
   <p>Calls go straight between people. Some very strict networks (some mobile carriers, school or work networks) block that; try another network. The host's owner can add a relay server with the <code>--ice</code> option.</p>
   <h4>Screen sharing is blurry or jumpy.</h4>
   <p>Pick a lower quality in <b>Settings → Streaming</b>. The quality depends on your upload speed and how many people watch.</p>
-  <h4>A game server shows Offline.</h4>
+  <h4>A server shows Offline.</h4>
   <p>Check the address and the <b>status port</b> (for Valheim it's the game port + 1; many Steam games use 27015). The server must allow status checks through its firewall.</p>
   <h4>The desktop shortcut is gone.</h4>
   <p>comms doesn't put back a shortcut you deleted. To get it back, right-click the comms program and choose <b>Send to → Desktop (create shortcut)</b>, or drag comms from the Start menu to the desktop.</p>

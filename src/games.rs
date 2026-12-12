@@ -26,10 +26,10 @@ pub async fn resolve(host: &str, port: u16, allow_private: bool) -> Result<Socke
     // Most game servers listen on IPv4 only, so that comes first when a name has both.
     let addr = *all.iter().find(|a| a.is_ipv4()).or(all.first()).ok_or_else(|| format!("can't find {host}"))?;
     if !allow_private && all.iter().any(|a| !public(a.ip())) {
-        return Err("this host doesn't allow game servers on private or local network addresses".into());
+        return Err("this host doesn't allow servers on private or local network addresses".into());
     }
     if !allow_private && !public(addr.ip()) {
-        return Err("this host doesn't allow game servers on private or local network addresses".into());
+        return Err("this host doesn't allow servers on private or local network addresses".into());
     }
     Ok(addr)
 }
@@ -195,6 +195,16 @@ async fn a2s(sock: &UdpSocket, req: &[u8], want: u8) -> Result<Vec<u8>, String> 
         return Err("not a game server".into());
     }
     Err("no answer".into())
+}
+
+/// Any other server: whether its port takes a connection, and how fast.
+pub async fn tcp(addr: SocketAddr) -> Result<Value, String> {
+    let start = std::time::Instant::now();
+    match tokio::time::timeout(WAIT, tokio::net::TcpStream::connect(addr)).await {
+        Ok(Ok(_)) => Ok(json!({"online": true, "ping": start.elapsed().as_millis() as u64})),
+        Ok(Err(_)) => Err("offline".into()),
+        Err(_) => Err("no answer".into()),
+    }
 }
 
 pub async fn steam(addr: SocketAddr) -> Result<Value, String> {

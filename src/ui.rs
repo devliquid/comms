@@ -10,6 +10,9 @@ const VOICE_JS: &str = include_str!("../ui/voice.js");
 const KEEP_JS: &str = include_str!("../ui/keep.js");
 const THEME_JS: &str = include_str!("../ui/theme.js");
 const VIEW3D_JS: &str = include_str!("../ui/viewer3d.js");
+const MORE_JS: &str = include_str!("../ui/more.js");
+const CODE_JS: &str = include_str!("../ui/code.js");
+const SANDBOX: &str = include_str!("../ui/sandbox.html");
 const CHANGES: &str = include_str!("../ui/changes.json");
 const STYLE: &str = include_str!("../ui/style.css");
 const ICON: &str = include_str!("../ui/icon.svg");
@@ -48,6 +51,26 @@ pub async fn changes_json() -> impl IntoResponse {
 
 pub async fn viewer3d_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", VIEW3D_JS)
+}
+pub async fn more_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", MORE_JS)
+}
+pub async fn code_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", CODE_JS)
+}
+/// Runs code from a message, in a frame with no network and no access to comms.
+pub async fn sandbox() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts",
+            ),
+        ],
+        SANDBOX,
+    )
 }
 pub async fn voice_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", VOICE_JS)

@@ -7,6 +7,7 @@
 //! Nothing is logged about who talks to whom beyond what is needed to deliver messages.
 
 use crate::db::{self, User};
+use crate::features as F;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -46,7 +47,7 @@ pub struct Config {
 }
 
 #[derive(Clone, serde::Serialize)]
-struct VoiceUser {
+pub(crate) struct VoiceUser {
     user_id: i64,
     conn: u64,
     name: String,
@@ -56,55 +57,55 @@ struct VoiceUser {
     sharing: bool,
 }
 
-pub struct AppState {
-    cfg: Config,
-    db: Mutex<Connection>,
+pub(crate) struct AppState {
+    pub(crate) cfg: Config,
+    pub(crate) db: Mutex<Connection>,
     /// user id -> open connections (connection id, sender)
-    clients: Mutex<HashMap<i64, Vec<(u64, UnboundedSender<String>)>>>,
+    pub(crate) clients: Mutex<HashMap<i64, Vec<(u64, UnboundedSender<String>)>>>,
     /// room ("ch:<id>" or "conv:<id>") -> people in the call
-    voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
+    pub(crate) voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
     /// room -> what the call is watching together (the shared player's state)
-    watch: Mutex<HashMap<String, Value>>,
+    pub(crate) watch: Mutex<HashMap<String, Value>>,
     /// game server id -> (when, status), so many people looking don't flood the server
-    game_status: Mutex<HashMap<i64, (std::time::Instant, Value)>>,
-    fails: Mutex<HashMap<String, (u32, i64)>>,
-    next_conn: AtomicU64,
-    http: reqwest::Client,
+    pub(crate) game_status: Mutex<HashMap<i64, (std::time::Instant, Value)>>,
+    pub(crate) fails: Mutex<HashMap<String, (u32, i64)>>,
+    pub(crate) next_conn: AtomicU64,
+    pub(crate) http: reqwest::Client,
 }
 
-type S = State<Arc<AppState>>;
+pub(crate) type S = State<Arc<AppState>>;
 
-pub struct ApiErr(StatusCode, String);
+pub(crate) struct ApiErr(pub(crate) StatusCode, pub(crate) String);
 impl IntoResponse for ApiErr {
     fn into_response(self) -> Response {
         (self.0, Json(json!({"error": self.1}))).into_response()
     }
 }
-fn bad(msg: &str) -> ApiErr {
+pub(crate) fn bad(msg: &str) -> ApiErr {
     ApiErr(StatusCode::BAD_REQUEST, msg.into())
 }
-fn forbidden() -> ApiErr {
+pub(crate) fn forbidden() -> ApiErr {
     ApiErr(StatusCode::FORBIDDEN, "you are not allowed to do that".into())
 }
-fn not_found() -> ApiErr {
+pub(crate) fn not_found() -> ApiErr {
     ApiErr(StatusCode::NOT_FOUND, "not found".into())
 }
-fn dberr(e: rusqlite::Error) -> ApiErr {
+pub(crate) fn dberr(e: rusqlite::Error) -> ApiErr {
     ApiErr(StatusCode::INTERNAL_SERVER_ERROR, format!("database: {e}"))
 }
-type R = Result<Json<Value>, ApiErr>;
+pub(crate) type R = Result<Json<Value>, ApiErr>;
 
 impl AppState {
-    fn auth(&self, headers: &HeaderMap) -> Result<User, ApiErr> {
-        let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
+    pub(crate) fn auth(&self, headers: &HeaderMap) -> Result<User, ApiErr> {
+        let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("Bot "))).unwrap_or("");
         let c = self.db.lock().unwrap();
         db::user_by_token(&c, token).ok_or(ApiErr(StatusCode::UNAUTHORIZED, "please sign in again".into()))
     }
-    fn addr(&self, name: &str) -> String {
+    pub(crate) fn addr(&self, name: &str) -> String {
         format!("{}@{}", name.to_lowercase(), self.cfg.host)
     }
     /// Sends an event to every open connection of these users.
-    fn push(&self, users: &[i64], ev: &Value) {
+    pub(crate) fn push(&self, users: &[i64], ev: &Value) {
         let text = ev.to_string();
         let clients = self.clients.lock().unwrap();
         for u in users {
@@ -115,7 +116,7 @@ impl AppState {
             }
         }
     }
-    fn push_conn(&self, user: i64, conn: u64, ev: &Value) {
+    pub(crate) fn push_conn(&self, user: i64, conn: u64, ev: &Value) {
         let clients = self.clients.lock().unwrap();
         if let Some((_, tx)) = clients.get(&user).and_then(|l| l.iter().find(|(c, _)| *c == conn)) {
             let _ = tx.send(ev.to_string());
@@ -144,7 +145,7 @@ impl AppState {
     fn room_audience(&self, room: &str) -> Vec<i64> {
         let c = self.db.lock().unwrap();
         if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
-            return db::channel_space(&c, ch).map(|(s, _)| db::space_members(&c, s)).unwrap_or_default();
+            return db::channel_space(&c, ch).map(|(s, _)| crate::perms::Ctx::load(&c, s).viewers(ch)).unwrap_or_default();
         }
         if let Some(conv) = room.strip_prefix("conv:") {
             let mut st = c.prepare("SELECT user_id FROM conv_local WHERE conv_id=?1").unwrap();
@@ -155,7 +156,13 @@ impl AppState {
     fn may_join_room(&self, room: &str, user: i64) -> bool {
         let c = self.db.lock().unwrap();
         if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
-            return matches!(db::channel_space(&c, ch), Some((s, k)) if k == "voice" && db::role(&c, s, user).is_some());
+            return match db::channel_space(&c, ch) {
+                Some((s, k)) if k == "voice" => {
+                    let px = crate::perms::Ctx::load(&c, s);
+                    px.sees(user, ch) && px.can_in(user, ch, "connect")
+                }
+                _ => false,
+            };
         }
         if let Some(conv) = room.strip_prefix("conv:") {
             return c.query_row("SELECT 1 FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, user], |_| Ok(())).is_ok();
@@ -234,6 +241,9 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/voice.js", get(crate::ui::voice_js))
         .route("/theme.js", get(crate::ui::theme_js))
         .route("/viewer3d.js", get(crate::ui::viewer3d_js))
+        .route("/more.js", get(crate::ui::more_js))
+        .route("/code.js", get(crate::ui::code_js))
+        .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
         .route("/style.css", get(crate::ui::style_css))
         .route("/icon.svg", get(crate::ui::icon))
@@ -276,6 +286,30 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/files", post(upload).layer(DefaultBodyLimit::max(max + 1024)))
         .route("/files/{id}/{name}", get(download))
         .route("/api/ws", get(ws))
+        .route("/api/perms", get(F::catalog))
+        .route("/api/spaces/{id}/roles", post(F::create_role))
+        .route("/api/roles/{id}", patch(F::edit_role).delete(F::delete_role))
+        .route("/api/spaces/{id}/members/{uid}/roles", put(F::set_member_roles))
+        .route("/api/channels/{id}/overrides", get(F::get_overrides).put(F::set_overrides))
+        .route("/api/channels/{id}/posts", get(F::forum_posts))
+        .route("/api/saved", get(F::list_saved))
+        .route("/api/saved/{id}", put(F::save).delete(F::unsave))
+        .route("/api/channels/{id}/polls", post(F::create_poll))
+        .route("/api/polls/{id}/vote", post(F::vote))
+        .route("/api/polls/{id}/close", post(F::close_poll))
+        .route("/api/spaces/{id}/emojis", post(F::add_emoji))
+        .route("/api/emojis/{id}", delete(F::delete_emoji))
+        .route("/api/spaces/{id}/integrations", get(F::list_hooks))
+        .route("/api/channels/{id}/webhooks", post(F::create_hook))
+        .route("/api/webhooks/{id}", patch(F::edit_hook).delete(F::delete_hook))
+        .route("/hooks/{id}/{token}", post(F::hook))
+        .route("/hooks/{id}/{token}/github", post(F::github_hook))
+        .route("/api/bots", get(F::list_bots).post(F::create_bot))
+        .route("/api/bots/{id}", patch(F::edit_bot).delete(F::delete_bot))
+        .route("/api/bots/{id}/token", post(F::bot_token))
+        .route("/api/spaces/{id}/bots", post(F::add_bot))
+        .route("/sdk/comms-bot.mjs", get(F::sdk))
+        .route("/sdk/{name}", get(F::sdk_file))
         .route("/fed/user/{name}", get(fed_user))
         .route("/fed/inbox", post(fed_inbox))
         .route("/fed/verify", get(fed_verify))
@@ -305,7 +339,7 @@ async fn info(State(s): S) -> Json<Value> {
     }))
 }
 
-fn valid_name(n: &str) -> bool {
+pub(crate) fn valid_name(n: &str) -> bool {
     (2..=32).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
 }
 
@@ -369,7 +403,7 @@ async fn login(State(s): S, Json(r): Json<LoginReq>) -> R {
             .map_err(dberr)?
     };
     match row {
-        Some((id, display, salt, hash, backup)) if db::hash_auth(&salt, &r.auth_key) == hash => {
+        Some((id, display, salt, hash, backup)) if !hash.is_empty() && db::hash_auth(&salt, &r.auth_key) == hash => {
             s.fails.lock().unwrap().remove(&name);
             let token = db::random_token(32);
             s.db.lock().unwrap().execute("INSERT INTO sessions(token, user_id, created) VALUES(?1,?2,?3)", params![token, id, db::now()]).map_err(dberr)?;
@@ -524,7 +558,7 @@ struct NameReq {
     name: String,
 }
 
-fn clean_name(n: &str, max: usize) -> Result<String, ApiErr> {
+pub(crate) fn clean_name(n: &str, max: usize) -> Result<String, ApiErr> {
     let n: String = n.trim().chars().take(max).collect();
     if n.is_empty() {
         Err(bad("a name is needed"))
@@ -535,6 +569,9 @@ fn clean_name(n: &str, max: usize) -> Result<String, ApiErr> {
 
 async fn create_space(State(s): S, h: HeaderMap, Json(r): Json<NameReq>) -> R {
     let u = s.auth(&h)?;
+    if u.is_bot() {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "bots join spaces; they don't make them".into()));
+    }
     let name = clean_name(&r.name, 60)?;
     let c = s.db.lock().unwrap();
     let now = db::now();
@@ -591,7 +628,33 @@ fn need_role(s: &AppState, space: i64, user: i64, admin: bool) -> Result<String,
     Ok(role)
 }
 
-fn space_changed(s: &AppState, space: i64) {
+/// This person's permissions in a space, if they have this one.
+pub(crate) fn need(s: &AppState, space: i64, user: i64, perm: &str) -> Result<crate::perms::Ctx, ApiErr> {
+    let px = crate::perms::Ctx::load(&s.db.lock().unwrap(), space);
+    if px.base(user).is_none() {
+        return Err(not_found());
+    }
+    if !perm.is_empty() && !px.can(user, perm) {
+        return Err(forbidden());
+    }
+    Ok(px)
+}
+
+/// A channel this person sees, with the space's permissions; and this permission there.
+pub(crate) fn need_in(s: &AppState, channel: i64, user: i64, perm: &str) -> Result<(i64, String, crate::perms::Ctx), ApiErr> {
+    let c = s.db.lock().unwrap();
+    let (space, kind) = db::channel_space(&c, channel).ok_or_else(not_found)?;
+    let px = crate::perms::Ctx::load(&c, space);
+    if !px.sees(user, channel) {
+        return Err(not_found());
+    }
+    if !perm.is_empty() && perm != "view" && !px.can_in(user, channel, perm) {
+        return Err(forbidden());
+    }
+    Ok((space, kind, px))
+}
+
+pub(crate) fn space_changed(s: &AppState, space: i64) {
     let members = db::space_members(&s.db.lock().unwrap(), space);
     s.push(&members, &json!({"t": "space_changed", "space": space}));
 }
@@ -634,7 +697,7 @@ async fn leave_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
 
 async fn new_invite(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
-    need_role(&s, id, u.id, true)?;
+    need(&s, id, u.id, "invite")?;
     let code = db::random_token(6);
     s.db.lock().unwrap().execute("UPDATE spaces SET invite=?1 WHERE id=?2", params![code, id]).map_err(dberr)?;
     Ok(Json(json!({"invite": code})))
@@ -662,9 +725,11 @@ async fn set_role(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>, 
 
 async fn kick(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R {
     let u = s.auth(&h)?;
-    let mine = db::rank(&need_role(&s, id, u.id, false)?);
-    let theirs = db::rank(&need_role(&s, id, uid, false)?);
-    if mine < 1 || theirs >= mine {
+    let px = need(&s, id, u.id, "kick")?;
+    if px.base(uid).is_none() {
+        return Err(not_found());
+    }
+    if uid == u.id || px.level(uid) >= px.level(u.id) {
         return Err(forbidden());
     }
     s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
@@ -682,12 +747,8 @@ struct BanReq {
 /// Moderators and up can ban people below them: they leave the space and can't rejoin with a code.
 async fn ban(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<BanReq>) -> R {
     let u = s.auth(&h)?;
-    let mine = db::rank(&need_role(&s, id, u.id, false)?);
-    let theirs = {
-        let c = s.db.lock().unwrap();
-        db::role(&c, id, r.user_id).map(|x| db::rank(&x)).unwrap_or(0)
-    };
-    if mine < 1 || theirs >= mine || r.user_id == u.id {
+    let px = need(&s, id, u.id, "ban")?;
+    if r.user_id == u.id || (px.base(r.user_id).is_some() && px.level(r.user_id) >= px.level(u.id)) {
         return Err(forbidden());
     }
     {
@@ -707,18 +768,14 @@ async fn ban(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<BanRe
 
 async fn unban(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R {
     let u = s.auth(&h)?;
-    if db::rank(&need_role(&s, id, u.id, false)?) < 1 {
-        return Err(forbidden());
-    }
+    need(&s, id, u.id, "ban")?;
     s.db.lock().unwrap().execute("DELETE FROM bans WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn list_bans(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
-    if db::rank(&need_role(&s, id, u.id, false)?) < 1 {
-        return Err(forbidden());
-    }
+    need(&s, id, u.id, "ban")?;
     let c = s.db.lock().unwrap();
     let mut st = c
         .prepare("SELECT b.user_id, u.name, u.display, b.reason, b.created, bu.display FROM bans b JOIN users u ON u.id=b.user_id LEFT JOIN users bu ON bu.id=b.by_id WHERE b.space_id=?1 ORDER BY b.created DESC")
@@ -743,6 +800,21 @@ struct ChannelReq {
     position: Option<i64>,
     /// PATCH: set true to move the channel to the top level.
     top_level: Option<bool>,
+    /// A forum's tags.
+    tags: Option<Vec<String>>,
+}
+
+/// A forum's tags: short, unique, at most 20.
+fn clean_tags(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for t in list {
+        let t: String = t.trim().chars().filter(|c| !c.is_control()).take(24).collect();
+        if !t.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            out.push(t);
+        }
+    }
+    out.truncate(20);
+    out
 }
 
 fn check_parent(c: &Connection, space: i64, parent: Option<i64>, me: Option<i64>) -> Result<(), ApiErr> {
@@ -767,28 +839,33 @@ fn check_parent(c: &Connection, space: i64, parent: Option<i64>, me: Option<i64>
 
 async fn create_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ChannelReq>) -> R {
     let u = s.auth(&h)?;
-    need_role(&s, id, u.id, true)?;
-    let kind = r.kind.unwrap_or("text".into());
-    if !["text", "voice", "category"].contains(&kind.as_str()) {
-        return Err(bad("channels are text, voice or category"));
+    need(&s, id, u.id, "manage_channels")?;
+    let kind = r.kind.clone().unwrap_or("text".into());
+    if !["text", "voice", "category", "forum"].contains(&kind.as_str()) {
+        return Err(bad("channels are text, forum, voice or category"));
     }
+    let tags = clean_tags(r.tags.as_deref().unwrap_or(&[]));
     let name = clean_name(&r.name.unwrap_or_default(), 60)?;
-    {
+    let new_id = {
         let c = s.db.lock().unwrap();
         check_parent(&c, id, r.parent_id, None)?;
         let pos: i64 = c.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels WHERE space_id=?1 AND parent_id IS ?2", params![id, r.parent_id], |r| r.get(0)).map_err(dberr)?;
-        c.execute("INSERT INTO channels(space_id, parent_id, name, kind, topic, position) VALUES(?1,?2,?3,?4,?5,?6)", params![id, r.parent_id, name, kind, r.topic.unwrap_or_default(), pos]).map_err(dberr)?;
-    }
+        c.execute("INSERT INTO channels(space_id, parent_id, name, kind, topic, position, tags) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, r.parent_id, name, kind, r.topic.unwrap_or_default(), pos, serde_json::to_string(&tags).unwrap()]).map_err(dberr)?;
+        c.last_insert_rowid()
+    };
     space_changed(&s, id);
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "id": new_id})))
 }
 
 async fn update_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ChannelReq>) -> R {
     let u = s.auth(&h)?;
     let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
-    need_role(&s, space, u.id, true)?;
+    need(&s, space, u.id, "manage_channels")?;
     {
         let c = s.db.lock().unwrap();
+        if let Some(t) = &r.tags {
+            c.execute("UPDATE channels SET tags=?1 WHERE id=?2", params![serde_json::to_string(&clean_tags(t)).unwrap(), id]).map_err(dberr)?;
+        }
         if let Some(n) = r.name {
             c.execute("UPDATE channels SET name=?1 WHERE id=?2", params![clean_name(&n, 60)?, id]).map_err(dberr)?;
         }
@@ -812,7 +889,7 @@ async fn update_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
 async fn delete_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
     let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
-    need_role(&s, space, u.id, true)?;
+    need(&s, space, u.id, "manage_channels")?;
     s.db.lock().unwrap().execute("DELETE FROM channels WHERE id=?1", [id]).map_err(dberr)?;
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
@@ -831,9 +908,8 @@ struct ListQ {
 
 async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q): Query<ListQ>) -> R {
     let u = s.auth(&h)?;
+    need_in(&s, id, u.id, "view")?;
     let c = s.db.lock().unwrap();
-    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
-    db::role(&c, space, u.id).ok_or_else(not_found)?;
     let limit = q.limit.unwrap_or(60).clamp(1, 200);
     let base = db::MSG_SELECT;
     if let Some(at) = q.around {
@@ -866,27 +942,94 @@ async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q):
     Ok(Json(json!({"messages": out, "more_before": more_before})))
 }
 
-#[derive(Deserialize)]
-struct PostReq {
-    body: String,
-    thread_root: Option<i64>,
-    reply_to: Option<i64>,
+#[derive(Deserialize, Default)]
+pub(crate) struct PostReq {
     #[serde(default)]
-    files: Vec<Value>,
+    pub body: String,
+    pub thread_root: Option<i64>,
+    pub reply_to: Option<i64>,
+    #[serde(default)]
+    pub files: Vec<Value>,
+    /// A forum post's title and tags.
+    pub title: Option<String>,
+    pub tags: Option<Vec<String>>,
 }
 
 async fn post_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<PostReq>) -> R {
     let u = s.auth(&h)?;
-    let body: String = r.body.chars().take(8000).collect();
+    Ok(Json(create_message(&s, &u, id, r, "")?))
+}
+
+/// "/roll 2d6+1 for initiative" -> "🎲 rolled 2d6+1: 3 + 5 + 1 = 9 — for initiative"
+pub(crate) fn roll(body: &str) -> Option<String> {
+    use rand::Rng;
+    let rest = body.strip_prefix("/roll")?;
+    if !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    let rest = rest.trim();
+    let (dice, note) = match rest.split_once(char::is_whitespace) {
+        Some((d, n)) => (d.to_lowercase(), n.trim().to_string()),
+        None => (rest.to_lowercase(), String::new()),
+    };
+    let dice = if dice.is_empty() { "1d20".to_string() } else { dice };
+    let re = |d: &str| -> Option<(u32, u32, i64)> {
+        let (n, rest) = d.split_once('d')?;
+        let n: u32 = if n.is_empty() { 1 } else { n.parse().ok()? };
+        let (m, k) = match rest.find(['+', '-']) {
+            Some(i) => (&rest[..i], rest[i..].parse::<i64>().ok()?),
+            None => (rest, 0),
+        };
+        let m: u32 = m.parse().ok()?;
+        ((1..=50).contains(&n) && (2..=1000).contains(&m) && k.abs() <= 1000).then_some((n, m, k))
+    };
+    let Some((n, m, k)) = re(&dice) else {
+        return Some(format!("🎲 couldn't roll \"{}\": write it like 1d20, 2d6 or 3d8+2", dice.chars().take(20).collect::<String>()));
+    };
+    let mut rng = rand::thread_rng();
+    let rolls: Vec<i64> = (0..n).map(|_| rng.gen_range(1..=m) as i64).collect();
+    let total: i64 = rolls.iter().sum::<i64>() + k;
+    let shown = format!("{n}d{m}{}", if k > 0 { format!("+{k}") } else if k < 0 { k.to_string() } else { String::new() });
+    let mut parts: Vec<String> = rolls.iter().map(|r| r.to_string()).collect();
+    if k != 0 {
+        parts.push(if k > 0 { k.to_string() } else { format!("({k})") });
+    }
+    let sum = if parts.len() > 1 { format!("{} = **{total}**", parts.join(" + ")) } else { format!("**{total}**") };
+    Some(format!("🎲 rolled {shown}: {sum}{}", if note.is_empty() { String::new() } else { format!(" — {}", note.chars().take(200).collect::<String>()) }))
+}
+
+/// Posts a message for a person, a bot or a webhook (as_name: the name a webhook posts under).
+pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_name: &str) -> Result<Value, ApiErr> {
+    let mut body: String = r.body.chars().take(8000).collect();
     if body.trim().is_empty() && r.files.is_empty() {
         return Err(bad("empty message"));
     }
-    let (msg, members) = {
+    if let Some(rolled) = roll(body.trim()) {
+        body = rolled;
+    }
+    let (_, kind, px) = need_in(s, id, u.id, "send")?;
+    if !r.files.is_empty() && !px.can_in(u.id, id, "attach") {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "you can't attach files here".into()));
+    }
+    let lower = body.to_lowercase();
+    if (lower.contains("@everyone") || lower.contains("@here")) && !px.can_in(u.id, id, "mention_everyone") {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "you can't mention @everyone here".into()));
+    }
+    if kind != "text" && kind != "forum" {
+        return Err(bad("messages go in text channels"));
+    }
+    let (msg, audience) = {
         let c = s.db.lock().unwrap();
-        let (space, kind) = db::channel_space(&c, id).ok_or_else(not_found)?;
-        db::role(&c, space, u.id).ok_or_else(not_found)?;
-        if kind != "text" {
-            return Err(bad("messages go in text channels"));
+        let (mut title, mut tags) = (String::new(), vec![]);
+        if kind == "forum" && r.thread_root.is_none() {
+            title = r.title.as_deref().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(120).collect();
+            if title.is_empty() {
+                return Err(bad("a forum post needs a title"));
+            }
+            let allowed: Vec<String> = c.query_row("SELECT tags FROM channels WHERE id=?1", [id], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+            tags = r.tags.unwrap_or_default().into_iter().filter(|t| allowed.contains(t)).collect();
+            tags.dedup();
+            tags.truncate(5);
         }
         if let Some(root) = r.thread_root {
             let ok: bool = c.query_row("SELECT 1 FROM messages WHERE id=?1 AND channel_id=?2 AND thread_root IS NULL", params![root, id], |_| Ok(true)).optional().map_err(dberr)?.unwrap_or(false);
@@ -899,59 +1042,79 @@ async fn post_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
             None => None,
         };
         let files = serde_json::to_string(&r.files.iter().take(10).collect::<Vec<_>>()).unwrap();
-        c.execute("INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, r.thread_root, u.id, body, files, db::now(), reply_to]).map_err(dberr)?;
+        let as_name: String = as_name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        c.execute(
+            "INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to, title, tags, as_name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![id, r.thread_root, u.id, body, files, db::now(), reply_to, title, serde_json::to_string(&tags).unwrap(), as_name],
+        )
+        .map_err(dberr)?;
         let mid = c.last_insert_rowid();
         // Writing in a channel means you have read it.
         if r.thread_root.is_none() {
             c.execute("INSERT INTO channel_read(user_id, channel_id, last_read) VALUES(?1,?2,?3) ON CONFLICT(user_id, channel_id) DO UPDATE SET last_read=MAX(last_read, excluded.last_read)", params![u.id, id, mid]).map_err(dberr)?;
         }
-        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+        (db::message_json(&c, mid).unwrap_or_default(), px.viewers(id))
     };
-    s.push(&members, &json!({"t": "message", "message": msg}));
+    s.push(&audience, &json!({"t": "message", "message": msg}));
     if let Some(root) = r.thread_root {
         let rm = db::message_json(&s.db.lock().unwrap(), root);
         if let Some(rm) = rm {
-            s.push(&members, &json!({"t": "message_changed", "message": rm}));
+            s.push(&audience, &json!({"t": "message_changed", "message": rm}));
         }
     }
-    Ok(Json(msg))
+    Ok(msg)
 }
 
 #[derive(Deserialize)]
 struct EditReq {
-    body: String,
+    body: Option<String>,
+    title: Option<String>,
+    tags: Option<Vec<String>>,
 }
 
 async fn edit_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<EditReq>) -> R {
     let u = s.auth(&h)?;
-    let (msg, members) = {
+    let (author, channel): (i64, i64) = s.db.lock().unwrap().query_row("SELECT author_id, channel_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (_, kind, px) = need_in(&s, channel, u.id, "view")?;
+    if author != u.id {
+        return Err(forbidden());
+    }
+    let msg = {
         let c = s.db.lock().unwrap();
-        let (author, channel): (i64, i64) = c.query_row("SELECT author_id, channel_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
-        if author != u.id {
-            return Err(forbidden());
+        if let Some(b) = &r.body {
+            c.execute("UPDATE messages SET body=?1, edited=?2 WHERE id=?3", params![b.chars().take(8000).collect::<String>(), db::now(), id]).map_err(dberr)?;
         }
-        c.execute("UPDATE messages SET body=?1, edited=?2 WHERE id=?3", params![r.body.chars().take(8000).collect::<String>(), db::now(), id]).map_err(dberr)?;
-        let (space, _) = db::channel_space(&c, channel).ok_or_else(not_found)?;
-        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space))
+        if kind == "forum" {
+            if let Some(t) = &r.title {
+                let t: String = t.trim().chars().filter(|c| !c.is_control()).take(120).collect();
+                if !t.is_empty() {
+                    c.execute("UPDATE messages SET title=?1, edited=?2 WHERE id=?3 AND thread_root IS NULL", params![t, db::now(), id]).map_err(dberr)?;
+                }
+            }
+            if let Some(tags) = &r.tags {
+                let allowed: Vec<String> = c.query_row("SELECT tags FROM channels WHERE id=?1", [channel], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                let mut t: Vec<String> = tags.iter().filter(|t| allowed.contains(t)).cloned().collect();
+                t.dedup();
+                t.truncate(5);
+                c.execute("UPDATE messages SET tags=?1 WHERE id=?2 AND thread_root IS NULL", params![serde_json::to_string(&t).unwrap(), id]).map_err(dberr)?;
+            }
+        }
+        db::message_json(&c, id).unwrap_or_default()
     };
-    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    s.push(&px.viewers(channel), &json!({"t": "message_changed", "message": msg}));
     Ok(Json(msg))
 }
 
 async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
-    let (channel, root, members) = {
-        let c = s.db.lock().unwrap();
-        let (author, channel, root): (i64, i64, Option<i64>) =
-            c.query_row("SELECT author_id, channel_id, thread_root FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
-        let (space, _) = db::channel_space(&c, channel).ok_or_else(not_found)?;
-        let role = db::role(&c, space, u.id).ok_or_else(not_found)?;
-        if author != u.id && db::rank(&role) < 1 {
-            return Err(forbidden());
-        }
-        c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(dberr)?;
-        (channel, root, db::space_members(&c, space))
-    };
+    let (author, channel, root): (i64, i64, Option<i64>) =
+        s.db.lock().unwrap().query_row("SELECT author_id, channel_id, thread_root FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (_, _, px) = need_in(&s, channel, u.id, "view")?;
+    if author != u.id && !px.can_in(u.id, channel, "manage_messages") {
+        return Err(forbidden());
+    }
+    let members = px.viewers(channel);
+    s.db.lock().unwrap().execute("DELETE FROM messages WHERE id=?1", [id]).map_err(dberr)?;
     s.push(&members, &json!({"t": "message_deleted", "id": id, "channel_id": channel, "thread_root": root}));
     if let Some(root) = root {
         if let Some(rm) = db::message_json(&s.db.lock().unwrap(), root) {
@@ -961,19 +1124,17 @@ async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     Ok(Json(json!({"ok": true})))
 }
 
-/// The channel and space of a message, if this person is in that space.
-fn message_place(c: &Connection, msg: i64, user: i64) -> Result<(i64, i64, String), ApiErr> {
-    let channel: i64 = c.query_row("SELECT channel_id FROM messages WHERE id=?1", [msg], |r| r.get(0)).optional().map_err(dberr)?.ok_or_else(not_found)?;
-    let (space, _) = db::channel_space(c, channel).ok_or_else(not_found)?;
-    let role = db::role(c, space, user).ok_or_else(not_found)?;
-    Ok((channel, space, role))
+/// The channel of a message this person may see there, with the space's permissions.
+pub(crate) fn message_place(s: &AppState, msg: i64, user: i64) -> Result<(i64, crate::perms::Ctx), ApiErr> {
+    let channel: i64 = s.db.lock().unwrap().query_row("SELECT channel_id FROM messages WHERE id=?1", [msg], |r| r.get(0)).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (_, _, px) = need_in(s, channel, user, "view")?;
+    Ok((channel, px))
 }
 
 async fn get_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
-    let c = s.db.lock().unwrap();
-    message_place(&c, id, u.id)?;
-    Ok(Json(db::message_json(&c, id).ok_or_else(not_found)?))
+    message_place(&s, id, u.id)?;
+    Ok(Json(db::message_json(&s.db.lock().unwrap(), id).ok_or_else(not_found)?))
 }
 
 #[derive(Deserialize)]
@@ -981,16 +1142,24 @@ struct ReactReq {
     emoji: String,
 }
 
-/// Adds the reaction, or takes it away if this person already gave it.
+/// Adds the reaction, or takes it away if this person already gave it. A reaction is one emoji,
+/// or one of the space's own emojis written as :name:.
 async fn react(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ReactReq>) -> R {
     let u = s.auth(&h)?;
     let emoji = r.emoji.trim().to_string();
-    if emoji.is_empty() || emoji.chars().count() > 8 || emoji.chars().any(|c| c.is_control() || c.is_ascii_alphanumeric() || c == ' ') {
+    let (channel, px) = message_place(&s, id, u.id)?;
+    if !px.can_in(u.id, channel, "react") {
+        return Err(forbidden());
+    }
+    let custom = emoji.len() > 2 && emoji.starts_with(':') && emoji.ends_with(':') && {
+        let name = &emoji[1..emoji.len() - 1];
+        s.db.lock().unwrap().query_row("SELECT 1 FROM emojis WHERE space_id=?1 AND name=?2", params![px.space, name], |_| Ok(())).is_ok()
+    };
+    if !custom && (emoji.is_empty() || emoji.chars().count() > 8 || emoji.chars().any(|c| c.is_control() || c.is_ascii_alphanumeric() || c == ' ')) {
         return Err(bad("a reaction is one emoji"));
     }
-    let (msg, members) = {
+    let msg = {
         let c = s.db.lock().unwrap();
-        let (_, space, _) = message_place(&c, id, u.id)?;
         let removed = c.execute("DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3", params![id, u.id, emoji]).map_err(dberr)?;
         if removed == 0 {
             let kinds: i64 = c.query_row("SELECT COUNT(DISTINCT emoji) FROM reactions WHERE message_id=?1", [id], |r| r.get(0)).map_err(dberr)?;
@@ -1000,9 +1169,9 @@ async fn react(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rea
             }
             c.execute("INSERT INTO reactions(message_id, user_id, emoji, created) VALUES(?1,?2,?3,?4)", params![id, u.id, emoji, db::now()]).map_err(dberr)?;
         }
-        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space))
+        db::message_json(&c, id).unwrap_or_default()
     };
-    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    s.push(&px.viewers(channel), &json!({"t": "message_changed", "message": msg}));
     Ok(Json(msg))
 }
 
@@ -1011,15 +1180,15 @@ struct PinReq {
     pinned: bool,
 }
 
-/// Moderators and up pin messages to the top of a channel.
+/// People who may pin (moderators and up, unless the roles say otherwise) pin messages to the top of a channel.
 async fn pin_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<PinReq>) -> R {
     let u = s.auth(&h)?;
-    let (msg, members, channel) = {
+    let (channel, px) = message_place(&s, id, u.id)?;
+    if !px.can_in(u.id, channel, "pin") {
+        return Err(forbidden());
+    }
+    let msg = {
         let c = s.db.lock().unwrap();
-        let (channel, space, role) = message_place(&c, id, u.id)?;
-        if db::rank(&role) < 1 {
-            return Err(forbidden());
-        }
         if r.pinned {
             let n: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE channel_id=?1 AND pinned_at IS NOT NULL", [channel], |r| r.get(0)).map_err(dberr)?;
             if n >= 50 {
@@ -1029,8 +1198,9 @@ async fn pin_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Js
         } else {
             c.execute("UPDATE messages SET pinned_at=NULL, pinned_by=NULL WHERE id=?1", [id]).map_err(dberr)?;
         }
-        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space), channel)
+        db::message_json(&c, id).unwrap_or_default()
     };
+    let members = px.viewers(channel);
     s.push(&members, &json!({"t": "message_changed", "message": msg}));
     s.push(&members, &json!({"t": "pins_changed", "channel_id": channel}));
     Ok(Json(msg))
@@ -1038,9 +1208,8 @@ async fn pin_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Js
 
 async fn list_pins(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
+    need_in(&s, id, u.id, "view")?;
     let c = s.db.lock().unwrap();
-    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
-    db::role(&c, space, u.id).ok_or_else(not_found)?;
     let mut st = c.prepare(&format!("{} WHERE m.channel_id=?1 AND m.pinned_at IS NOT NULL ORDER BY m.pinned_at DESC", db::MSG_SELECT)).map_err(dberr)?;
     let mut v: Vec<Value> = st.query_map([id], db::row_message).map_err(dberr)?.flatten().collect();
     db::enrich(&c, &mut v);
@@ -1055,9 +1224,8 @@ struct ReadChReq {
 
 async fn read_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ReadChReq>) -> R {
     let u = s.auth(&h)?;
+    need_in(&s, id, u.id, "view")?;
     let c = s.db.lock().unwrap();
-    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
-    db::role(&c, space, u.id).ok_or_else(not_found)?;
     let upto = match r.id {
         Some(x) => x,
         None => c.query_row("SELECT COALESCE(MAX(id),0) FROM messages WHERE channel_id=?1", [id], |r| r.get(0)).map_err(dberr)?,
@@ -1072,16 +1240,28 @@ async fn read_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
 
 #[derive(Deserialize)]
 struct SearchQ {
+    #[serde(default)]
     q: String,
     space: Option<i64>,
     channel: Option<i64>,
+    /// Only messages by this person (user id).
+    from: Option<i64>,
+    /// file, image, video, link, code, model or poll
+    has: Option<String>,
+    /// Only pinned messages.
+    pinned: Option<bool>,
+    /// Sent after / before these times (ms).
+    after: Option<i64>,
+    before: Option<i64>,
 }
 
-/// Finds messages (and file names) in the channels of your spaces, newest first.
+/// Finds messages (and file names) in the channels of your spaces you can see, newest first.
+/// Words are optional when a filter is given.
 async fn search(State(s): S, h: HeaderMap, Query(q): Query<SearchQ>) -> R {
     let u = s.auth(&h)?;
     let words: Vec<String> = q.q.split_whitespace().take(8).map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).collect();
-    if words.is_empty() {
+    let filtered = q.from.is_some() || q.has.is_some() || q.pinned == Some(true) || q.after.is_some() || q.before.is_some();
+    if words.is_empty() && !filtered {
         return Ok(Json(json!({"messages": []})));
     }
     let c = s.db.lock().unwrap();
@@ -1094,7 +1274,7 @@ async fn search(State(s): S, h: HeaderMap, Query(q): Query<SearchQ>) -> R {
         let pat = format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         args.push(pat.into());
         let n = args.len();
-        sql.push_str(&format!(" AND (lower(m.body) LIKE ?{n} ESCAPE '\\' OR lower(m.files) LIKE ?{n} ESCAPE '\\' OR lower(u.display) LIKE ?{n} ESCAPE '\\')"));
+        sql.push_str(&format!(" AND (lower(m.body) LIKE ?{n} ESCAPE '\\' OR lower(m.title) LIKE ?{n} ESCAPE '\\' OR lower(m.files) LIKE ?{n} ESCAPE '\\' OR lower(u.display) LIKE ?{n} ESCAPE '\\')"));
     }
     if let Some(sp) = q.space {
         args.push(sp.into());
@@ -1104,9 +1284,49 @@ async fn search(State(s): S, h: HeaderMap, Query(q): Query<SearchQ>) -> R {
         args.push(ch.into());
         sql.push_str(&format!(" AND m.channel_id=?{}", args.len()));
     }
-    sql.push_str(" ORDER BY m.id DESC LIMIT 50");
+    if let Some(f) = q.from {
+        args.push(f.into());
+        sql.push_str(&format!(" AND m.author_id=?{}", args.len()));
+    }
+    if let Some(t) = q.after {
+        args.push(t.into());
+        sql.push_str(&format!(" AND m.created>=?{}", args.len()));
+    }
+    if let Some(t) = q.before {
+        args.push(t.into());
+        sql.push_str(&format!(" AND m.created<?{}", args.len()));
+    }
+    if q.pinned == Some(true) {
+        sql.push_str(" AND m.pinned_at IS NOT NULL");
+    }
+    match q.has.as_deref() {
+        Some("file") => sql.push_str(" AND m.files != '[]'"),
+        Some("image") => sql.push_str(" AND m.files LIKE '%\"type\":\"image/%'"),
+        Some("video") => sql.push_str(" AND m.files LIKE '%\"type\":\"video/%'"),
+        Some("link") => sql.push_str(" AND (m.body LIKE '%http://%' OR m.body LIKE '%https://%')"),
+        Some("code") => sql.push_str(" AND m.body LIKE '%`%'"),
+        Some("model") => sql.push_str(" AND (lower(m.files) LIKE '%.stl\"%' OR lower(m.files) LIKE '%.obj\"%' OR lower(m.files) LIKE '%.3mf\"%')"),
+        Some("poll") => sql.push_str(" AND EXISTS(SELECT 1 FROM polls p WHERE p.message_id=m.id)"),
+        Some("event") => sql.push_str(" AND EXISTS(SELECT 1 FROM events e WHERE e.message_id=m.id)"),
+        _ => {}
+    }
+    sql.push_str(" ORDER BY m.id DESC LIMIT 400");
     let mut st = c.prepare(&sql).map_err(dberr)?;
-    let mut v: Vec<Value> = st.query_map(rusqlite::params_from_iter(args), db::row_message).map_err(dberr)?.flatten().collect();
+    let found: Vec<Value> = st.query_map(rusqlite::params_from_iter(args), db::row_message).map_err(dberr)?.flatten().collect();
+    // Leave out channels this person can't see.
+    let mut ctx: HashMap<i64, crate::perms::Ctx> = HashMap::new();
+    let mut v: Vec<Value> = vec![];
+    for m in found {
+        let ch = m["channel_id"].as_i64().unwrap_or(0);
+        let Some(sp) = crate::perms::space_of_channel(&c, ch) else { continue };
+        let px = ctx.entry(sp).or_insert_with(|| crate::perms::Ctx::load(&c, sp));
+        if px.sees(u.id, ch) {
+            v.push(m);
+            if v.len() >= 50 {
+                break;
+            }
+        }
+    }
     db::enrich(&c, &mut v);
     for m in v.iter_mut() {
         let name: Option<String> = c.query_row("SELECT name FROM channels WHERE id=?1", [m["channel_id"].as_i64().unwrap_or(0)], |r| r.get(0)).optional().map_err(dberr)?;
@@ -1164,13 +1384,12 @@ async fn create_event(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
     if r.starts < 946684800000 || r.starts > 32503680000000 {
         return Err(bad("that start time doesn't look right"));
     }
+    let (_, kind, px) = need_in(&s, id, u.id, "send")?;
+    if kind != "text" {
+        return Err(bad("events go in text channels"));
+    }
     let (msg, members) = {
         let c = s.db.lock().unwrap();
-        let (space, kind) = db::channel_space(&c, id).ok_or_else(not_found)?;
-        db::role(&c, space, u.id).ok_or_else(not_found)?;
-        if kind != "text" {
-            return Err(bad("events go in text channels"));
-        }
         c.execute("INSERT INTO messages(channel_id, author_id, body, files, created) VALUES(?1,?2,?3,'[]',?4)", params![id, u.id, format!("📅 {title}"), db::now()]).map_err(dberr)?;
         let mid = c.last_insert_rowid();
         c.execute(
@@ -1181,7 +1400,7 @@ async fn create_event(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
         .map_err(dberr)?;
         let eid = c.last_insert_rowid();
         c.execute("INSERT INTO rsvps(event_id, user_id, answer, at) VALUES(?1,?2,'going',?3)", params![eid, u.id, db::now()]).map_err(dberr)?;
-        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+        (db::message_json(&c, mid).unwrap_or_default(), px.viewers(id))
     };
     s.push(&members, &json!({"t": "message", "message": msg}));
     Ok(Json(msg))
@@ -1198,10 +1417,10 @@ async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rsvp
     if !["going", "maybe", "no", ""].contains(&r.answer.as_str()) {
         return Err(bad("answer going, maybe or no"));
     }
+    let (mid, max): (i64, i64) = s.db.lock().unwrap().query_row("SELECT message_id, max_going FROM events WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (channel, px) = message_place(&s, mid, u.id)?;
     let (msg, members) = {
         let c = s.db.lock().unwrap();
-        let (mid, max): (i64, i64) = c.query_row("SELECT message_id, max_going FROM events WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
-        message_place(&c, mid, u.id)?;
         if r.answer.is_empty() {
             c.execute("DELETE FROM rsvps WHERE event_id=?1 AND user_id=?2", params![id, u.id]).map_err(dberr)?;
         } else {
@@ -1217,8 +1436,7 @@ async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rsvp
             )
             .map_err(dberr)?;
         }
-        let space = db::channel_space(&c, c.query_row("SELECT channel_id FROM messages WHERE id=?1", [mid], |r| r.get::<_, i64>(0)).map_err(dberr)?).map(|x| x.0).unwrap_or(0);
-        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+        (db::message_json(&c, mid).unwrap_or_default(), px.viewers(channel))
     };
     s.push(&members, &json!({"t": "message_changed", "message": msg}));
     Ok(Json(msg))
@@ -1229,8 +1447,10 @@ async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rsvp
 #[derive(Deserialize)]
 struct GameReq {
     name: Option<String>,
+    /// "game" or "other" (a server that isn't a game: a website, a file or voice server)
+    kind: Option<String>,
     game: Option<String>,
-    /// "minecraft" or "steam"
+    /// "minecraft", "steam", "tcp" (is the port open) or "none" (not checked)
     query: Option<String>,
     address: Option<String>,
     port: Option<u16>,
@@ -1245,9 +1465,9 @@ struct GameReq {
 fn game_row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({"id": r.get::<_, i64>(0)?, "space_id": r.get::<_, i64>(1)?, "name": r.get::<_, String>(2)?, "game": r.get::<_, String>(3)?, "query": r.get::<_, String>(4)?,
               "address": r.get::<_, String>(5)?, "port": r.get::<_, i64>(6)?, "query_port": r.get::<_, i64>(7)?, "console": r.get::<_, String>(8)?,
-              "console_port": r.get::<_, i64>(9)?, "console_set": !r.get::<_, String>(10)?.is_empty()}))
+              "console_port": r.get::<_, i64>(9)?, "console_set": !r.get::<_, String>(10)?.is_empty(), "kind": r.get::<_, String>(11)?}))
 }
-const GAME_SELECT: &str = "SELECT id, space_id, name, game, query, address, port, query_port, console, console_port, console_password FROM game_servers";
+const GAME_SELECT: &str = "SELECT id, space_id, name, game, query, address, port, query_port, console, console_port, console_password, kind FROM game_servers";
 
 async fn game_status(s: &AppState, g: &Value) -> Value {
     let id = g["id"].as_i64().unwrap_or(0);
@@ -1257,11 +1477,18 @@ async fn game_status(s: &AppState, g: &Value) -> Value {
         }
     }
     let addr = g["address"].as_str().unwrap_or("");
+    if g["query"] == "none" {
+        return json!({"online": null});
+    }
     let port = g["query_port"].as_u64().filter(|p| *p > 0).unwrap_or(g["port"].as_u64().unwrap_or(0)) as u16;
     let v = match crate::games::resolve(addr, port, s.cfg.private_game_servers).await {
         Err(e) => json!({"online": false, "error": e}),
         Ok(a) => {
-            let r = if g["query"] == "minecraft" { crate::games::minecraft(a, addr).await } else { crate::games::steam(a).await };
+            let r = match g["query"].as_str() {
+                Some("minecraft") => crate::games::minecraft(a, addr).await,
+                Some("tcp") => crate::games::tcp(a).await,
+                _ => crate::games::steam(a).await,
+            };
             r.unwrap_or_else(|e| json!({"online": false, "error": e}))
         }
     };
@@ -1283,7 +1510,8 @@ async fn list_game_servers(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R 
     Ok(Json(json!({"servers": out})))
 }
 
-fn clean_game(r: &GameReq, old: Option<&Value>) -> Result<(String, String, String, String, i64, i64, String, i64), ApiErr> {
+#[allow(clippy::type_complexity)]
+fn clean_game(r: &GameReq, old: Option<&Value>) -> Result<(String, String, String, String, i64, i64, String, i64, String), ApiErr> {
     let pick = |v: &Option<String>, k: &str, n: usize| v.clone().map(|x| x.trim().chars().take(n).collect::<String>()).unwrap_or_else(|| old.and_then(|o| o[k].as_str()).unwrap_or("").to_string());
     let num = |v: Option<u16>, k: &str| v.map(|x| x as i64).unwrap_or_else(|| old.and_then(|o| o[k].as_i64()).unwrap_or(0));
     let name = pick(&r.name, "name", 80);
@@ -1294,28 +1522,36 @@ fn clean_game(r: &GameReq, old: Option<&Value>) -> Result<(String, String, Strin
     if name.is_empty() || address.is_empty() || port == 0 {
         return Err(bad("a server needs a name, an address and a port"));
     }
+    if query == "none" && console != "none" {
+        return Err(bad("a console needs a game server"));
+    }
     if !address.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
         return Err(bad("the address is a name like play.example.com or an IP address"));
     }
-    if !["minecraft", "steam"].contains(&query.as_str()) || !["none", "rcon", "telnet"].contains(&console.as_str()) {
+    if !["minecraft", "steam", "tcp", "none"].contains(&query.as_str()) || !["none", "rcon", "telnet"].contains(&console.as_str()) {
         return Err(bad("unknown kind of server"));
     }
-    Ok((name, pick(&r.game, "game", 60), query, address, port, num(r.query_port, "query_port"), console, num(r.console_port, "console_port")))
+    let kind = pick(&r.kind, "kind", 10);
+    let kind = if kind == "other" { kind } else { "game".to_string() };
+    if kind == "other" && (query == "steam" || query == "minecraft" || console != "none") {
+        return Err(bad("a server that isn't a game is checked by its port, or not at all, and has no console"));
+    }
+    Ok((name, pick(&r.game, "game", 60), query, address, port, num(r.query_port, "query_port"), console, num(r.console_port, "console_port"), kind))
 }
 
 async fn add_game_server(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<GameReq>) -> R {
     let u = s.auth(&h)?;
-    need_role(&s, id, u.id, true)?;
-    let (name, game, query, address, port, qport, console, cport) = clean_game(&r, None)?;
+    need(&s, id, u.id, "manage_servers")?;
+    let (name, game, query, address, port, qport, console, cport, kind) = clean_game(&r, None)?;
     let v = {
         let c = s.db.lock().unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM game_servers WHERE space_id=?1", [id], |r| r.get(0)).map_err(dberr)?;
         if n >= 25 {
-            return Err(bad("a space can list 25 game servers"));
+            return Err(bad("a space can list 25 servers"));
         }
         c.execute(
-            "INSERT INTO game_servers(space_id, name, game, query, address, port, query_port, console, console_port, console_password, position, created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            params![id, name, game, query, address, port, qport, console, cport, r.console_password.clone().unwrap_or_default(), n, db::now()],
+            "INSERT INTO game_servers(space_id, name, game, query, address, port, query_port, console, console_port, console_password, position, created, kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            params![id, name, game, query, address, port, qport, console, cport, r.console_password.clone().unwrap_or_default(), n, db::now(), kind],
         )
         .map_err(dberr)?;
         let gid = c.last_insert_rowid();
@@ -1335,13 +1571,13 @@ async fn edit_game_server(State(s): S, h: HeaderMap, Path(gid): Path<i64>, Json(
     let u = s.auth(&h)?;
     let old = game_space(&s, gid)?;
     let space = old["space_id"].as_i64().unwrap_or(0);
-    need_role(&s, space, u.id, true)?;
-    let (name, game, query, address, port, qport, console, cport) = clean_game(&r, Some(&old))?;
+    need(&s, space, u.id, "manage_servers")?;
+    let (name, game, query, address, port, qport, console, cport, kind) = clean_game(&r, Some(&old))?;
     {
         let c = s.db.lock().unwrap();
         c.execute(
-            "UPDATE game_servers SET name=?1, game=?2, query=?3, address=?4, port=?5, query_port=?6, console=?7, console_port=?8 WHERE id=?9",
-            params![name, game, query, address, port, qport, console, cport, gid],
+            "UPDATE game_servers SET name=?1, game=?2, query=?3, address=?4, port=?5, query_port=?6, console=?7, console_port=?8, kind=?10 WHERE id=?9",
+            params![name, game, query, address, port, qport, console, cport, gid, kind],
         )
         .map_err(dberr)?;
         if let Some(pw) = r.console_password.as_ref().filter(|p| !p.is_empty()) {
@@ -1358,7 +1594,7 @@ async fn delete_game_server(State(s): S, h: HeaderMap, Path(gid): Path<i64>) -> 
     let u = s.auth(&h)?;
     let old = game_space(&s, gid)?;
     let space = old["space_id"].as_i64().unwrap_or(0);
-    need_role(&s, space, u.id, true)?;
+    need(&s, space, u.id, "manage_servers")?;
     s.db.lock().unwrap().execute("DELETE FROM game_servers WHERE id=?1", [gid]).map_err(dberr)?;
     let members = db::space_members(&s.db.lock().unwrap(), space);
     s.push(&members, &json!({"t": "servers_changed", "space": space}));
@@ -1375,7 +1611,7 @@ async fn game_console(State(s): S, h: HeaderMap, Path(gid): Path<i64>, Json(r): 
     let u = s.auth(&h)?;
     let g = game_space(&s, gid)?;
     let space = g["space_id"].as_i64().unwrap_or(0);
-    need_role(&s, space, u.id, true)?;
+    need(&s, space, u.id, "manage_servers")?;
     let command = r.command.trim().to_string();
     if command.is_empty() || command.len() > 1000 || command.contains('\n') || command.contains('\r') {
         return Err(bad("one command at a time"));
@@ -1423,7 +1659,7 @@ struct WikiReq {
 
 async fn save_wiki(State(s): S, h: HeaderMap, Path((id, slug)): Path<(i64, String)>, Json(r): Json<WikiReq>) -> R {
     let u = s.auth(&h)?;
-    need_role(&s, id, u.id, true)?;
+    need(&s, id, u.id, "manage_wiki")?;
     let slug: String = slug.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(60).collect();
     if slug.is_empty() {
         return Err(bad("the page needs a short name"));
@@ -1444,7 +1680,7 @@ async fn save_wiki(State(s): S, h: HeaderMap, Path((id, slug)): Path<(i64, Strin
 
 async fn delete_wiki(State(s): S, h: HeaderMap, Path((id, slug)): Path<(i64, String)>) -> R {
     let u = s.auth(&h)?;
-    need_role(&s, id, u.id, true)?;
+    need(&s, id, u.id, "manage_wiki")?;
     s.db.lock().unwrap().execute("DELETE FROM wiki WHERE space_id=?1 AND slug=?2", params![id, slug]).map_err(dberr)?;
     let members = db::space_members(&s.db.lock().unwrap(), id);
     s.push(&members, &json!({"t": "wiki_changed", "space": id, "slug": slug}));
@@ -1489,6 +1725,9 @@ struct ConvReq {
 
 async fn create_conv(State(s): S, h: HeaderMap, Json(r): Json<ConvReq>) -> R {
     let u = s.auth(&h)?;
+    if u.is_bot() {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "bots can't read private conversations: they are end-to-end encrypted".into()));
+    }
     let me = s.addr(&u.name);
     let mut members = vec![me.clone()];
     for m in &r.members {
@@ -1862,7 +2101,7 @@ async fn client(s: Arc<AppState>, user: User, socket: WebSocket) {
     if !was_online {
         s.push_presence(user.id);
     }
-    let _ = tx.send(json!({"t": "hello", "conn": conn}).to_string());
+    let _ = tx.send(json!({"t": "hello", "conn": conn, "user": user.json()}).to_string());
     let (mut sink, mut stream) = socket.split();
     let writer = tokio::spawn(async move {
         let mut ping = tokio::time::interval(std::time::Duration::from_secs(25));
@@ -1901,7 +2140,7 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
     match v["t"].as_str().unwrap_or("") {
         "voice_join" => {
             let room = v["room"].as_str().unwrap_or("").to_string();
-            if !s.may_join_room(&room, user.id) {
+            if user.is_bot() || !s.may_join_room(&room, user.id) {
                 return;
             }
             s.leave_voice(user.id, conn);
@@ -1929,6 +2168,24 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             }
         }
         "voice_leave" => s.leave_voice(user.id, conn),
+        // Bots (and anyone) can post over the socket: {"t":"send","channel":5,"body":"hi","nonce":"1"}.
+        // The answer is {"t":"sent","nonce","message"} or {"t":"error","nonce","error"}.
+        "send" => {
+            let nonce = v["nonce"].clone();
+            let r = PostReq {
+                body: v["body"].as_str().unwrap_or("").to_string(),
+                thread_root: v["thread_root"].as_i64(),
+                reply_to: v["reply_to"].as_i64(),
+                files: v["files"].as_array().cloned().unwrap_or_default(),
+                title: v["title"].as_str().map(String::from),
+                tags: v["tags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
+            };
+            let ev = match create_message(s, user, v["channel"].as_i64().unwrap_or(0), r, "") {
+                Ok(m) => json!({"t": "sent", "nonce": nonce, "message": m}),
+                Err(e) => json!({"t": "error", "nonce": nonce, "error": e.1}),
+            };
+            s.push_conn(user.id, conn, &ev);
+        }
         // Watch together: anyone in the call starts, pauses, seeks or stops the shared player.
         // The host stamps the time so everyone can line up with the same clock.
         "watch" => {
@@ -2007,7 +2264,10 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 let members = {
                     let c = s.db.lock().unwrap();
                     match db::channel_space(&c, ch) {
-                        Some((sp, _)) if db::role(&c, sp, user.id).is_some() => db::space_members(&c, sp),
+                        Some((sp, _)) => {
+                            let px = crate::perms::Ctx::load(&c, sp);
+                            if px.sees(user.id, ch) { px.viewers(ch) } else { vec![] }
+                        }
                         _ => vec![],
                     }
                 };

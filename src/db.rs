@@ -62,7 +62,69 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
     add_column(&c, "dms", "quiet", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(&c, "members", "last_seen", "INTEGER")?;
     c.execute_batch("CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions(message_id);")?;
+    // 0.1.6: roles, forums, saved messages, polls, the space's emojis, webhooks and bots.
+    add_column(&c, "channels", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
+    add_column(&c, "messages", "title", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "messages", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
+    // the name a webhook posted under
+    add_column(&c, "messages", "as_name", "TEXT NOT NULL DEFAULT ''")?;
+    // '' a person, 'bot' a bot account, 'hook' a webhook, 'gone' a deleted bot
+    add_column(&c, "users", "kind", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "game_servers", "kind", "TEXT NOT NULL DEFAULT 'game'")?;
+    add_column(&c, "users", "owner_id", "INTEGER")?;
+    never_reuse_ids(&c, "messages")?;
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS roles(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '', perms TEXT NOT NULL DEFAULT '[]', position INTEGER NOT NULL DEFAULT 0, base TEXT);
+         CREATE TABLE IF NOT EXISTS member_roles(space_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+            PRIMARY KEY(space_id, user_id, role_id), FOREIGN KEY(space_id, user_id) REFERENCES members(space_id, user_id) ON DELETE CASCADE);
+         CREATE TABLE IF NOT EXISTS channel_overrides(channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE, target TEXT NOT NULL,
+            allow TEXT NOT NULL DEFAULT '[]', deny TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(channel_id, target));
+         CREATE TABLE IF NOT EXISTS saved(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+            created INTEGER NOT NULL, PRIMARY KEY(user_id, message_id));
+         CREATE TABLE IF NOT EXISTS polls(id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+            question TEXT NOT NULL, options TEXT NOT NULL, multi INTEGER NOT NULL DEFAULT 0, closes INTEGER, closed INTEGER NOT NULL DEFAULT 0, created_by INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS poll_votes(poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE, user_id INTEGER NOT NULL, option INTEGER NOT NULL,
+            PRIMARY KEY(poll_id, user_id, option));
+         CREATE TABLE IF NOT EXISTS emojis(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, name TEXT NOT NULL,
+            url TEXT NOT NULL, created_by INTEGER NOT NULL, created INTEGER NOT NULL, UNIQUE(space_id, name));
+         CREATE TABLE IF NOT EXISTS webhooks(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE, name TEXT NOT NULL, token TEXT NOT NULL, user_id INTEGER NOT NULL,
+            created_by INTEGER NOT NULL, created INTEGER NOT NULL);",
+    )?;
     Ok(c)
+}
+
+/// SQLite hands out the highest id again after the newest row is deleted, so a reply, a saved
+/// message or a read marker could end up pointing at a different message. AUTOINCREMENT stops that;
+/// adding it to an older database means rebuilding the table once (SQLite's own recipe).
+fn never_reuse_ids(c: &Connection, table: &str) -> rusqlite::Result<()> {
+    let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name=?1", [table], |r| r.get(0))?;
+    if sql.contains("AUTOINCREMENT") {
+        return Ok(());
+    }
+    let new_sql = sql.replacen(&format!("{table}("), &format!("{table}_new("), 1).replacen("id INTEGER PRIMARY KEY", "id INTEGER PRIMARY KEY AUTOINCREMENT", 1);
+    let indexes: Vec<String> = {
+        let mut st = c.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=?1 AND sql IS NOT NULL")?;
+        let v = st.query_map([table], |r| r.get(0))?.flatten().collect();
+        v
+    };
+    c.execute_batch("PRAGMA foreign_keys=OFF;")?;
+    let done = c.execute_batch(&format!(
+        "BEGIN;
+         {new_sql};
+         INSERT INTO {table}_new SELECT * FROM {table};
+         DROP TABLE {table};
+         ALTER TABLE {table}_new RENAME TO {table};
+         {};
+         COMMIT;",
+        indexes.join(";\n")
+    ));
+    if done.is_err() {
+        let _ = c.execute_batch("ROLLBACK;");
+    }
+    c.execute_batch("PRAGMA foreign_keys=ON;")?;
+    done
 }
 
 fn add_column(c: &Connection, table: &str, col: &str, def: &str) -> rusqlite::Result<()> {
@@ -105,19 +167,24 @@ pub struct User {
     pub id: i64,
     pub name: String,
     pub display: String,
+    /// '' for a person, 'bot' for a bot account
+    pub kind: String,
 }
 
 impl User {
     pub fn json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "display": self.display})
+        json!({"id": self.id, "name": self.name, "display": self.display, "bot": self.kind})
+    }
+    pub fn is_bot(&self) -> bool {
+        !self.kind.is_empty()
     }
 }
 
 pub fn user_by_token(c: &Connection, token: &str) -> Option<User> {
     c.query_row(
-        "SELECT u.id, u.name, u.display FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?1",
+        "SELECT u.id, u.name, u.display, u.kind FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?1",
         [token],
-        |r| Ok(User { id: r.get(0)?, name: r.get(1)?, display: r.get(2)? }),
+        |r| Ok(User { id: r.get(0)?, name: r.get(1)?, display: r.get(2)?, kind: r.get(3)? }),
     )
     .optional()
     .ok()
@@ -125,7 +192,7 @@ pub fn user_by_token(c: &Connection, token: &str) -> Option<User> {
 }
 
 pub fn user_by_name(c: &Connection, name: &str) -> Option<User> {
-    c.query_row("SELECT id, name, display FROM users WHERE name = ?1", [name], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, display: r.get(2)? }))
+    c.query_row("SELECT id, name, display, kind FROM users WHERE name = ?1", [name], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, display: r.get(2)?, kind: r.get(3)? }))
         .optional()
         .ok()
         .flatten()
@@ -147,7 +214,7 @@ pub fn channel_space(c: &Connection, channel: i64) -> Option<(i64, String)> {
 /// The columns row_message reads; add a WHERE / ORDER BY after it.
 pub const MSG_SELECT: &str = "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
         (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id), (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id),
-        m.reply_to, m.pinned_at, m.pinned_by
+        m.reply_to, m.pinned_at, m.pinned_by, m.title, m.tags, m.as_name, u.kind
         FROM messages m JOIN users u ON u.id = m.author_id";
 
 pub fn message_json(c: &Connection, id: i64) -> Option<Value> {
@@ -188,6 +255,9 @@ pub fn enrich(c: &Connection, list: &mut [Value]) {
         if let Some(ev) = event_json(c, id) {
             m["event"] = ev;
         }
+        if let Some(p) = poll_json(c, id) {
+            m["poll"] = p;
+        }
     }
 }
 
@@ -217,6 +287,27 @@ pub fn event_json(c: &Connection, message: i64) -> Option<Value> {
     Some(ev)
 }
 
+/// The poll of a message, with who chose what.
+pub fn poll_json(c: &Connection, message: i64) -> Option<Value> {
+    let (id, question, options, multi, closes, closed, by): (i64, String, String, bool, Option<i64>, bool, i64) = c
+        .query_row("SELECT id, question, options, multi, closes, closed, created_by FROM polls WHERE message_id=?1", [message], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+        })
+        .optional()
+        .ok()
+        .flatten()?;
+    let opts: Vec<String> = serde_json::from_str(&options).unwrap_or_default();
+    let mut votes: Vec<Vec<i64>> = vec![vec![]; opts.len()];
+    let mut st = c.prepare("SELECT user_id, option FROM poll_votes WHERE poll_id=?1").ok()?;
+    for (u, o) in st.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).ok()?.flatten() {
+        if let Some(v) = votes.get_mut(o as usize) {
+            v.push(u);
+        }
+    }
+    let over = closed || closes.map(|t| t <= now()).unwrap_or(false);
+    Some(json!({"id": id, "question": question, "options": opts, "votes": votes, "multi": multi, "closes": closes, "closed": over, "created_by": by}))
+}
+
 pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let files: String = r.get(7)?;
     Ok(json!({
@@ -226,6 +317,8 @@ pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "created": r.get::<_, i64>(8)?, "edited": r.get::<_, Option<i64>>(9)?,
         "replies": r.get::<_, i64>(10)?, "last_reply": r.get::<_, Option<i64>>(11)?,
         "reply_to": r.get::<_, Option<i64>>(12)?, "pinned_at": r.get::<_, Option<i64>>(13)?, "pinned_by": r.get::<_, Option<i64>>(14)?,
+        "title": r.get::<_, String>(15)?, "tags": serde_json::from_str::<Value>(&r.get::<_, String>(16)?).unwrap_or(json!([])),
+        "as_name": r.get::<_, String>(17)?, "bot": r.get::<_, String>(18)?,
     }))
 }
 
@@ -233,20 +326,31 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
     let (name, owner, invite): (String, i64, String) =
         c.query_row("SELECT name, owner_id, invite FROM spaces WHERE id=?1", [space], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
     let my_role = role(c, space, me)?;
+    let px = crate::perms::Ctx::load(c, space);
+    let my_perms = px.space(me);
     let my_name: String = c.query_row("SELECT name FROM users WHERE id=?1", [me], |r| r.get(0)).unwrap_or_default();
     let joined: i64 = c.query_row("SELECT joined FROM members WHERE space_id=?1 AND user_id=?2", params![space, me], |r| r.get(0)).unwrap_or(0);
-    let mut st = c.prepare("SELECT id, parent_id, name, kind, topic, position FROM channels WHERE space_id=?1 ORDER BY position, id").ok()?;
+    let mut st = c.prepare("SELECT id, parent_id, name, kind, topic, position, tags FROM channels WHERE space_id=?1 ORDER BY position, id").ok()?;
     let mut channels: Vec<Value> = st
         .query_map([space], |r| {
             Ok(json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "name": r.get::<_, String>(2)?,
-                      "kind": r.get::<_, String>(3)?, "topic": r.get::<_, String>(4)?, "position": r.get::<_, i64>(5)?}))
+                      "kind": r.get::<_, String>(3)?, "topic": r.get::<_, String>(4)?, "position": r.get::<_, i64>(5)?,
+                      "tags": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!([]))}))
         })
         .ok()?
         .flatten()
+        // channels this person may not see are left out
+        .filter(|ch| px.sees(me, ch["id"].as_i64().unwrap_or(0)))
         .collect();
+    for ch in channels.iter_mut() {
+        let id = ch["id"].as_i64().unwrap_or(0);
+        let mut p: Vec<String> = px.channel(me, id).into_iter().collect();
+        p.sort();
+        ch["perms"] = json!(p);
+    }
     // Unread messages (top level, by others) and mentions of me, per text channel. A channel never
     // opened counts from when I joined the space.
-    for ch in channels.iter_mut().filter(|c| c["kind"] == "text") {
+    for ch in channels.iter_mut().filter(|c| c["kind"] == "text" || c["kind"] == "forum") {
         let id = ch["id"].as_i64().unwrap_or(0);
         let last: Option<i64> = c.query_row("SELECT last_read FROM channel_read WHERE user_id=?1 AND channel_id=?2", params![me, id], |r| r.get(0)).optional().ok().flatten();
         let (cond, arg) = match last {
@@ -264,21 +368,25 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
         ch["unread"] = json!(unread);
         ch["mentions"] = json!(mentions);
     }
-    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role, u.status, u.status_text FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
+    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role, u.status, u.status_text, u.kind FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
     let members: Vec<Value> = st
         .query_map([space], |r| {
             let status: String = r.get(4)?;
+            let id: i64 = r.get(0)?;
             // Someone invisible looks offline to everyone else.
-            let shown = if status == "invisible" && r.get::<_, i64>(0)? != me { String::new() } else { status };
-            Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
-                      "status": shown, "status_text": r.get::<_, String>(5)?}))
+            let shown = if status == "invisible" && id != me { String::new() } else { status };
+            Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
+                      "status": shown, "status_text": r.get::<_, String>(5)?, "bot": r.get::<_, String>(6)?, "roles": px.member_roles(id)}))
         })
         .ok()?
         .flatten()
         .collect();
-    let admin = rank(&my_role) >= 2;
-    Ok::<_, ()>(json!({"id": space, "name": name, "owner_id": owner, "invite": if admin { Value::from(invite) } else { Value::Null },
-                       "role": my_role, "channels": channels, "members": members}))
+    let mut st = c.prepare("SELECT id, name, url FROM emojis WHERE space_id=?1 ORDER BY name").ok()?;
+    let emojis: Vec<Value> = st.query_map([space], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "url": r.get::<_, String>(2)?}))).ok()?.flatten().collect();
+    let mut perms: Vec<String> = my_perms.iter().cloned().collect();
+    perms.sort();
+    Ok::<_, ()>(json!({"id": space, "name": name, "owner_id": owner, "invite": if my_perms.contains("invite") { Value::from(invite) } else { Value::Null },
+                       "role": my_role, "perms": perms, "roles": px.roles_json(), "channels": channels, "members": members, "emojis": emojis}))
     .ok()
 }
 
@@ -290,4 +398,47 @@ pub fn conv_json(c: &Connection, conv: &str, me: i64) -> Option<Value> {
     let last_read: i64 = c.query_row("SELECT last_read FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, me], |r| r.get(0)).unwrap_or(0);
     Some(json!({"id": conv, "title": title, "members": serde_json::from_str::<Value>(&members).unwrap_or(json!([])), "created": created,
                 "last_seq": last.map(|l| l.0).unwrap_or(0), "last_at": last.map(|l| l.1).unwrap_or(created), "last_read": last_read}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_ids_are_never_handed_out_twice() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("test-ids");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a database from an older version, with a message and a reaction in it
+        {
+            let c = Connection::open(dir.join("comms.db")).unwrap();
+            c.execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 CREATE TABLE messages(id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+                    thread_root INTEGER REFERENCES messages(id) ON DELETE CASCADE, author_id INTEGER NOT NULL, body TEXT NOT NULL,
+                    files TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL, edited INTEGER);
+                 CREATE INDEX messages_by_channel ON messages(channel_id, thread_root, id);
+                 INSERT INTO messages(id, channel_id, author_id, body, created) VALUES (1, 1, 1, 'old', 0), (2, 1, 1, 'newest', 0);",
+            )
+            .unwrap();
+        }
+        let c = open(&dir).unwrap();
+        let sql: String = c.query_row("SELECT sql FROM sqlite_master WHERE name='messages'", [], |r| r.get(0)).unwrap();
+        assert!(sql.contains("AUTOINCREMENT") && sql.contains("as_name"), "{sql}");
+        let body: String = c.query_row("SELECT body FROM messages WHERE id=2", [], |r| r.get(0)).unwrap();
+        assert_eq!(body, "newest");
+        let idx: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='messages_by_channel'", [], |r| r.get(0)).unwrap();
+        assert_eq!(idx, 1);
+        c.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        c.execute("DELETE FROM messages WHERE id=2", []).unwrap();
+        c.execute("INSERT INTO messages(channel_id, author_id, body, created) VALUES (1, 1, 'next', 0)", []).unwrap();
+        assert_eq!(c.last_insert_rowid(), 3);
+        drop(c);
+        // and opening it again changes nothing
+        let c = open(&dir).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        let fk: i64 = c.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk, 1);
+    }
 }

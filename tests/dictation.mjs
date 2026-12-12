@@ -12,7 +12,7 @@ import path from 'node:path';
 const [bin, scratch, wav, browserArg] = process.argv.slice(2);
 const browser = browserArg || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 fs.mkdirSync(scratch, { recursive: true });
-for (const d of ['host', 'profile', 'app/host']) fs.rmSync(path.join(scratch, d), { recursive: true, force: true });
+for (const d of ['host', 'profile', 'app/host', 'app/ui-store.json']) fs.rmSync(path.join(scratch, d), { recursive: true, force: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };

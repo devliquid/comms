@@ -154,7 +154,7 @@ try {
 
   console.log('servers tab');
   await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, tab: 'servers' }); return 1`);
-  ok(await A.until(`return document.querySelector('.main .empty h2')?.textContent.includes('No game servers')`), 'the Servers tab starts empty with an Add button for the owner');
+  ok(await A.until(`return document.querySelector('.main .empty h2')?.textContent.includes('No servers')`), 'the Servers tab starts empty with an Add button for the owner');
   await A.eval(click('.main-head [data-act=server-add]'));
   await A.until(`return !!document.querySelector('#gs-game')`);
   ok(await A.eval(`return document.querySelector('#gs-port').value === '25565' && document.querySelector('#gs-con').value === 'rcon'`), 'Minecraft is filled in with its usual ports');
@@ -197,6 +197,25 @@ try {
   ok(await status(() => api(bob, 'DELETE', `/api/servers/${mcId}`)) === 403, 'or remove them');
   const dan = await apiUser('dan');
   ok(await status(() => api(dan, 'GET', `/api/spaces/${sp.id}/servers`)) === 404, 'people outside the space see nothing');
+
+  console.log('any game, and servers that are not games');
+  await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, tab: 'servers' }); return 1`);
+  await A.until(`return !!document.querySelector('.main-head [data-act=server-add]')`);
+  await A.eval(click('.main-head [data-act=server-add]'));
+  await A.until(`return !!document.querySelector('#gs-game')`);
+  ok(await A.eval(`return document.querySelector('#gs-game').tagName === 'INPUT' && document.querySelectorAll('#gs-games option').length >= 10`), 'the game is typed in, with the known games as suggestions');
+  await A.eval(`${set('#gs-game', 'Terraria')} ${set('#gs-name', 'Our Terraria')} ${set('#gs-addr', '127.0.0.1')} ${set('#gs-port', '25701')} document.querySelector('#gs-query').value = 'tcp'; ${click('#gs-save')} return 1`);
+  ok(await A.until(`const c = [...document.querySelectorAll('.gsrv')].find(x => x.textContent.includes('Our Terraria')); return c && c.classList.contains('up') && c.textContent.includes('Terraria') && !c.textContent.includes('🖥') && !c.querySelector('[data-act=server-console]') && /Up/.test(c.querySelector('.gplayers')?.textContent || '')`), 'a game that is not on the list keeps its typed name, has no console, and shows Up when its port answers');
+  await A.eval(click('.main-head [data-act=server-add]'));
+  await A.until(`return !!document.querySelector('#gs-kind')`);
+  await A.eval(`document.querySelector('#gs-kind [data-k=other]').click(); return 1`);
+  ok(await A.eval(`return document.querySelector('#gs-game-box').hidden && !document.querySelector('#gs-what-box').hidden && document.querySelector('#gs-query').value === 'tcp' && [...document.querySelectorAll('.gs-gameonly')].every(e => e.hidden)`), '"Other server" hides the game, query port and console');
+  await A.eval(`${set('#gs-what', 'File server')} ${set('#gs-name', 'NAS')} ${set('#gs-addr', '127.0.0.1')} ${set('#gs-port', '25702')} ${click('#gs-save')} return 1`);
+  ok(await A.until(`const c = [...document.querySelectorAll('.gsrv')].find(x => x.textContent.includes('NAS')); return c && c.classList.contains('up') && c.textContent.includes('File server') && !c.querySelector('[data-act=server-console]')`), 'a server that is not a game shows Up, with what it is and no console');
+  const quiet = await A.eval(`return (await accounts[0].api('POST', '/api/spaces/${sp.id}/servers', { kind: 'other', name: 'Website', game: 'Website', query: 'none', address: 'example.invalid', port: 443, console: 'none' })).id`);
+  ok(await A.until(`const c = document.querySelector('.gsrv[data-gid="${quiet}"]'); return c && c.textContent.includes('Not checked') && c.querySelector('.gdot.idle')`), 'one that is never checked says so');
+  ok(await A.eval(`try { await accounts[0].api('POST', '/api/spaces/${sp.id}/servers', { kind: 'other', name: 'x', game: '', query: 'tcp', address: '1.2.3.4', port: 1, console: 'rcon', console_port: 1 }); return false; } catch (e) { return /console/.test(e.message); }`), 'and a server that isn\'t a game can\'t have a console');
+  await A.shot('servers-other.png');
 
   console.log('a public host');
   const P = `http://127.0.0.1:${PORT + 1}`;
