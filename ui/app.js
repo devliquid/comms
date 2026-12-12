@@ -1072,13 +1072,26 @@ function removeAccount(a) {
 }
 
 // ---------- sign in / create account ----------
+// Same rule as the host: 2-32 characters, a-z, 0-9, dot, dash, underscore. Returns a message or ''.
+function checkName(name) {
+  const bad = [...new Set([...name].filter((c) => !/[a-z0-9._-]/.test(c)))];
+  if (bad.length) {
+    const shown = bad.map((c) => (c === ' ' ? 'spaces' : /\s/.test(c) ? 'tabs or line breaks' : '"' + c + '"')).join(', ');
+    return `The Name box can't contain ${shown}. Use only letters a–z, digits, and . - _ (for example bruce_85). Your display name can have anything.`;
+  }
+  if (name.length < 2) return 'The name needs at least 2 characters.';
+  if (name.length > 32) return `The name can be at most 32 characters (yours has ${name.length}).`;
+  return '';
+}
+
 let authMode = 'in', authHost = null;
 function renderAuth(root) {
   const defHost = authHost || store.get('lastHost', '') || (Local.app ? '' : Android ? 'comms-host.onrender.com' : location.host);
   root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, voice and streaming with your people. Private by default.</div>
     <div class="tabs"><button data-mode="in" class="${authMode === 'in' ? 'on' : ''}">Sign in</button><button data-mode="up" class="${authMode === 'up' ? 'on' : ''}">Create account</button></div>
     <label>Host</label><input id="au-host" value="${esc(defHost)}" placeholder="chat.example.com or 192.168.1.5:8740"><div class="small faint" id="au-hostinfo"></div>
-    <label>Name</label><input id="au-name" autocomplete="username" placeholder="your-name">
+    <label>Name</label><input id="au-name" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${authMode === 'up' ? 'e.g. bruce_85' : 'your-name'}">
+    ${authMode === 'up' ? '<div class="small faint">Your sign-in name: 2–32 letters a–z, digits, and . - _ only (no spaces or @). Your display name below can be anything.</div>' : ''}
     ${authMode === 'up' ? '<label>Display name</label><input id="au-display" placeholder="How others see you">' : ''}
     <label>Password</label><input id="au-pw" type="password" autocomplete="${authMode === 'up' ? 'new-password' : 'current-password'}">
     ${authMode === 'up' ? '<label>Password again</label><input id="au-pw2" type="password" autocomplete="new-password"><div class="warnbox small">Your password also unlocks your encryption key. If you forget it, your old private messages cannot be recovered by anyone.</div>' : ''}
@@ -1101,8 +1114,14 @@ function renderAuth(root) {
   };
   const go = async () => {
     const err = $('#au-err');
-    const host = hostInput.value.trim(), name = $('#au-name').value.trim().toLowerCase(), pw = $('#au-pw').value;
+    // Invisible characters (from copying and pasting) are dropped; then the name is checked here,
+    // so the message can say exactly what is wrong with it.
+    const nameBox = $('#au-name');
+    nameBox.value = nameBox.value.replace(/[\p{Cf}]/gu, '').trim();
+    const host = hostInput.value.trim(), name = nameBox.value.toLowerCase(), pw = $('#au-pw').value;
     if (!host || !name || !pw) { err.textContent = 'Fill in host, name and password.'; return; }
+    const nameProblem = checkName(name);
+    if (nameProblem) { err.textContent = nameProblem; nameBox.focus(); nameBox.select(); return; }
     if (authMode === 'up' && pw.length < 8) { err.textContent = 'Use a password of at least 8 characters.'; return; }
     if (authMode === 'up' && pw !== $('#au-pw2').value) { err.textContent = 'The passwords do not match.'; return; }
     err.textContent = 'Working…'; $('#au-go').disabled = true;

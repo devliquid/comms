@@ -52,6 +52,15 @@ enum Cmd {
         #[arg(long)]
         ice: Option<String>,
     },
+    /// Delete an account from a host (it can be running). Its sessions and space memberships go
+    /// with it; spaces it owns must be deleted or handed over first.
+    DeleteUser {
+        /// The account's name, e.g. bruce_85.
+        name: String,
+        /// The host's data folder (default: $COMMS_DATA or ./comms-data).
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
     /// Internal: installs a downloaded update (started by the app itself).
     #[command(hide = true)]
     ApplyUpdate {
@@ -112,6 +121,30 @@ fn main() {
             let _ = std::fs::create_dir_all(&h);
             if update::apply(&url, sha256_url.as_deref(), &target, wait_pid, &h).is_err() {
                 std::process::exit(1);
+            }
+        }
+        Some(Cmd::DeleteUser { name, data }) => {
+            let dir = data.or_else(|| env("COMMS_DATA").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("comms-data"));
+            let name = name.trim().to_lowercase();
+            let run = || -> Result<String, String> {
+                let db = db::open(&dir).map_err(|e| e.to_string())?;
+                let id: i64 = db
+                    .query_row("SELECT id FROM users WHERE name=?1", [&name], |r| r.get(0))
+                    .map_err(|_| format!("no account called {name} in {}", dir.display()))?;
+                let owned: i64 = db.query_row("SELECT COUNT(*) FROM spaces WHERE owner_id=?1", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if owned > 0 {
+                    return Err(format!("{name} owns {owned} space(s); delete them or hand them over first"));
+                }
+                db.execute("DELETE FROM conv_local WHERE user_id=?1", [id]).map_err(|e| e.to_string())?;
+                db.execute("DELETE FROM users WHERE id=?1", [id]).map_err(|e| e.to_string())?;
+                Ok(format!("deleted {name}"))
+            };
+            match run() {
+                Ok(m) => println!("{m}"),
+                Err(e) => {
+                    eprintln!("comms: {e}");
+                    std::process::exit(1);
+                }
             }
         }
         None => app::run(),

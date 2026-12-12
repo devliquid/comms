@@ -270,7 +270,7 @@ async fn register(State(s): S, Json(r): Json<RegisterReq>) -> R {
     }
     let name = r.name.trim().to_lowercase();
     if !valid_name(&name) {
-        return Err(bad("names are 2-32 letters, digits, dots, dashes or underscores"));
+        return Err(bad("the name (your sign-in name) must be 2-32 characters: letters a-z, digits, dots, dashes or underscores, with no spaces or @. Your display name can be anything."));
     }
     if r.auth_key.len() < 32 || r.identity_pub.is_empty() || r.key_backup.is_empty() {
         return Err(bad("incomplete sign-up"));
