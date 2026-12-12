@@ -40,7 +40,12 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
             last_read INTEGER NOT NULL, PRIMARY KEY(user_id, channel_id));
          CREATE TABLE IF NOT EXISTS mutes(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target TEXT NOT NULL, PRIMARY KEY(user_id, target));
          CREATE TABLE IF NOT EXISTS bans(space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
-            by_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY(space_id, user_id));",
+            by_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY(space_id, user_id));
+         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+            title TEXT NOT NULL, game TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '', starts INTEGER NOT NULL, minutes INTEGER NOT NULL DEFAULT 60,
+            max_going INTEGER NOT NULL DEFAULT 0, tz TEXT NOT NULL DEFAULT '', created_by INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS rsvps(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
+            answer TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(event_id, user_id));",
     )?;
     // Columns added after the first release (older databases get them here).
     add_column(&c, "messages", "reply_to", "INTEGER")?;
@@ -174,7 +179,36 @@ pub fn enrich(c: &Connection, list: &mut [Value]) {
                 .flatten();
             m["reply"] = r.unwrap_or(json!({"id": rid, "gone": true}));
         }
+        if let Some(ev) = event_json(c, id) {
+            m["event"] = ev;
+        }
     }
+}
+
+/// The event card of a message, with everyone's answers.
+pub fn event_json(c: &Connection, message: i64) -> Option<Value> {
+    let mut ev = c
+        .query_row(
+            "SELECT id, title, game, about, starts, minutes, max_going, tz, created_by FROM events WHERE message_id=?1",
+            [message],
+            |r| {
+                Ok(json!({"id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "game": r.get::<_, String>(2)?, "about": r.get::<_, String>(3)?,
+                          "starts": r.get::<_, i64>(4)?, "minutes": r.get::<_, i64>(5)?, "max": r.get::<_, i64>(6)?, "tz": r.get::<_, String>(7)?,
+                          "created_by": r.get::<_, i64>(8)?}))
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    let id = ev["id"].as_i64().unwrap_or(0);
+    let mut st = c.prepare("SELECT r.user_id, u.display, r.answer FROM rsvps r JOIN users u ON u.id=r.user_id WHERE r.event_id=?1 ORDER BY r.at").ok()?;
+    let rs: Vec<Value> = st
+        .query_map([id], |r| Ok(json!({"user_id": r.get::<_, i64>(0)?, "display": r.get::<_, String>(1)?, "answer": r.get::<_, String>(2)?})))
+        .ok()?
+        .flatten()
+        .collect();
+    ev["rsvps"] = json!(rs);
+    Some(ev)
 }
 
 pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {

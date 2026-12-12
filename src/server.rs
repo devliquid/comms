@@ -241,6 +241,8 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/messages/{id}/reactions", post(react))
         .route("/api/messages/{id}/pin", post(pin_message))
         .route("/api/search", get(search))
+        .route("/api/channels/{id}/events", post(create_event))
+        .route("/api/events/{id}/rsvp", post(rsvp))
         .route("/api/mutes/{target}", put(mute).delete(unmute))
         .route("/api/spaces/{id}/wiki", get(list_wiki))
         .route("/api/spaces/{id}/wiki/{slug}", put(save_wiki).delete(delete_wiki))
@@ -1101,6 +1103,95 @@ async fn unmute(State(s): S, h: HeaderMap, Path(target): Path<String>) -> R {
     s.db.lock().unwrap().execute("DELETE FROM mutes WHERE user_id=?1 AND target=?2", params![u.id, target]).map_err(dberr)?;
     s.push(&[u.id], &json!({"t": "mutes", "target": target, "muted": false}));
     Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct EventReq {
+    title: String,
+    #[serde(default)]
+    game: String,
+    #[serde(default)]
+    about: String,
+    /// Start time in milliseconds since 1970 (UTC); each person sees it in their own time zone.
+    starts: i64,
+    #[serde(default)]
+    minutes: Option<i64>,
+    /// How many people can say Going; 0 means no limit.
+    #[serde(default)]
+    max: i64,
+    /// The organiser's time zone name, shown next to their time.
+    #[serde(default)]
+    tz: String,
+}
+
+/// A message with an event card (game night, raid, meetup) that people answer Going, Maybe or Can't.
+async fn create_event(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<EventReq>) -> R {
+    let u = s.auth(&h)?;
+    let title = r.title.trim().chars().take(120).collect::<String>();
+    if title.is_empty() {
+        return Err(bad("give the event a name"));
+    }
+    if r.starts < 946684800000 || r.starts > 32503680000000 {
+        return Err(bad("that start time doesn't look right"));
+    }
+    let (msg, members) = {
+        let c = s.db.lock().unwrap();
+        let (space, kind) = db::channel_space(&c, id).ok_or_else(not_found)?;
+        db::role(&c, space, u.id).ok_or_else(not_found)?;
+        if kind != "text" {
+            return Err(bad("events go in text channels"));
+        }
+        c.execute("INSERT INTO messages(channel_id, author_id, body, files, created) VALUES(?1,?2,?3,'[]',?4)", params![id, u.id, format!("📅 {title}"), db::now()]).map_err(dberr)?;
+        let mid = c.last_insert_rowid();
+        c.execute(
+            "INSERT INTO events(message_id, title, game, about, starts, minutes, max_going, tz, created_by) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![mid, title, r.game.trim().chars().take(80).collect::<String>(), r.about.trim().chars().take(2000).collect::<String>(), r.starts,
+                    r.minutes.unwrap_or(60).clamp(0, 7 * 24 * 60), r.max.clamp(0, 1000), r.tz.chars().take(64).collect::<String>(), u.id],
+        )
+        .map_err(dberr)?;
+        let eid = c.last_insert_rowid();
+        c.execute("INSERT INTO rsvps(event_id, user_id, answer, at) VALUES(?1,?2,'going',?3)", params![eid, u.id, db::now()]).map_err(dberr)?;
+        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message", "message": msg}));
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct RsvpReq {
+    /// "going", "maybe", "no", or "" to take the answer back
+    answer: String,
+}
+
+async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<RsvpReq>) -> R {
+    let u = s.auth(&h)?;
+    if !["going", "maybe", "no", ""].contains(&r.answer.as_str()) {
+        return Err(bad("answer going, maybe or no"));
+    }
+    let (msg, members) = {
+        let c = s.db.lock().unwrap();
+        let (mid, max): (i64, i64) = c.query_row("SELECT message_id, max_going FROM events WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+        message_place(&c, mid, u.id)?;
+        if r.answer.is_empty() {
+            c.execute("DELETE FROM rsvps WHERE event_id=?1 AND user_id=?2", params![id, u.id]).map_err(dberr)?;
+        } else {
+            if r.answer == "going" && max > 0 {
+                let n: i64 = c.query_row("SELECT COUNT(*) FROM rsvps WHERE event_id=?1 AND answer='going' AND user_id<>?2", params![id, u.id], |r| r.get(0)).map_err(dberr)?;
+                if n >= max {
+                    return Err(bad("this event is full; answer Maybe to be next in line"));
+                }
+            }
+            c.execute(
+                "INSERT INTO rsvps(event_id, user_id, answer, at) VALUES(?1,?2,?3,?4) ON CONFLICT(event_id, user_id) DO UPDATE SET answer=excluded.answer, at=excluded.at",
+                params![id, u.id, r.answer, db::now()],
+            )
+            .map_err(dberr)?;
+        }
+        let space = db::channel_space(&c, c.query_row("SELECT channel_id FROM messages WHERE id=?1", [mid], |r| r.get::<_, i64>(0)).map_err(dberr)?).map(|x| x.0).unwrap_or(0);
+        (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    Ok(Json(msg))
 }
 
 // ---------- wiki ----------

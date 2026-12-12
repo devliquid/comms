@@ -449,7 +449,7 @@ function composer(id, placeholder) {
   const files = pending[id] || [];
   const rp = replying[id];
   return `<div class="composer" data-composer="${id}">${rp ? `<div class="replying">↩ Replying to <b>${esc(rp.author)}</b> <span class="faint">${esc(rp.text.slice(0, 80))}</span><button class="icon" data-act="cancel-reply" data-c="${id}" title="Cancel the reply">✕</button></div>` : ''}${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+    <div class="box">${id === 'main' && view.kind === 'space' ? '<button class="icon" data-act="new-event" title="Plan an event (game night, raid, meetup)">📅</button>' : ''}<button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
 const replying = {}; // composer id -> the message being replied to
@@ -502,7 +502,7 @@ function drawMessages(acc, list, opts) {
     if (!m.error) tools.push(`<button class="icon" data-act="react-pick" data-id="${mid}" title="Add a reaction">😀</button>`);
     if (!opts.thread && !m.error) tools.push(`<button class="icon" data-act="reply" data-id="${mid}" title="Reply">↩</button>`);
     if (!opts.e2e && !opts.thread && !m.thread_root) tools.push(`<button class="icon" data-act="thread" data-id="${mid}" title="Reply in a thread">💬</button>`);
-    if (mine && !m.error) tools.push(`<button class="icon" data-act="edit-msg" data-id="${mid}" title="Edit">✎</button>`);
+    if (mine && !m.error && !m.event) tools.push(`<button class="icon" data-act="edit-msg" data-id="${mid}" title="Edit">✎</button>`);
     if (mod && !opts.thread && !m.error) tools.push(`<button class="icon" data-act="pin" data-id="${mid}" title="${m.pinned_at ? 'Unpin' : 'Pin to the top'}">${m.pinned_at ? '📍' : '📌'}</button>`);
     if (mine || (!opts.e2e && mod)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
     tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
@@ -512,7 +512,7 @@ function drawMessages(acc, list, opts) {
     html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.author.display)}<div class="grow">
       ${reply}${follow ? '' : `<div class="head"><span class="author">${esc(m.author.display)}</span><span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
-        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
+        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
       ${reacts}
       ${m.replies ? `<div class="thread-chip" data-act="thread" data-id="${m.id}">💬 ${m.replies} ${m.replies === 1 ? 'reply' : 'replies'} <span class="faint">· ${fmtTime(m.last_reply)}</span></div>` : ''}
@@ -1065,6 +1065,89 @@ function mentionKey(e) {
   return false;
 }
 document.addEventListener('focusout', (e) => { if (Mention.open && e.target === Mention.ta) setTimeout(closeMention, 150); });
+
+// ---------- event cards ----------
+const RSVP = { going: ['✅', 'Going'], maybe: ['🤔', 'Maybe'], no: ['❌', "Can't"] };
+function myZone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } }
+function untilText(ms) {
+  const d = ms - Date.now(), a = Math.abs(d), m = Math.round(a / 60000), h = Math.round(a / 3600000), days = Math.round(a / 86400000);
+  const t = m < 60 ? `${m} min` : h < 48 ? `${h} h` : `${days} days`;
+  return d > 0 ? 'in ' + t : t + ' ago';
+}
+function eventCard(acc, m) {
+  const e = m.event, me = acc.state.user.id, mine = (e.rsvps.find((r) => r.user_id === me) || {}).answer || '';
+  const start = new Date(e.starts), end = new Date(e.starts + e.minutes * 60000), now = Date.now();
+  const state = now > +end ? 'over' : now >= e.starts ? 'live' : 'soon';
+  const going = e.rsvps.filter((r) => r.answer === 'going');
+  const when = start.toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const zone = myZone();
+  let theirs = '';
+  if (e.tz && e.tz !== zone) { try { theirs = `${start.toLocaleString([], { timeZone: e.tz, weekday: 'short', hour: '2-digit', minute: '2-digit' })} for the organiser (${e.tz.replace(/_/g, ' ')})`; } catch (x) {} }
+  const lists = Object.keys(RSVP).map((k) => { const who = e.rsvps.filter((r) => r.answer === k); return who.length ? `<div class="ev-who"><b>${RSVP[k][0]} ${RSVP[k][1]} (${who.length}${k === 'going' && e.max ? '/' + e.max : ''})</b> ${who.map((r) => esc(r.display)).join(', ')}</div>` : ''; }).join('');
+  return `<div class="event ${state}" data-eid="${e.id}">
+    <div class="ev-top"><span class="ev-cal"><b>${start.toLocaleString([], { month: 'short' })}</b>${start.getDate()}</span><div class="grow" style="min-width:0">
+      <div class="ev-title">${esc(e.title)}</div>${e.game ? `<div class="small dim">🎮 ${esc(e.game)}</div>` : ''}
+      <div class="ev-when">${state === 'live' ? '<span class="ev-live">● Happening now</span> · ' : ''}${esc(when)} <span class="faint">(${esc(untilText(e.starts))}${e.minutes ? ', ' + (e.minutes >= 60 ? (e.minutes / 60).toFixed(e.minutes % 60 ? 1 : 0) + ' h' : e.minutes + ' min') : ''})</span></div>
+      <div class="small faint">Shown in your time${zone ? ' (' + esc(zone.replace(/_/g, ' ')) + ')' : ''}${theirs ? ' · ' + esc(theirs) : ''}</div></div></div>
+    ${e.about ? `<div class="ev-about">${md(e.about)}</div>` : ''}
+    ${lists}
+    <div class="ev-acts">${Object.keys(RSVP).map((k) => `<button class="${mine === k ? 'on' : ''}" data-act="rsvp" data-eid="${e.id}" data-a="${k}" ${state === 'over' ? 'disabled' : ''}>${RSVP[k][0]} ${RSVP[k][1]}${k === 'going' ? ` <span class="faint">${going.length}${e.max ? '/' + e.max : ''}</span>` : ''}</button>`).join('')}<span class="grow"></span><button class="ghost" data-act="ev-ics" data-mid="${m.id}" title="Add it to your calendar">📆 Calendar</button></div>
+  </div>`;
+}
+async function rsvpClick(acc, eid, answer) {
+  const m = (acc.msgs.get(view.channelId) || []).find((x) => x.event && x.event.id === eid);
+  const cur = m && (m.event.rsvps.find((r) => r.user_id === acc.state.user.id) || {}).answer;
+  try { await acc.api('POST', `/api/events/${eid}/rsvp`, { answer: cur === answer ? '' : answer }); } catch (e) { toast(e.message, true); }
+}
+function icsFor(m) {
+  const e = m.event, d = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const t = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/[,;]/g, (c) => '\\' + c);
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//comms//events//EN', 'BEGIN:VEVENT', `UID:comms-${e.id}-${m.id}@${curAcc().host}`, `DTSTAMP:${d(Date.now())}`, `DTSTART:${d(e.starts)}`, `DTEND:${d(e.starts + Math.max(e.minutes, 15) * 60000)}`,
+    `SUMMARY:${t(e.title)}`, `DESCRIPTION:${t([e.game && 'Game: ' + e.game, e.about].filter(Boolean).join('\n'))}`, 'BEGIN:VALARM', 'TRIGGER:-PT15M', 'ACTION:DISPLAY', `DESCRIPTION:${t(e.title)}`, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+function downloadIcs(m) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([icsFor(m)], { type: 'text/calendar' }));
+  a.download = (m.event.title.replace(/[^\w\- ]+/g, '').trim() || 'event') + '.ics';
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function newEventDialog(acc) {
+  const d = new Date(Date.now() + 86400000); d.setHours(20, 0, 0, 0);
+  const local = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const m = modal(`<h3>📅 New event</h3>
+    <label>What</label><input id="ev-title" maxlength="120" placeholder="Raid night, board games, movie…">
+    <label>Game (optional)</label><input id="ev-game" maxlength="80" placeholder="Which game">
+    <div class="grid2"><div><label>When (your time)</label><input type="datetime-local" id="ev-when" value="${local}"></div>
+    <div><label>How long</label><select id="ev-len">${[[30, '30 minutes'], [60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours'], [480, 'All evening']].map(([v, l]) => `<option value="${v}" ${v === 120 ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <label>Places (0 means no limit)</label><input type="number" id="ev-max" min="0" max="1000" value="0">
+    <label>Details (optional)</label><textarea id="ev-about" rows="3" maxlength="2000" placeholder="Bring snacks. Meet in the Hangout voice channel."></textarea>
+    <p class="small dim">Everyone sees the time in their own time zone (yours is ${esc(myZone().replace(/_/g, ' ') || 'this device\'s')}).</p>
+    <div class="err" id="ev-err"></div><div class="actions"><button data-x="c">Cancel</button><button class="primary" id="ev-go">Post event</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  $('#ev-go').onclick = async () => {
+    const title = $('#ev-title').value.trim(), when = new Date($('#ev-when').value);
+    if (!title) { $('#ev-err').textContent = 'Give the event a name.'; return; }
+    if (isNaN(+when)) { $('#ev-err').textContent = 'Pick a date and time.'; return; }
+    try {
+      await acc.api('POST', `/api/channels/${view.channelId}/events`, { title, game: $('#ev-game').value, about: $('#ev-about').value, starts: +when, minutes: +$('#ev-len').value, max: +$('#ev-max').value || 0, tz: myZone() });
+      closeModal();
+    } catch (e) { $('#ev-err').textContent = e.message; }
+  };
+}
+// A reminder 10 minutes before events you said you are going to (while comms is open).
+const EvRemind = new Set(store.get('evReminded', []));
+setInterval(() => {
+  for (const acc of accounts) for (const list of acc.msgs?.values() || []) for (const m of list) {
+    const e = m.event; if (!e || EvRemind.has(e.id) || !acc.state) continue;
+    const left = e.starts - Date.now();
+    if (left > 0 && left <= 10 * 60000 && e.rsvps.some((r) => r.user_id === acc.state.user.id && r.answer === 'going')) {
+      EvRemind.add(e.id); store.set('evReminded', [...EvRemind].slice(-200));
+      notify(acc, '📅 ' + e.title + ' starts ' + untilText(e.starts), e.game || 'Starting soon'); sfx('mention', acc);
+    }
+  }
+}, 30000);
+// Keeps the "in 2 h" texts and "Happening now" fresh.
+setInterval(() => { if (document.querySelector('.event') && !document.querySelector('textarea.edit')) renderMessages(); }, 60000);
 
 // ---------- calls ----------
 const Voice = { call: null };
@@ -1818,6 +1901,9 @@ document.addEventListener('click', async (e) => {
     case 'edit-cancel': e.preventDefault(); view.editing = null; refreshMain(); break;
     case 'del-msg': if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); } break;
     case 'react': toggleReaction(acc, id, el.dataset.emoji); break;
+    case 'new-event': newEventDialog(acc); break;
+    case 'rsvp': rsvpClick(acc, +el.dataset.eid, el.dataset.a); break;
+    case 'ev-ics': { const m = findMsg(acc, el.dataset.mid); if (m && m.event) downloadIcs(m); break; }
     case 'v3d-load': View3D.load(el.closest('.model3d')); break;
     case 'v3d-big': View3D.big(el.closest('.model3d')); break;
     case 'react-pick': { const r = el.getBoundingClientRect(); emojiPicker(r.left - 200, r.bottom + 4, (emo) => toggleReaction(acc, id, emo)); break; }

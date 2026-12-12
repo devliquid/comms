@@ -184,6 +184,33 @@ try {
   await B.eval(`go({ kind: 'home', convId: '${conv}' }); return 1`);
   ok(await B.until(`const c = document.querySelector('#msgs .model3d'); const e = c && View3D.live.get(c.dataset.url); return e && e.viewer && e.viewer.triangles === 12`, 15000), 'an encrypted STL is decrypted and shown');
 
+  console.log('event cards');
+  await B.cmd('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+  await A.cmd('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.until(`return !!document.querySelector('[data-act=new-event]')`);
+  await A.eval(click('[data-act=new-event]'));
+  ok(await A.until(`return !!document.querySelector('#ev-title')`), 'the 📅 button opens the new event form');
+  await A.eval(`${set('#ev-title', 'Raid night')} ${set('#ev-game', 'Space Miners')} ${set('#ev-when', '2031-03-14T20:00')} ${set('#ev-max', '2')} ${set('#ev-about', 'Meet in Hangout')} ${click('#ev-go')} return 1`);
+  ok(await B.until(`return document.querySelector('.event .ev-title')?.textContent === 'Raid night'`), 'Bob sees the event card');
+  const ev = await A.eval(`return accounts[0].msgs.get(${ch}).find(m => m.event).event`);
+  ok(ev.starts === Date.UTC(2031, 2, 15, 0, 0) && ev.tz === 'America/New_York', 'the time is saved as 8 PM New York time (00:00 UTC)');
+  ok(await B.eval(`const t = document.querySelector('.event').textContent; return t.includes('Asia/Tokyo'.replace('_', ' ')) && /09:00|9:00/.test(t) && t.includes('organiser')`), 'Bob in Tokyo sees 9:00 his time, plus the organiser\'s time');
+  ok(await A.eval(`return document.querySelector('.event .ev-who')?.textContent.includes('Ann')`), 'the organiser is going');
+  await B.eval(`document.querySelector('[data-act=rsvp][data-a=going]').click(); return 1`);
+  ok(await A.until(`const w = document.querySelector('.event .ev-who'); return w && w.textContent.includes('(2/2)') && w.textContent.includes('Bob')`), 'Bob says Going and Ann sees 2/2');
+  const cat = await apiUser('cat');
+  await api(cat, 'POST', '/api/spaces/join', { code: sp.invite });
+  ok(await status(() => api(cat, 'POST', `/api/events/${ev.id}/rsvp`, { answer: 'going' })) === 400, 'a full event refuses a third Going');
+  await api(cat, 'POST', `/api/events/${ev.id}/rsvp`, { answer: 'maybe' });
+  ok(await A.until(`return [...document.querySelectorAll('.event .ev-who')].some(w => w.textContent.includes('Maybe (1)') && w.textContent.includes('Cat'))`), 'Cat says Maybe instead');
+  await B.eval(`document.querySelector('[data-act=rsvp][data-a=going]').click(); return 1`);
+  ok(await A.until(`return document.querySelector('.event .ev-who').textContent.includes('(1/2)')`), 'clicking Going again takes the answer back');
+  const ics = await A.eval(`return icsFor(accounts[0].msgs.get(${ch}).find(m => m.event))`);
+  ok(ics.includes('DTSTART:20310315T000000Z') && ics.includes('SUMMARY:Raid night') && ics.includes('BEGIN:VALARM'), 'the calendar file has the right time and a reminder');
+  ok(await status(() => api(cat, 'POST', `/api/channels/${ch}/events`, { title: '', starts: Date.now() })) === 400, 'an event needs a name');
+  await A.shot('event.png'); await B.shot('event-tokyo.png');
+
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
 } catch (e) {
   console.error(e); failed++;
