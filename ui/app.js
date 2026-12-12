@@ -35,7 +35,7 @@ function toast(text, bad, actions) {
     t.appendChild(row);
   }
   $('#toasts').appendChild(t);
-  setTimeout(() => t.remove(), actions ? 30000 : 5000);
+  setTimeout(() => t.remove(), actions ? 30000 : Math.max(5000, String(text).length * 70));
 }
 function hostUrl(host) {
   if (/^https?:\/\//i.test(host)) return host.replace(/\/+$/, '');
@@ -427,7 +427,7 @@ function renderMainInner() {
 function composer(id, placeholder) {
   const files = pending[id] || [];
   return `<div class="composer" data-composer="${id}">${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea><button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea><button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
 
@@ -679,7 +679,7 @@ async function send(cid) {
 
 function upload(acc, blob, name, el) {
   const max = acc.info.max_upload || 524288000;
-  if (blob.size > max) return Promise.reject(new Error(`${name} is larger than this host allows (${fmtSize(max)})`));
+  if (blob.size > max) return Promise.reject(new Error(`${name} is ${fmtSize(blob.size)}, but files on ${acc.host} can be up to ${fmtSize(max)}.${acc.info.upload_note ? ' ' + acc.info.upload_note : ''}`));
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', acc.url + '/api/files?name=' + encodeURIComponent(name));
@@ -1101,7 +1101,7 @@ function renderAuth(root) {
   const hostInput = $('#au-host');
   const probe = async () => {
     const h = hostInput.value.trim(); if (!h) return;
-    try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); $('#au-hostinfo').textContent = `✓ ${i.name} · comms ${i.version}${i.registration ? '' : ' · not taking new accounts'}`; return i; }
+    try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); $('#au-hostinfo').textContent = `✓ ${i.name} · comms ${i.version} · files up to ${fmtSize(i.max_upload || 524288000)}${i.registration ? '' : ' · not taking new accounts'}`; return i; }
     catch (e) { $('#au-hostinfo').textContent = '✗ No comms host answers there'; return null; }
   };
   hostInput.onchange = probe; if (hostInput.value) probe();

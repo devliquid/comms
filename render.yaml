@@ -20,8 +20,11 @@ services:
         value: "0"
       - key: COMMS_ICE
         value: '[{"urls":"stun:stun.cloudflare.com:3478"}]'
+      # Keeps the monthly bandwidth in check on this shared test server.
       - key: COMMS_MAX_UPLOAD_MB
-        value: "200"
+        value: "100"
+      - key: COMMS_UPLOAD_NOTE
+        value: "This server is for trying comms out. To send or download bigger files, run your own comms server: the Windows app can host one from Settings, Host a server."
     # COMMS_HOST defaults to Render's own address (RENDER_EXTERNAL_HOSTNAME); set it if you
     # add your own domain.
     disk:

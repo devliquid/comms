@@ -53,6 +53,7 @@ fn host_cfg(l: &Local) -> crate::server::Config {
         host: s.host_address.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| format!("{}:{port}", lan_ip().unwrap_or("127.0.0.1".into()))),
         name: s.host_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| "comms".into()),
         max_upload: 500 * 1_048_576,
+        upload_note: None,
         registration: true,
         stun_port: Some(3478),
         extra_ice: vec![],

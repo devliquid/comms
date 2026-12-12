@@ -42,6 +42,9 @@ enum Cmd {
         /// Largest upload in MB (default 500).
         #[arg(long)]
         max_upload_mb: Option<u64>,
+        /// A note shown next to the file size limit, e.g. "Run your own host for big files."
+        #[arg(long)]
+        upload_note: Option<String>,
         /// Do not let new people sign up.
         #[arg(long)]
         no_registration: bool,
@@ -89,7 +92,7 @@ pub fn home() -> PathBuf {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Some(Cmd::Serve { port, data, host, name, max_upload_mb, no_registration, stun_port, ice }) => {
+        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, stun_port, ice }) => {
             let port = port.or_else(|| env("PORT").and_then(|p| p.parse().ok())).unwrap_or(8740);
             let host = host
                 .or_else(|| env("COMMS_HOST"))
@@ -106,6 +109,7 @@ fn main() {
                 host: host.trim().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_lowercase(),
                 name: name.or_else(|| env("COMMS_NAME")).unwrap_or_else(|| "comms".into()),
                 max_upload: max_upload_mb.or_else(|| env("COMMS_MAX_UPLOAD_MB").and_then(|v| v.parse().ok())).unwrap_or(500) * 1_048_576,
+                upload_note: upload_note.or_else(|| env("COMMS_UPLOAD_NOTE")),
                 registration: !no_registration && env("COMMS_NO_REGISTRATION").is_none(),
                 stun_port: (stun != 0).then_some(stun),
                 extra_ice: ice.unwrap_or_default(),

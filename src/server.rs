@@ -33,6 +33,8 @@ pub struct Config {
     pub host: String,
     pub name: String,
     pub max_upload: u64,
+    /// Shown to people next to the file size limit, e.g. why it is small here.
+    pub upload_note: Option<String>,
     pub registration: bool,
     pub stun_port: Option<u16>,
     /// Extra ICE servers (JSON array of RTCIceServer), e.g. a TURN server.
@@ -247,7 +249,7 @@ pub async fn serve(cfg: Config) -> Result<(), String> {
 async fn info(State(s): S) -> Json<Value> {
     Json(json!({
         "app": "comms", "name": s.cfg.name, "host": s.cfg.host, "version": env!("CARGO_PKG_VERSION"),
-        "max_upload": s.cfg.max_upload, "registration": s.cfg.registration, "ice": ice_servers(&s.cfg),
+        "max_upload": s.cfg.max_upload, "upload_note": s.cfg.upload_note, "registration": s.cfg.registration, "ice": ice_servers(&s.cfg),
     }))
 }
 
@@ -1136,7 +1138,8 @@ async fn upload(State(s): S, h: HeaderMap, Query(q): Query<UploadQ>, body: Body)
         if size > s.cfg.max_upload {
             drop(f);
             let _ = tokio::fs::remove_file(&path).await;
-            return Err(ApiErr(StatusCode::PAYLOAD_TOO_LARGE, format!("files on this host can be up to {} MB", s.cfg.max_upload / 1_048_576)));
+            let note = s.cfg.upload_note.as_deref().map(|n| format!(". {n}")).unwrap_or_default();
+            return Err(ApiErr(StatusCode::PAYLOAD_TOO_LARGE, format!("files on this host can be up to {} MB{note}", s.cfg.max_upload / 1_048_576)));
         }
         f.write_all(&chunk).await.map_err(|e| ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
