@@ -211,6 +211,44 @@ try {
   ok(await status(() => api(cat, 'POST', `/api/channels/${ch}/events`, { title: '', starts: Date.now() })) === 400, 'an event needs a name');
   await A.shot('event.png'); await B.shot('event-tokyo.png');
 
+  console.log('watch together');
+  // a 12-second sound file stands in for a video (same player, easy to make here)
+  const wav = (() => { const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 8) * 3000), 44 + i * 2); return b; })();
+  files['movie night.wav'] = wav;
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.eval(`pending.main = [${asFile('movie night.wav')}]; await send('main'); return 1`);
+  const mid = await A.until(`return accounts[0].msgs.get(${ch}).find(m => m.files?.[0]?.name === 'movie night.wav')?.id`);
+  await A.eval(click('.ch[data-act=voice]'));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 1`);
+  await A.eval(click('[data-act=watch-start]'));
+  ok(await A.until(`return [...document.querySelectorAll('.watch-list button')].some(b => b.textContent.includes('movie night.wav'))`), 'the Watch together window lists the video posted in the channel');
+  await A.eval(`[...document.querySelectorAll('.watch-list button')].find(b => b.textContent.includes('movie night.wav')).click(); return 1`);
+  ok(await A.until(`return commsWatch.state && commsWatch.el && commsWatch.el.readyState >= 1 && !!document.querySelector('.watch-frame video')`), 'Ann starts it and the player appears above the call');
+  await B.eval(click('.ch[data-act=voice]'));
+  ok(await B.until(`return commsWatch.state?.src.name === 'movie night.wav' && commsWatch.el?.readyState >= 1`), 'Bob joins the call and gets the same video');
+  await A.until(`return Voice.call.users?.length === 2 && commsWatch.el.isConnected`);
+  await sleep(500);
+  await A.eval(`commsWatch.el.play(); return 1`);
+  ok(await B.until(`return !commsWatch.el.paused && commsWatch.el.currentTime > 0.3`), 'Ann presses play and Bob\'s player plays');
+  await sleep(1500);
+  const t = await Promise.all([A.eval(`return commsWatch.el.currentTime`), B.eval(`return commsWatch.el.currentTime`)]);
+  ok(Math.abs(t[0] - t[1]) < 0.8, `both are at the same moment (${t[0].toFixed(2)} s and ${t[1].toFixed(2)} s)`);
+  await B.eval(`commsWatch.el.pause(); commsWatch.el.currentTime = 8; return 1`);
+  ok(await A.until(`return commsWatch.el.paused && Math.abs(commsWatch.el.currentTime - 8) < 0.5`), 'Bob pauses and skips to 0:08; Ann follows');
+  await A.eval(`commsWatch.el.playbackRate = 1.5; return 1`);
+  ok(await B.until(`return commsWatch.el.playbackRate === 1.5`), 'speed changes are shared');
+  await B.eval(`leaveCall(); return 1`);
+  ok(await B.eval(`return !commsWatch.state && !document.querySelector('.watch-frame')`), 'leaving the call closes Bob\'s player');
+  await B.eval(click('.ch[data-act=voice]'));
+  ok(await B.until(`return commsWatch.state && commsWatch.el.readyState >= 1 && Math.abs(commsWatch.el.currentTime - 8) < 0.5 && commsWatch.el.paused`), 'coming back he lands paused at 0:08 again');
+  await A.eval(`watchSend({ src: { kind: 'own', name: 'holiday.mp4' }, playing: false, pos: 0, rate: 1 }); return 1`);
+  ok(await B.until(`return commsWatch.need && document.querySelector('.watch-over')?.textContent.includes('holiday.mp4')`), 'with "everyone uses their own copy", Bob is asked to pick his copy');
+  await B.shot('watch.png');
+  await A.eval(click('[data-act=watch-stop]'));
+  ok(await B.until(`return !commsWatch.state && !document.querySelector('.watch-frame')`), 'Stop for everyone ends it for Bob too');
+  ok(await B.until(`return !!document.querySelector('.stage .vtile')`), 'the call goes on as before');
+  for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
 } catch (e) {
   console.error(e); failed++;

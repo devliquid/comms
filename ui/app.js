@@ -249,6 +249,7 @@ function onEvent(acc, ev) {
       if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRoom(ev.users);
       renderSide(); renderStage();
       break;
+    case 'watch': onWatch(acc, ev); break;
     case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers); break;
     case 'rtc': if (Voice.call && Voice.call.acc === acc) Voice.call.onSignal(ev.from, ev.from_conn, ev.data); break;
     case 'ring': {
@@ -416,8 +417,8 @@ function renderMainInner() {
   if (!acc.state) { main.innerHTML = `<div class="empty"><h2>${acc.offline ? 'Cannot reach ' + esc(acc.host) : 'Loading…'}</h2><p class="dim">${esc(acc.error || '')}</p></div>`; return; }
   let h = '';
   if (view.stage && Voice.call) {
-    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic">Calls go straight between you (end-to-end encrypted)</span><button class="ghost" data-act="hide-stage">Back to chat</button></div><div class="stage"></div>${callBar()}`;
-    main.innerHTML = h; renderStage(); $('#right').innerHTML = ''; return;
+    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic">Calls go straight between you (end-to-end encrypted)</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}<div class="stage ${Watch.state ? 'small' : ''}"></div>${callBar()}`;
+    main.innerHTML = h; renderWatch(); renderStage(); $('#right').innerHTML = ''; return;
   }
   if (view.kind === 'home') {
     const c = acc.conv(view.convId);
@@ -1149,6 +1150,134 @@ setInterval(() => {
 // Keeps the "in 2 h" texts and "Happening now" fresh.
 setInterval(() => { if (document.querySelector('.event') && !document.querySelector('textarea.edit')) renderMessages(); }, 60000);
 
+// ---------- watch together ----------
+// One shared player per call: anyone can play, pause, seek or change speed and everyone follows.
+// The host stamps each change with its clock so late joiners land at the same spot.
+const Watch = { state: null, offset: 0, el: null, applying: 0, selfSeek: false, srcKey: '', own: null, need: false, blocked: false };
+window.commsWatch = Watch;
+const watchNow = () => Date.now() + Watch.offset;
+const watchTarget = (st) => st.pos + (st.playing ? ((watchNow() - st.at) / 1000) * st.rate : 0);
+function watchSend(state) { const c = Voice.call; if (c) c.acc.send({ t: 'watch', room: c.room, state }); }
+function watchEl() {
+  if (Watch.el) return Watch.el;
+  const el = document.createElement('video');
+  el.controls = true; el.playsInline = true; el.className = 'watch-video';
+  // Only real changes are sent: when the player already matches the shared state (because we just
+  // followed someone else), there is nothing to tell.
+  const changed = () => {
+    const st = Watch.state;
+    if (!st || !el.isConnected || el.readyState < 1) return;
+    const playing = !el.paused;
+    if (playing === st.playing && el.playbackRate === st.rate && Math.abs(el.currentTime - Math.min(watchTarget(st), (el.duration || Infinity) - 0.05)) < 0.6) return;
+    watchSend({ src: st.src, playing, pos: el.currentTime, rate: el.playbackRate });
+  };
+  el.addEventListener('play', changed);
+  el.addEventListener('pause', () => { if (!el.ended) changed(); });
+  el.addEventListener('ratechange', changed);
+  el.addEventListener('seeked', () => { if (Watch.selfSeek) { Watch.selfSeek = false; return; } changed(); });
+  Watch.el = el;
+  return el;
+}
+async function watchUrl(src) {
+  const c = Voice.call; if (!c) return null;
+  const acc = c.acc;
+  if (src.kind === 'url') return src.url;
+  if (src.kind === 'own') return Watch.own && Watch.own.name === src.name ? Watch.own.url : null;
+  if (src.kind === 'msg') {
+    if (c.room.startsWith('conv:')) {
+      const m = (acc.dmShown.get(c.room.slice(5)) || []).find((x) => String(x.id) === String(src.mid));
+      const f = m && m.files[src.i]; if (!f) return null;
+      return f.key ? decryptedBlob(f.url, f.key, f.iv, f.type) : f.url;
+    }
+    for (const list of acc.msgs.values()) { const m = list.find((x) => String(x.id) === String(src.mid)); if (m && m.files[src.i]) return m.files[src.i].url; }
+    try { const m = await acc.api('GET', '/api/messages/' + src.mid); return m.files?.[src.i]?.url || null; } catch (e) { return null; }
+  }
+  return null;
+}
+async function watchApply() {
+  const st = Watch.state; if (!st) return;
+  const el = watchEl();
+  const key = JSON.stringify(st.src);
+  if (Watch.srcKey !== key) {
+    Watch.srcKey = key;
+    const url = await watchUrl(st.src);
+    if (Watch.srcKey !== key) return;
+    Watch.need = !url;
+    if (!url) { el.removeAttribute('src'); el.load(); renderWatch(); return; }
+    Watch.applying = Date.now() + 800;
+    el.src = url;
+    await new Promise((r) => { if (el.readyState >= 1) r(); else { el.addEventListener('loadedmetadata', r, { once: true }); el.addEventListener('error', r, { once: true }); setTimeout(r, 8000); } });
+    renderWatch();
+  }
+  watchSync();
+}
+function watchSync() {
+  const st = Watch.state, el = Watch.el;
+  if (!st || !el || !el.getAttribute('src') || el.readyState < 1) return;
+  if (el.playbackRate !== st.rate) { Watch.applying = Date.now() + 400; el.playbackRate = st.rate; }
+  const target = Math.min(watchTarget(st), (el.duration || Infinity) - 0.05);
+  if (Math.abs(el.currentTime - target) > 0.7) { Watch.selfSeek = true; el.currentTime = Math.max(0, target); }
+  if (st.playing && el.paused && !el.ended) { Watch.applying = Date.now() + 400; el.play().then(() => { if (Watch.blocked) { Watch.blocked = false; renderWatch(); } }).catch(() => { if (!Watch.blocked) { Watch.blocked = true; renderWatch(); } }); }
+  if (!st.playing && !el.paused) { Watch.applying = Date.now() + 400; el.pause(); }
+}
+setInterval(watchSync, 2000);
+function onWatch(acc, ev) {
+  const c = Voice.call;
+  if (!c || c.acc !== acc || c.room !== ev.room) return;
+  Watch.offset = ev.now - Date.now();
+  const was = Watch.state;
+  Watch.state = ev.state;
+  if (!ev.state) { watchTeardown(); if (was) toast('Watch together ended'); }
+  else { if (!was && ev.state.by !== acc.state.user.display) toast(ev.state.by + ' started Watch together: ' + (ev.state.src.name || 'a video')); watchApply(); }
+  if (!view.stage && ev.state && !was) { view.stage = true; }
+  renderMain();
+}
+function watchTeardown() {
+  Watch.state = null; Watch.srcKey = ''; Watch.need = false; Watch.blocked = false;
+  if (Watch.el) { Watch.applying = Date.now() + 1000; Watch.el.pause(); Watch.el.removeAttribute('src'); Watch.el.load(); Watch.el.remove(); }
+}
+function renderWatch() {
+  const host = $('.watch-host'); if (!host) return;
+  const st = Watch.state; if (!st) { host.innerHTML = ''; return; }
+  const el = watchEl();
+  let bar = host.querySelector('.watch-bar');
+  if (!bar) { host.innerHTML = '<div class="watch-frame"></div><div class="watch-bar"></div>'; bar = host.querySelector('.watch-bar'); }
+  const frame = host.querySelector('.watch-frame');
+  if (el.parentNode !== frame) frame.appendChild(el);
+  frame.querySelector('.watch-over')?.remove();
+  if (Watch.need) frame.insertAdjacentHTML('beforeend', `<div class="watch-over">${st.src.kind === 'own' ? `<p>Everyone plays their own copy of <b>${esc(st.src.name)}</b>.</p><button class="primary" data-act="watch-own">Pick your copy</button>` : '<p>This video can\'t be opened here.</p>'}</div>`);
+  else if (Watch.blocked) frame.insertAdjacentHTML('beforeend', '<div class="watch-over"><button class="primary" data-act="watch-unblock">▶ Click to join the playback</button></div>');
+  bar.innerHTML = `<span class="grow">🎬 <b>${esc(st.src.name || 'Video')}</b> <span class="faint small">started by ${esc(st.by)} · everyone's player follows play, pause, seek and speed</span></span><button data-act="watch-start" title="Watch something else">Change</button><button class="off" data-act="watch-stop">Stop for everyone</button>`;
+}
+async function watchStartDialog() {
+  const c = Voice.call; if (!c) return;
+  const acc = c.acc;
+  // videos posted where this call is
+  const vids = [];
+  const isVid = (f) => /^(video|audio)\//.test(f.type || '') || /\.(mp4|webm|mkv|mov|m4v|mp3|ogg|wav|m4a)$/i.test(f.name || '');
+  const lists = c.room.startsWith('conv:') ? [acc.dmShown.get(c.room.slice(5)) || []] : [acc.msgs.get(+c.room.slice(3)) || [], ...(view.kind === 'space' && view.channelId ? [acc.msgs.get(view.channelId) || []] : [])];
+  for (const list of lists) for (const m of list) (m.files || []).forEach((f, i) => { if (isVid(f) && !vids.some((v) => v.mid === m.id && v.i === i)) vids.push({ mid: m.id, i, name: f.name, who: m.author.display }); });
+  vids.reverse();
+  const m = modal(`<h3>🎬 Watch together</h3><p class="small dim">Everyone in the call sees the same video at the same moment. Anyone can play, pause or skip and the others follow.</p>
+    ${vids.length ? `<label>A video from the chat</label><div class="watch-list">${vids.slice(0, 12).map((v, k) => `<button data-v="${k}">🎞 ${esc(v.name)} <span class="faint small">from ${esc(v.who)}</span></button>`).join('')}</div>` : ''}
+    <label>A link to a video file</label><div class="row"><input id="w-url" placeholder="https://example.com/movie.mp4" class="grow"><button id="w-url-go">Watch</button></div>
+    <label>A file everyone already has</label><div class="row"><span class="small dim grow">Each person picks their own copy (nothing is uploaded), and the players stay in step.</span><button id="w-own">Pick a file</button></div>
+    <input type="file" id="w-file" accept="video/*,audio/*,.mkv" hidden>
+    <div class="actions"><button data-x="c">Cancel</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  const start = (src) => { watchSend({ src, playing: false, pos: 0, rate: 1 }); closeModal(); view.stage = true; renderMain(); };
+  m.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => { const v = vids[+b.dataset.v]; start({ kind: 'msg', mid: v.mid, i: v.i, name: v.name }); }));
+  $('#w-url-go').onclick = () => { const u = $('#w-url').value.trim(); if (!/^https?:\/\//.test(u)) { toast('Use a link that starts with https://', true); return; } start({ kind: 'url', url: u, name: decodeURIComponent(u.split('/').pop().split('?')[0]) || 'Video' }); };
+  $('#w-own').onclick = () => $('#w-file').click();
+  $('#w-file').onchange = (e) => { const f = e.target.files[0]; if (!f) return; watchOwn(f); start({ kind: 'own', name: f.name }); };
+}
+function watchOwn(f) { if (Watch.own) URL.revokeObjectURL(Watch.own.url); Watch.own = { name: f.name, url: URL.createObjectURL(f) }; Watch.srcKey = ''; }
+function watchPickOwn() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'video/*,audio/*,.mkv';
+  i.onchange = () => { const f = i.files[0]; if (!f) return; if (Watch.state && f.name !== Watch.state.src.name && !confirm(`The others are watching "${Watch.state.src.name}". Use "${f.name}" anyway?`)) return; watchOwn(Object.defineProperty(f, 'name', { value: Watch.state ? Watch.state.src.name : f.name })); watchApply(); };
+  i.click();
+}
+
 // ---------- calls ----------
 const Voice = { call: null };
 async function joinCall(acc, room, label) {
@@ -1163,7 +1292,7 @@ async function joinCall(acc, room, label) {
   view.stage = true;
   render();
 }
-function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
+function leaveCall() { watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
 
 // ---------- push to talk ----------
 // The key works while comms is the active window everywhere; in the Windows app it also works
@@ -1365,7 +1494,7 @@ function callBar() {
   const c = Voice.call; if (!c) return '';
   const ptt = AudioPrefs.get().mode === 'ptt';
   return `<div class="callbar">${ptt ? `<button class="ptt ${c.pttDown ? 'on' : ''}" id="ptt-btn" title="Hold to talk, or hold ${esc(AudioPrefs.get().ptt.label)}">${c.pttDown ? '🎙 Talking' : '🎙 Hold to talk'} <span class="faint">${esc(AudioPrefs.get().ptt.label)}</span></button>` : ''}<button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
-    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
+    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="${Watch.state ? 'on' : ''}" data-act="watch-start" title="Watch a video together, in step">🎬 Watch together</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
 }
 
 // ---------- menus & modals ----------
@@ -1913,6 +2042,10 @@ document.addEventListener('click', async (e) => {
     case 'edit-cancel': e.preventDefault(); view.editing = null; refreshMain(); break;
     case 'del-msg': if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); } break;
     case 'react': toggleReaction(acc, id, el.dataset.emoji); break;
+    case 'watch-start': watchStartDialog(); break;
+    case 'watch-stop': watchSend(null); break;
+    case 'watch-own': watchPickOwn(); break;
+    case 'watch-unblock': Watch.blocked = false; watchSync(); renderWatch(); break;
     case 'new-event': newEventDialog(acc); break;
     case 'rsvp': rsvpClick(acc, +el.dataset.eid, el.dataset.a); break;
     case 'ev-ics': { const m = findMsg(acc, el.dataset.mid); if (m && m.event) downloadIcs(m); break; }

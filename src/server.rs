@@ -61,6 +61,8 @@ pub struct AppState {
     clients: Mutex<HashMap<i64, Vec<(u64, UnboundedSender<String>)>>>,
     /// room ("ch:<id>" or "conv:<id>") -> people in the call
     voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
+    /// room -> what the call is watching together (the shared player's state)
+    watch: Mutex<HashMap<String, Value>>,
     fails: Mutex<HashMap<String, (u32, i64)>>,
     next_conn: AtomicU64,
     http: reqwest::Client,
@@ -173,6 +175,8 @@ impl AppState {
                 }
             }
             v.retain(|_, l| !l.is_empty());
+            // The shared player ends with the call.
+            self.watch.lock().unwrap().retain(|room, _| v.contains_key(room));
         }
         for room in left {
             self.broadcast_room(&room);
@@ -210,6 +214,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         db: Mutex::new(conn),
         clients: Mutex::new(HashMap::new()),
         voice: Mutex::new(HashMap::new()),
+        watch: Mutex::new(HashMap::new()),
         fails: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
@@ -246,7 +251,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/channels/{id}/messages", get(list_messages).post(post_message))
         .route("/api/channels/{id}/read", post(read_channel))
         .route("/api/channels/{id}/pins", get(list_pins))
-        .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
+        .route("/api/messages/{id}", get(get_message).patch(edit_message).delete(delete_message))
         .route("/api/messages/{id}/reactions", post(react))
         .route("/api/messages/{id}/pin", post(pin_message))
         .route("/api/search", get(search))
@@ -953,6 +958,13 @@ fn message_place(c: &Connection, msg: i64, user: i64) -> Result<(i64, i64, Strin
     let (space, _) = db::channel_space(c, channel).ok_or_else(not_found)?;
     let role = db::role(c, space, user).ok_or_else(not_found)?;
     Ok((channel, space, role))
+}
+
+async fn get_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    message_place(&c, id, u.id)?;
+    Ok(Json(db::message_json(&c, id).ok_or_else(not_found)?))
 }
 
 #[derive(Deserialize)]
@@ -1724,6 +1736,9 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             });
             // The newcomer calls everyone already there.
             s.push_conn(user.id, conn, &json!({"t": "voice_joined", "room": room, "peers": others}));
+            if let Some(w) = s.watch.lock().unwrap().get(&room).cloned() {
+                s.push_conn(user.id, conn, &json!({"t": "watch", "room": room, "state": w, "now": db::now()}));
+            }
             s.broadcast_room(&room);
             if let Some(conv) = room.strip_prefix("conv:") {
                 if others.is_empty() {
@@ -1733,6 +1748,51 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             }
         }
         "voice_leave" => s.leave_voice(user.id, conn),
+        // Watch together: anyone in the call starts, pauses, seeks or stops the shared player.
+        // The host stamps the time so everyone can line up with the same clock.
+        "watch" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let (here, audience) = {
+                let voice = s.voice.lock().unwrap();
+                let list = voice.get(&room).cloned().unwrap_or_default();
+                (list.iter().any(|u| u.user_id == user.id && u.conn == conn), list)
+            };
+            if !here {
+                return;
+            }
+            let st = &v["state"];
+            let state = if st.is_null() {
+                None
+            } else {
+                let src = &st["src"];
+                let kind = src["kind"].as_str().unwrap_or("");
+                let ok = match kind {
+                    "url" => src["url"].as_str().map(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() < 2000).unwrap_or(false),
+                    "msg" => src["mid"].is_string() || src["mid"].is_i64(),
+                    "own" => true,
+                    _ => false,
+                };
+                if !ok {
+                    return;
+                }
+                let txt = |k: &str, n: usize| src[k].as_str().unwrap_or("").chars().take(n).collect::<String>();
+                Some(json!({
+                    "src": {"kind": kind, "url": txt("url", 2000), "mid": src["mid"], "i": src["i"].as_u64().unwrap_or(0), "name": txt("name", 200), "duration": src["duration"].as_f64().unwrap_or(0.0)},
+                    "playing": st["playing"].as_bool().unwrap_or(false),
+                    "pos": st["pos"].as_f64().unwrap_or(0.0).max(0.0),
+                    "rate": st["rate"].as_f64().unwrap_or(1.0).clamp(0.25, 4.0),
+                    "at": db::now(),
+                    "by": user.display,
+                }))
+            };
+            match &state {
+                Some(x) => s.watch.lock().unwrap().insert(room.clone(), x.clone()),
+                None => s.watch.lock().unwrap().remove(&room),
+            };
+            for u in audience {
+                s.push_conn(u.user_id, u.conn, &json!({"t": "watch", "room": room, "state": state, "now": db::now()}));
+            }
+        }
         "voice_state" => {
             let mut rooms = vec![];
             {
