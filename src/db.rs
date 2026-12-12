@@ -49,6 +49,8 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
     )?;
     // Columns added after the first release (older databases get them here).
     add_column(&c, "messages", "reply_to", "INTEGER")?;
+    // "" for the host's folder, "s3" for a bucket
+    add_column(&c, "files", "store", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "messages", "pinned_at", "INTEGER")?;
     add_column(&c, "messages", "pinned_by", "INTEGER")?;
     add_column(&c, "users", "status", "TEXT NOT NULL DEFAULT ''")?;

@@ -23,6 +23,9 @@ pub struct Settings {
     /// page saves (accounts, sign-in details, settings) per address, so a new port would start empty.
     #[serde(default)]
     pub app_port: Option<u16>,
+    /// Where the hosted server keeps files (a folder or a bucket).
+    #[serde(default)]
+    pub host_storage: crate::storage::Storage,
 }
 
 struct Local {
@@ -61,6 +64,7 @@ fn host_cfg(l: &Local) -> crate::server::Config {
         registration: true,
         stun_port: Some(3478),
         extra_ice: vec![],
+        storage: s.host_storage.clone(),
     }
 }
 
@@ -92,7 +96,10 @@ async fn info(State(l): State<Arc<Local>>) -> Json<Value> {
         "dictation": crate::dictate::available(), "global_ptt": cfg!(windows),
         "hosting": {"on": s.host_on, "port": s.host_port.unwrap_or(8740), "name": s.host_name, "address": s.host_address,
                     "running": running.as_ref().map(|r| r.0).unwrap_or(false), "url": running.map(|r| crate::server::host_url(&r.1)),
-                    "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip()},
+                    "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip(),
+                    "storage": {"files_dir": s.host_storage.files_dir, "s3_endpoint": s.host_storage.s3_endpoint, "s3_bucket": s.host_storage.s3_bucket,
+                                "s3_region": s.host_storage.s3_region, "s3_key": s.host_storage.s3_key, "s3_secret_set": s.host_storage.s3_secret.as_deref().map(|x| !x.is_empty()).unwrap_or(false),
+                                "s3_virtual_host": s.host_storage.s3_virtual_host, "s3_public_url": s.host_storage.s3_public_url}},
     }))
 }
 
@@ -111,6 +118,9 @@ async fn set_hosting(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<
         if let Some(a) = v["address"].as_str() {
             s.host_address = Some(a.trim().to_string());
         }
+        if v["storage"].is_object() {
+            s.host_storage = merge_storage(&s.host_storage, &v["storage"]);
+        }
         save(&l.home, &s);
     }
     if l.settings.lock().unwrap().host_on {
@@ -120,6 +130,48 @@ async fn set_hosting(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<
         stop_hosting(&l);
     }
     info(State(l)).await
+}
+
+/// New storage settings from the page; an empty secret keeps the saved one (the page never sees it).
+fn merge_storage(old: &crate::storage::Storage, v: &Value) -> crate::storage::Storage {
+    let f = |k: &str| v[k].as_str().map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    let secret = f("s3_secret").or_else(|| if v["s3_clear_secret"].as_bool().unwrap_or(false) { None } else { old.s3_secret.clone() });
+    crate::storage::Storage {
+        files_dir: f("files_dir"),
+        s3_endpoint: f("s3_endpoint"),
+        s3_bucket: f("s3_bucket"),
+        s3_region: f("s3_region"),
+        s3_key: f("s3_key"),
+        s3_secret: secret,
+        s3_virtual_host: v["s3_virtual_host"].as_bool().unwrap_or(false),
+        s3_public_url: f("s3_public_url"),
+    }
+}
+
+/// Tries storage settings before they are used: writes, reads and removes a small file.
+async fn check_storage(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<Value> {
+    let st = merge_storage(&l.settings.lock().unwrap().host_storage, &v);
+    if let Some(s3) = st.s3() {
+        return Json(match s3.check().await {
+            Ok(()) => json!({"ok": true, "text": "The bucket works: a test file was written, read back through a link and removed."}),
+            Err(e) => json!({"ok": false, "text": e}),
+        });
+    }
+    if st.s3_endpoint.is_some() || st.s3_bucket.is_some() {
+        return Json(json!({"ok": false, "text": "For a bucket, fill in the address, bucket name, access key and secret."}));
+    }
+    let dir = st.dir(&l.home.join("host"));
+    let r = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        let p = dir.join(".comms-check");
+        std::fs::write(&p, b"ok")?;
+        std::fs::read(&p)?;
+        std::fs::remove_file(&p)
+    })();
+    Json(match r {
+        Ok(()) => json!({"ok": true, "text": format!("Files will be kept in {}.", dir.display())}),
+        Err(e) => json!({"ok": false, "text": format!("Can't use {}: {e}", dir.display())}),
+    })
 }
 
 async fn check_update() -> Json<Value> {
@@ -350,6 +402,7 @@ pub fn run() {
         .route("/icon.svg", get(crate::ui::icon))
         .route("/local/info", get(info))
         .route("/local/hosting", post(set_hosting))
+        .route("/local/storage-check", post(check_storage))
         .route("/local/update", get(check_update).post(install_update))
         .route("/local/show", post(show))
         .route("/local/open", post(open_link))

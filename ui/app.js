@@ -1674,9 +1674,21 @@ async function settingsDialog(section = 'account') {
       <label>Name</label><input id="h-name" value="${esc(i.name || '')}" placeholder="comms">
       <label>Port</label><input id="h-port" type="number" value="${i.port}">
       <label>Address people use (leave empty for this computer's network address ${esc(i.lan_ip || '')})</label><input id="h-addr" value="${esc(i.address || '')}" placeholder="chat.example.com">
+      <details class="storage" ${i.storage.files_dir || i.storage.s3_bucket ? 'open' : ''}><summary>Where files are kept</summary>
+        <p class="small dim">By default uploads stay in comms' own folder on this computer. You can keep them in another folder (a NAS share or a bigger drive), or in an S3-compatible bucket (Amazon S3, Cloudflare R2, Backblaze B2, MinIO on a NAS). With a bucket, people download files straight from it, so this computer's internet connection isn't used for them.</p>
+        <label>Folder for files (optional)</label><input id="st-dir" value="${esc(i.storage.files_dir || '')}" placeholder="\\nas\comms or D:\comms-files">
+        <label>Bucket address (optional)</label><input id="st-end" value="${esc(i.storage.s3_endpoint || '')}" placeholder="https://<account>.r2.cloudflarestorage.com">
+        <div class="grid2"><div><label>Bucket name</label><input id="st-bucket" value="${esc(i.storage.s3_bucket || '')}"></div><div><label>Region</label><input id="st-region" value="${esc(i.storage.s3_region || '')}" placeholder="auto or us-east-1"></div>
+        <div><label>Access key</label><input id="st-key" value="${esc(i.storage.s3_key || '')}" autocomplete="off"></div><div><label>Secret ${i.storage.s3_secret_set ? '(saved; leave empty to keep it)' : ''}</label><input id="st-secret" type="password" autocomplete="new-password"></div></div>
+        <label>Public address of the files (optional, for a public bucket or a CDN)</label><input id="st-public" value="${esc(i.storage.s3_public_url || '')}" placeholder="https://files.example.com">
+        <label class="check"><input type="checkbox" id="st-vh" ${i.storage.s3_virtual_host ? 'checked' : ''}> Use bucket-name.address links (virtual-hosted style)</label>
+        <p class="small dim">For files in private conversations and 3D models the bucket must allow reading from other sites (a CORS rule allowing GET from any origin). Keys stay on this computer.</p>
+        <div class="row"><button id="st-check">Test storage</button><span id="st-res" class="small"></span></div></details>
       <div class="row" style="margin-top:12px"><button class="primary" id="h-save">Apply</button></div>
       <div id="h-status" style="margin-top:12px">${i.running ? `Running at <b class="mono">${esc(i.url)}</b> <button id="h-join">Sign in to it</button>` : i.error ? `<span style="color:var(--danger)">${esc(i.error)}</span>` : 'Not running.'}</div>`;
-    $('#h-save').onclick = async () => { await localPost('/local/hosting', { on: $('#h-on').checked, name: $('#h-name').value, port: +$('#h-port').value, address: $('#h-addr').value }); settingsDialog('host'); };
+    const storage = () => ({ files_dir: $('#st-dir').value, s3_endpoint: $('#st-end').value, s3_bucket: $('#st-bucket').value, s3_region: $('#st-region').value, s3_key: $('#st-key').value, s3_secret: $('#st-secret').value, s3_public_url: $('#st-public').value, s3_virtual_host: $('#st-vh').checked });
+    $('#st-check').onclick = async () => { $('#st-res').textContent = 'Testing…'; const r = await localPost('/local/storage-check', storage()); $('#st-res').textContent = r.text; $('#st-res').style.color = r.ok ? 'var(--ok)' : 'var(--danger)'; };
+    $('#h-save').onclick = async () => { await localPost('/local/hosting', { on: $('#h-on').checked, name: $('#h-name').value, port: +$('#h-port').value, address: $('#h-addr').value, storage: storage() }); settingsDialog('host'); };
     const j = $('#h-join'); if (j) j.onclick = () => { closeModal(); adding = true; authHost = i.url; render(); };
   } else if (section === 'update' && Android) {
     sec.innerHTML = `<p>comms ${esc(Android.version())} for Android</p><button id="u-check" class="primary">Check for updates</button><p class="small dim">Updates come from the comms releases page on GitHub, are checked against their checksum and installed by Android.</p>`;

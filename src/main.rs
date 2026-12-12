@@ -8,6 +8,7 @@ mod app;
 mod db;
 mod dictate;
 mod server;
+mod storage;
 mod stun;
 mod ui;
 mod update;
@@ -49,6 +50,10 @@ enum Cmd {
         /// Do not let new people sign up.
         #[arg(long)]
         no_registration: bool,
+        /// Keep uploaded files in this folder (a NAS share or another drive) instead of the data
+        /// folder. A bucket is set with COMMS_S3_* settings in the environment (see the README).
+        #[arg(long)]
+        files_dir: Option<String>,
         /// UDP port of the built-in STUN server (default 3478; 0 turns it off).
         #[arg(long)]
         stun_port: Option<u16>,
@@ -93,7 +98,7 @@ pub fn home() -> PathBuf {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, stun_port, ice }) => {
+        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, files_dir, stun_port, ice }) => {
             let port = port.or_else(|| env("PORT").and_then(|p| p.parse().ok())).unwrap_or(8740);
             let host = host
                 .or_else(|| env("COMMS_HOST"))
@@ -114,6 +119,7 @@ fn main() {
                 registration: !no_registration && env("COMMS_NO_REGISTRATION").is_none(),
                 stun_port: (stun != 0).then_some(stun),
                 extra_ice: ice.unwrap_or_default(),
+                storage: storage::Storage::from_env(files_dir),
             };
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             if let Err(e) = rt.block_on(server::serve(cfg)) {

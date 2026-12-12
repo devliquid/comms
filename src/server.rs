@@ -39,6 +39,8 @@ pub struct Config {
     pub stun_port: Option<u16>,
     /// Extra ICE servers (JSON array of RTCIceServer), e.g. a TURN server.
     pub extra_ice: Vec<Value>,
+    /// Where uploaded files go: the data folder, another folder, or a bucket.
+    pub storage: crate::storage::Storage,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -195,7 +197,14 @@ pub fn ice_servers(cfg: &Config) -> Vec<Value> {
 }
 
 pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
+    let files = cfg.storage.dir(&cfg.data_dir);
+    std::fs::create_dir_all(&files).map_err(|e| format!("could not create {}: {e}", files.display()))?;
     std::fs::create_dir_all(cfg.data_dir.join("files")).map_err(|e| format!("could not create {}: {e}", cfg.data_dir.display()))?;
+    if let Some(s3) = cfg.storage.s3() {
+        eprintln!("files go to the bucket \"{}\" at {}", s3.bucket, s3.endpoint);
+    } else if cfg.storage.files_dir.is_some() {
+        eprintln!("files go to {}", files.display());
+    }
     let conn = db::open(&cfg.data_dir).map_err(|e| e.to_string())?;
     let state = Arc::new(AppState {
         db: Mutex::new(conn),
@@ -278,7 +287,7 @@ pub async fn serve(cfg: Config) -> Result<(), String> {
 async fn info(State(s): S) -> Json<Value> {
     Json(json!({
         "app": "comms", "name": s.cfg.name, "host": s.cfg.host, "version": env!("CARGO_PKG_VERSION"),
-        "max_upload": s.cfg.max_upload, "upload_note": s.cfg.upload_note, "registration": s.cfg.registration, "ice": ice_servers(&s.cfg),
+        "max_upload": s.cfg.max_upload, "upload_note": s.cfg.upload_note, "storage": s.cfg.storage.describe(), "registration": s.cfg.registration, "ice": ice_servers(&s.cfg),
     }))
 }
 
@@ -1538,7 +1547,9 @@ async fn upload(State(s): S, h: HeaderMap, Query(q): Query<UploadQ>, body: Body)
     let name: String = q.name.chars().filter(|c| !"/\\:*?\"<>|".contains(*c) && !c.is_control()).take(120).collect();
     let name = if name.trim().is_empty() { "file".to_string() } else { name };
     let id = db::random_token(16);
-    let path = s.cfg.data_dir.join("files").join(&id);
+    // With a bucket the file waits in the data folder until it is sent on.
+    let s3 = s.cfg.storage.s3();
+    let path = if s3.is_some() { s.cfg.data_dir.join("files") } else { s.cfg.storage.dir(&s.cfg.data_dir) }.join(&id);
     let mut f = tokio::fs::File::create(&path).await.map_err(|e| ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let mut size: u64 = 0;
     let mut stream = body.into_data_stream();
@@ -1561,7 +1572,20 @@ async fn upload(State(s): S, h: HeaderMap, Query(q): Query<UploadQ>, body: Body)
         f.write_all(&chunk).await.map_err(|e| ApiErr(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
     f.flush().await.ok();
-    s.db.lock().unwrap().execute("INSERT INTO files(id, owner_id, name, size, created) VALUES(?1,?2,?3,?4,?5)", params![id, u.id, name, size as i64, db::now()]).map_err(dberr)?;
+    drop(f);
+    let mut store = "";
+    if let Some(s3) = &s3 {
+        let mime = mime_guess::from_path(&name).first_or_octet_stream().to_string();
+        match s3.put_file(&format!("comms/{id}"), &path, size, &mime).await {
+            Ok(()) => {
+                store = "s3";
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+            // The file still works from the host's own folder.
+            Err(e) => eprintln!("could not send {id} to the bucket, keeping it here: {e}"),
+        }
+    }
+    s.db.lock().unwrap().execute("INSERT INTO files(id, owner_id, name, size, created, store) VALUES(?1,?2,?3,?4,?5,?6)", params![id, u.id, name, size as i64, db::now(), store]).map_err(dberr)?;
     let url = format!("{}/files/{}/{}", host_url(&s.cfg.host), id, urlencode(&name));
     Ok(Json(json!({"id": id, "name": name, "size": size, "url": url, "path": format!("/files/{id}/{}", urlencode(&name))})))
 }
@@ -1576,10 +1600,21 @@ async fn download(State(s): S, Path((id, _name)): Path<(String, String)>, h: Hea
     if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(not_found());
     }
-    let (name, size): (String, i64) = s.db.lock().unwrap().query_row("SELECT name, size FROM files WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
-    let path = s.cfg.data_dir.join("files").join(&id);
-    let mut file = tokio::fs::File::open(&path).await.map_err(|_| not_found())?;
+    let (name, size, store): (String, i64, String) =
+        s.db.lock().unwrap().query_row("SELECT name, size, store FROM files WHERE id=?1", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
     let mime = mime_guess::from_path(&name).first_or_octet_stream().to_string();
+    if store == "s3" {
+        // Straight from the bucket, through a link that works for an hour.
+        let s3 = s.cfg.storage.s3().ok_or(ApiErr(StatusCode::GONE, "this file is in a bucket the host no longer uses".into()))?;
+        let link = s3.presign_get(&format!("comms/{id}"), 3600, db::now() / 1000, &[("response-content-type", mime.clone()), ("response-content-disposition", format!("inline; filename=\"{}\"", name.replace('"', "")))]);
+        return Ok(Response::builder().status(StatusCode::FOUND).header(header::LOCATION, link).header("Cache-Control", "private, max-age=3000").body(Body::empty()).unwrap());
+    }
+    // Files from before a folder change stay where they were.
+    let mut path = s.cfg.storage.dir(&s.cfg.data_dir).join(&id);
+    if !path.exists() {
+        path = s.cfg.data_dir.join("files").join(&id);
+    }
+    let mut file = tokio::fs::File::open(&path).await.map_err(|_| not_found())?;
     let size = size as u64;
     let range = h.get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(|r| r.strip_prefix("bytes=")).and_then(|r| {
         let (a, b) = r.split_once('-')?;
