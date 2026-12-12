@@ -17,8 +17,10 @@ const target = (lnk) => execFileSync('powershell', ['-NoProfile', '-Command', `$
 
 async function start(exe) {
   const p = spawn(exe, [], { stdio: 'ignore', env: { ...process.env, COMMS_HOME: home, COMMS_HEADLESS: '1', COMMS_APP_PORT: '', COMMS_SHORTCUT_DIR: places } });
-  for (let i = 0; i < 60 && !fs.existsSync(path.join(home, 'app.port')); i++) await sleep(250);
-  await sleep(1500);
+  // Shortcuts are made in the background: wait until comms has noted this program as their target.
+  const noted = () => { try { return (JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).shortcut_target || '').toLowerCase() === exe.toLowerCase(); } catch (e) { return false; } };
+  for (let i = 0; i < 80 && !noted(); i++) await sleep(250);
+  await sleep(300);
   p.kill();
   await sleep(500);
 }

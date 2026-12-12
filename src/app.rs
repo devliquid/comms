@@ -435,15 +435,19 @@ pub fn run() {
     }
     let url = format!("http://127.0.0.1:{port}/");
     {
-        let (made, target) = { let s = local.settings.lock().unwrap(); (s.shortcuts_made, s.shortcut_target.clone()) };
-        #[cfg(target_os = "linux")]
-        add_menu_entry(); // the icon the desktop shortcut uses
-        if let Some((m, t)) = crate::shortcut::ensure(made, target.as_deref()) {
-            let mut s = local.settings.lock().unwrap();
-            s.shortcuts_made = m;
-            s.shortcut_target = Some(t);
-            save(&home, &s);
-        }
+        // In the background: making a Windows shortcut takes a second, and the window shouldn't wait.
+        let (l, home) = (local.clone(), home.clone());
+        std::thread::spawn(move || {
+            let (made, target) = { let s = l.settings.lock().unwrap(); (s.shortcuts_made, s.shortcut_target.clone()) };
+            #[cfg(target_os = "linux")]
+            add_menu_entry(); // the icon the desktop shortcut uses
+            if let Some((m, t)) = crate::shortcut::ensure(made, target.as_deref()) {
+                let mut s = l.settings.lock().unwrap();
+                s.shortcuts_made = m;
+                s.shortcut_target = Some(t);
+                save(&home, &s);
+            }
+        });
     }
     if std::env::var_os("COMMS_HEADLESS").is_some() {
         eprintln!("comms app (headless) on {url}");

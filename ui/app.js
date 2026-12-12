@@ -87,9 +87,11 @@ const Android = window.CommsAndroid || null; // the Android app's bridge (notifi
 const canShareScreen = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
 // ---------- local app (desktop) ----------
-const Local = { app: false, info: null };
+const Local = { app: false, info: null, served: null };
 async function localInfo() {
   try { const r = await fetch('/local/info'); if (r.ok) { Local.info = await r.json(); Local.app = true; } } catch (e) {}
+  // In a browser on a host, the version is the host's own.
+  if (!Local.app && !Local.served) try { const r = await fetch('/api/info'); if (r.ok) Local.served = (await r.json()).version || null; } catch (e) {}
   return Local.info;
 }
 async function localPost(path, body) { const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); return r.json(); }
@@ -290,7 +292,9 @@ const Changes = { list: null, async load() { if (!this.list) { try { this.list =
 function appVersion() {
   try { if (Local.info && Local.info.version) return Local.info.version; } catch (e) {}
   try { if (Android) return Android.version(); } catch (e) {}
-  return Changes.list && Changes.list[0] ? Changes.list[0].version : '';
+  if (Local.served) return Local.served;
+  const dated = (Changes.list || []).find((c) => c.date);
+  return dated ? dated.version : '';
 }
 function showVersion() {
   const v = appVersion(); if (!v) return;
@@ -654,7 +658,9 @@ function renderRight() {
 function renderMembers() {
   const box = $('.members'); if (!box) return;
   const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
-  const on = sp.members.filter((m) => acc.online.has(m.id)), off = sp.members.filter((m) => !acc.online.has(m.id));
+  // you are always in your own list as online (with your status), even though the host doesn't send you your own presence
+  const me = acc.state?.user?.id, isOn = (m) => acc.online.has(m.id) || (m.id === me && !!acc.conn);
+  const on = sp.members.filter(isOn), off = sp.members.filter((m) => !isOn(m));
   const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div>${esc(m.display)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
   box.innerHTML = (isPhone() ? '<div class="row"><b class="grow">Members</b><button class="icon" data-act="close-members">✕</button></div>' : '') + `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
 }
@@ -1972,6 +1978,7 @@ async function settingsDialog(section = 'account') {
     Changes.load().then((list) => { sec.innerHTML = `<p>Everything each version of comms added or fixed, newest first.</p>${changesHtml(list, appVersion())}`; });
   } else if (section === 'about') {
     sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : Android ? Android.version() : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
+      <p><a href="https://github.com/devliquid/comms-releases/releases/latest/download/comms-manual.pdf" data-ext target="_blank" rel="noopener">📖 User manual (PDF)</a>: everything comms does, step by step, with pictures.</p>
       <p class="small dim">Hosts: ${accounts.map((a) => esc(a.host) + ' (' + esc(a.info.version || '?') + ')').join(', ')}</p>`;
   }
 }

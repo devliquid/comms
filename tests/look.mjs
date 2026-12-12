@@ -252,7 +252,8 @@ try {
   console.log("version and what's new");
   const ver = JSON.parse(fs.readFileSync(new URL('../ui/changes.json', import.meta.url), 'utf8'));
   const cargo = fs.readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8').match(/^version = "(.+)"/m)[1];
-  ok(ver[0].version === cargo, `the newest entry in the list of changes is this version (${cargo})`);
+  // The newest entry is this version, or the next one while it is being made (no date yet).
+  ok(ver[0].version === cargo || (!ver[0].date && ver[1].version === cargo), `the list of changes starts at this version (${cargo})`);
   ok(ver.every((v) => v.version && v.groups.length && v.groups.every((g) => g.title && g.items.length)), 'every version in the list has changes');
   ok(await A.until(`return document.querySelector('.rail .ver')?.textContent === 'v${cargo}'`), 'the version shows at the top of the app');
   ok(await A.eval(`return document.title.startsWith('comms ${cargo}')`), 'and in the window title');

@@ -2,3 +2,5 @@
 /dist
 comms-data/
 /target-*
+docs/manual/comms-manual.pdf
+docs/manual/.manual-print.html

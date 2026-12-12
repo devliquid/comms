@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.1.5",
+    "date": null,
+    "groups": [
+      {
+        "title": "Getting started",
+        "items": [
+          "The Windows program now has the comms icon, so it is easy to spot in Downloads and on the taskbar",
+          "The first start puts a comms shortcut on your desktop (and in the Start menu on Windows, the app menu on Linux); if you move comms, the shortcuts follow it, and a shortcut you delete stays deleted",
+          "A full user manual with pictures (PDF), linked from Settings → About and the download page"
+        ]
+      },
+      {
+        "title": "Fixes",
+        "items": [
+          "You no longer show as offline in your own member list"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.4",
     "date": "2026-12-12",
     "groups": [

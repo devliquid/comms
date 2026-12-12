@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>comms user manual</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 20mm; }
+  :root { --ink: #1b232c; --mute: #56636f; --line: #d9e0e7; --accent: #13a386; --soft: #eef7f4; --warn: #fff6e0; }
+  * { box-sizing: border-box; }
+  body { font: 10.5pt/1.55 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 30pt; margin: 0 0 6pt; letter-spacing: -.5pt; }
+  h2 { font-size: 19pt; margin: 0 0 10pt; padding-bottom: 6pt; border-bottom: 2.5pt solid var(--accent); break-before: page; }
+  h3 { font-size: 13pt; margin: 18pt 0 4pt; color: #0d6e5b; break-after: avoid; }
+  h4 { font-size: 11pt; margin: 12pt 0 2pt; break-after: avoid; }
+  p { margin: 0 0 7pt; }
+  ul, ol { margin: 0 0 8pt; padding-left: 18pt; }
+  li { margin: 2pt 0; }
+  b, strong { font-weight: 650; }
+  code, kbd { font-family: Consolas, "Cascadia Mono", monospace; font-size: 9.5pt; background: #f0f3f6; border: 1px solid var(--line); border-radius: 3pt; padding: 0 3pt; }
+  pre { font-family: Consolas, monospace; font-size: 9pt; background: #f4f6f8; border: 1px solid var(--line); border-radius: 5pt; padding: 7pt 9pt; white-space: pre-wrap; break-inside: avoid; }
+  figure { margin: 8pt 0 12pt; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #c5cdd5; border-radius: 5pt; display: block; }
+  figure.half img { width: 70%; margin: 0 auto; }
+  figure.phones { display: flex; gap: 10pt; justify-content: center; }
+  figure.phones div { width: 30%; text-align: center; }
+  figure.phones img { width: 100%; }
+  figcaption { font-size: 9pt; color: var(--mute); margin-top: 4pt; text-align: center; }
+  .tip, .note, .warn { border-radius: 6pt; padding: 7pt 10pt 7pt 10pt; margin: 6pt 0 10pt; break-inside: avoid; }
+  .tip { background: var(--soft); border-left: 3pt solid var(--accent); }
+  .note { background: #eef3fb; border-left: 3pt solid #4b7bd0; }
+  .warn { background: var(--warn); border-left: 3pt solid #d39a19; }
+  .tip b:first-child, .note b:first-child, .warn b:first-child { margin-right: 3pt; }
+  table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 9.8pt; break-inside: avoid; }
+  th, td { text-align: left; vertical-align: top; padding: 4pt 6pt; border-bottom: 1px solid var(--line); }
+  th { background: #f4f7f9; font-weight: 650; }
+  .steps { counter-reset: s; list-style: none; padding-left: 0; }
+  .steps > li { counter-increment: s; position: relative; padding-left: 22pt; margin: 4pt 0; }
+  .steps > li::before { content: counter(s); position: absolute; left: 0; top: 1pt; width: 15pt; height: 15pt; border-radius: 50%; background: var(--accent); color: #fff; font-size: 8.5pt; font-weight: 700; display: grid; place-items: center; }
+  /* numbered markers over a picture */
+  .callouts { position: relative; }
+  .callouts .n { position: absolute; width: 17pt; height: 17pt; margin: -8.5pt 0 0 -8.5pt; border-radius: 50%; background: #ff4d6d; color: #fff; font-weight: 800; font-size: 9pt; display: grid; place-items: center; border: 1.5pt solid #fff; box-shadow: 0 1pt 3pt rgba(0,0,0,.4); }
+  .legend { columns: 2; column-gap: 30pt; padding-left: 20pt; }
+  .legend li { break-inside: avoid; }
+  /* cover and contents */
+  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; }
+  .cover .logo { width: 70pt; height: 70pt; margin-bottom: 16pt; }
+  .cover .sub { font-size: 15pt; color: var(--mute); margin-bottom: 24pt; }
+  .cover .ver { display: inline-block; font-size: 11pt; color: #fff; background: var(--accent); border-radius: 20pt; padding: 3pt 12pt; }
+  .cover figure { margin-top: 28pt; }
+  .toc { break-before: page; }
+  .toc h2 { break-before: avoid; }
+  .toc ol { columns: 2; column-gap: 20pt; padding-left: 16pt; }
+  .toc li { margin: 3pt 0; }
+  .toc a { color: var(--ink); text-decoration: none; }
+  .toc li ul { list-style: none; padding-left: 0; margin: 1pt 0 4pt; font-size: 9pt; color: var(--mute); }
+  a { color: #0d6e5b; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12pt; }
+  .two figure { margin: 0; }
+  .kbd-table td:first-child { width: 34%; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <svg class="logo" viewBox="0 0 64 64"><path d="M18 6h28a14 14 0 0 1 14 14v12a14 14 0 0 1-14 14H30L14 58V45.4A14 14 0 0 1 4 32V20A14 14 0 0 1 18 6z" fill="#1db99a"/><rect x="18" y="19" width="7" height="14" rx="3" fill="#fff"/><rect x="29" y="15" width="7" height="22" rx="3" fill="#fff"/><rect x="40" y="19" width="7" height="14" rx="3" fill="#fff"/></svg>
+  <h1>comms user manual</h1>
+  <div class="sub">Chat, voice calls, screen sharing and game nights with your people. Everything explained, step by step.</div>
+  <div><span class="ver">For comms {{VERSION}}</span></div>
+  <figure><img src="img/channel.png" alt="comms with a space open"></figure>
+</section>
+
+<section class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#welcome">Welcome to comms</a></li>
+    <li><a href="#install">Getting comms</a><ul><li>Windows, Linux, Android · desktop shortcut · updates</li></ul></li>
+    <li><a href="#account">Your account</a><ul><li>Hosts · creating an account · signing in · several hosts</li></ul></li>
+    <li><a href="#tour">A tour of the screen</a></li>
+    <li><a href="#spaces">Spaces and channels</a><ul><li>Create or join · invite · channels inside channels · roles</li></ul></li>
+    <li><a href="#messages">Messages</a><ul><li>Pictures and files · reactions · replies · editing · threads · mentions · pins · search · voice typing</li></ul></li>
+    <li><a href="#private">Private conversations</a><ul><li>End-to-end encryption · safety numbers</li></ul></li>
+    <li><a href="#calls">Voice calls, camera and screen sharing</a></li>
+    <li><a href="#watch">Watch together</a></li>
+    <li><a href="#events">Event cards</a></li>
+    <li><a href="#models">3D models</a></li>
+    <li><a href="#wiki">The wiki</a></li>
+    <li><a href="#servers">Game servers</a></li>
+    <li><a href="#status">Your status, sounds and alerts</a></li>
+    <li><a href="#settings">Settings, page by page</a></li>
+    <li><a href="#moderation">Running a space: moderation</a></li>
+    <li><a href="#hosting">Hosting your own server</a></li>
+    <li><a href="#phone">comms on a phone</a></li>
+    <li><a href="#trouble">Questions and problems</a></li>
+  </ol>
+</section>
+
+<!-- 1 -->
+<section id="welcome">
+  <h2>1. Welcome to comms</h2>
+  <p>comms is a free program for talking with friends, family, a club or a gaming group. You can write messages, share pictures and files, talk in voice calls, turn on your camera, share your screen, plan game nights and watch videos together. It works on <b>Windows</b>, <b>Linux</b> and <b>Android</b> phones.</p>
+  <h3>The words used in this manual</h3>
+  <table>
+    <tr><th>Word</th><th>What it means</th></tr>
+    <tr><td><b>Host</b> (or server)</td><td>The computer that keeps your account and your group's messages. Someone runs it for the group: a friend, you (comms can host from its Settings), or a rented server. A host has an address, such as <code>game-night.local</code> or <code>chat.example.com</code>.</td></tr>
+    <tr><td><b>Account</b></td><td>Your name and password on a host. Your full address is <code>name@host</code>, for example <code>ann@game-night.local</code>.</td></tr>
+    <tr><td><b>Space</b></td><td>A place for one group, with its own channels, members and wiki. You can be in many spaces.</td></tr>
+    <tr><td><b>Channel</b></td><td>A room inside a space. A <b>text channel</b> (#) is for messages; a <b>voice channel</b> (🔊) is for calls. Channels can sit inside other channels.</td></tr>
+    <tr><td><b>Private conversation</b></td><td>A chat with one person or a small group outside any space. It is end-to-end encrypted: only the people in it can read it.</td></tr>
+    <tr><td><b>Thread</b></td><td>A side conversation hanging off one message, so the main channel stays tidy.</td></tr>
+  </table>
+  <h3>What makes comms different</h3>
+  <ul>
+    <li><b>Free, with no paid tiers.</b> Every feature, including 4K screen sharing and big file uploads, is for everyone.</li>
+    <li><b>Private.</b> No ads, no tracking, no data collection. Private conversations and calls are encrypted.</li>
+    <li><b>Yours.</b> Anyone can run a host, and people on different hosts can still talk to each other.</li>
+    <li><b>Light.</b> One small program. On Windows it uses the web view that is already part of Windows.</li>
+  </ul>
+</section>
+
+<!-- 2 -->
+<section id="install">
+  <h2>2. Getting comms</h2>
+  <p>Download comms from the <b>Free Apps</b> page or from <b>github.com/devliquid/comms-releases</b> (the newest version is always at the top).</p>
+  <h3>Windows</h3>
+  <ol class="steps">
+    <li>Download <b>comms-windows-x64.exe</b>. It is the whole program: there is nothing to install.</li>
+    <li>Double-click it. If Windows shows "Windows protected your PC", click <b>More info</b>, then <b>Run anyway</b>. (It appears because comms is free software without a paid certificate.)</li>
+    <li>On the first start comms puts a <b>comms shortcut on your desktop</b> and in the <b>Start menu</b>, with the comms icon. From then on, open comms from either one.</li>
+  </ol>
+  <div class="tip"><b>Tip:</b> Put the program file somewhere it can stay, such as a <code>Programs</code> or <code>Apps</code> folder, before you start it. If you move it later, the shortcuts follow it the next time you start comms from its new place. If you delete the desktop shortcut, comms won't put it back.</div>
+  <p>comms needs Windows 10 or 11 (64-bit). The window uses Microsoft Edge WebView2, which is already part of Windows.</p>
+  <h3>Linux</h3>
+  <ol class="steps">
+    <li>Download <b>comms-x86_64.AppImage</b> (or <b>comms-aarch64.AppImage</b> for ARM computers such as a Raspberry Pi).</li>
+    <li>Make it runnable: right-click it, open <b>Properties → Permissions</b> and tick <b>Allow executing file as program</b>, or run <code>chmod +x comms-*.AppImage</code>.</li>
+    <li>Double-click it. comms adds itself to your <b>app menu</b> and puts a <b>comms shortcut on your desktop</b>.</li>
+  </ol>
+  <p>The comms window is an installed Chromium, Chrome, Edge or Brave browser in app mode, with its own private profile. If none of those is installed, comms uses Firefox or your default browser.</p>
+  <h3>Android</h3>
+  <ol class="steps">
+    <li>On your phone, download <b>comms-android.apk</b> (on a computer, the Free Apps page shows a QR code to scan).</li>
+    <li>Open it. Android asks to allow installing from your browser or files app: allow it, then tap <b>Install</b>.</li>
+    <li>Open comms from your home screen or app drawer.</li>
+  </ol>
+  <h3>Updates</h3>
+  <p>comms keeps itself up to date. When a new version is out, a note appears at the bottom right: click <b>Update</b>, then <b>Install and restart</b>. You can also check any time in <b>Settings → Updates</b>. Every update is checked against its checksum before it is installed; if anything goes wrong, the old version is put back.</p>
+  <p>After an update, comms tells you once which version you now have, with a button to see <b>what's new</b>. The version number is always shown at the top left of the window (for example <b>v{{VERSION}}</b>); click it to see what every version added.</p>
+  <figure><img src="img/settings-update.png"><figcaption>Settings → Updates shows your version and checks for a newer one.</figcaption></figure>
+</section>
+
+<!-- 3 -->
+<section id="account">
+  <h2>3. Your account</h2>
+  <p>Your account lives on a <b>host</b>. Ask the person who runs your group's host for its address. If your group doesn't have a host yet, one person can run one from <b>Settings → Host a server</b> (see chapter 17).</p>
+  <h3>Creating an account</h3>
+  <figure class="half"><img src="img/signup.png"><figcaption>The Create account form.</figcaption></figure>
+  <ol class="steps">
+    <li>Start comms and click <b>Create account</b>.</li>
+    <li><b>Host:</b> type the host's address. Under the box comms shows the host's name, its version and how big files can be (✓). If it shows an error, check the address.</li>
+    <li><b>Name:</b> your sign-in name, 2–32 characters: letters a–z, digits and <code>. - _</code>, with no spaces. People will write it as <code>name@host</code>.</li>
+    <li><b>Display name:</b> what people see. It can be anything, with spaces, capitals and emoji.</li>
+    <li><b>Password</b>, twice. Choose a long one.</li>
+    <li>Tick <b>Remember password on this device</b> only on your own computer or phone.</li>
+    <li>Click <b>Create account</b>.</li>
+  </ol>
+  <div class="warn"><b>Important:</b> your password also unlocks your encryption key, which opens your private conversations. If you forget it, nobody can recover your old private messages, not even the person who runs the host. Write it down somewhere safe.</div>
+  <h3>Signing in</h3>
+  <p>Click <b>Sign in</b>, type the host, your name and your password. comms remembers the host and your name for next time (and your password if you ticked the box).</p>
+  <h3>Several hosts at once</h3>
+  <p>You can be signed in to more than one host, for example your family's and your gaming group's. Open <b>Settings → Account</b> and click <b>Sign in to another host</b>. The spaces of every host appear together in the left bar, with the host's name above them. The ⇄ button at the bottom left switches between accounts.</p>
+  <h3>Changing your name or password</h3>
+  <p><b>Settings → Account</b> has your display name, a <b>Change password</b> button, <b>Sign out</b>, and your <b>encryption key</b>: a row of numbers people can compare with you to be sure it's really you (see chapter 7).</p>
+  <figure><img src="img/settings-account.png"><figcaption>Settings → Account.</figcaption></figure>
+</section>
+
+<!-- 4 -->
+<section id="tour">
+  <h2>4. A tour of the screen</h2>
+  <figure class="callouts">
+    <img src="img/channel.png">
+    <span class="n" style="left:5.6%;top:1.8%">1</span>
+    <span class="n" style="left:5.6%;top:6.5%">2</span>
+    <span class="n" style="left:5.6%;top:15%">3</span>
+    <span class="n" style="left:17%;top:3.2%">4</span>
+    <span class="n" style="left:25.5%;top:9.2%">5</span>
+    <span class="n" style="left:24%;top:18.7%">6</span>
+    <span class="n" style="left:32.5%;top:3.2%">7</span>
+    <span class="n" style="left:77%;top:8.6%">8</span>
+    <span class="n" style="left:74%;top:30%">9</span>
+    <span class="n" style="left:56%;top:95%">10</span>
+    <span class="n" style="left:97%;top:3.6%">11</span>
+    <span class="n" style="left:9.5%;top:90.5%">12</span>
+    <span class="n" style="left:5.6%;top:88.5%">13</span>
+    <span class="n" style="left:5.6%;top:95.5%">14</span>
+  </figure>
+  <ol class="legend">
+    <li><b>Version.</b> Click it to see what's new in each version.</li>
+    <li><b>Private conversations</b> (✉). A number shows unread ones.</li>
+    <li><b>Your spaces</b>, one tile each, and <b>＋</b> to create or join one. A dot or number means unread messages or mentions.</li>
+    <li><b>Space name.</b> Click ▾ for the space menu: invite people, new channel, mark all as read, rename, leave.</li>
+    <li><b>Channels, Wiki, Servers</b> tabs.</li>
+    <li><b>Channel list.</b> # text channels, 🔊 voice channels, ▼ to fold groups. Bold means unread.</li>
+    <li><b>The channel you are in</b>, and its topic.</li>
+    <li><b>Channel tools:</b> 📌 pins, 🔍 search, 🔔 mute, 👥 show or hide the member list.</li>
+    <li><b>Messages.</b> Point at one for its tools (chapter 6).</li>
+    <li><b>Message box:</b> 📅 event, 📎 files, the text, 🎤 voice typing, ➤ send.</li>
+    <li><b>Members</b>, online first, with their status and role (owner, admin, moderator).</li>
+    <li><b>You.</b> Click your picture to set your status. 🎤 and 🎧 mute your microphone and sound.</li>
+    <li><b>Switch account</b> (when signed in to several hosts) and add one.</li>
+    <li><b>Settings.</b></li>
+  </ol>
+  <h3>Moving around</h3>
+  <ul>
+    <li>Click a space tile, then a channel. comms remembers where you were in each space.</li>
+    <li>Scroll up to load older messages. When you jump to an old message (from search or a reply), a <b>Jump to newest</b> button brings you back.</li>
+    <li>Right-click a channel or conversation to <b>mute</b> it.</li>
+  </ul>
+</section>
+
+<!-- 5 -->
+<section id="spaces">
+  <h2>5. Spaces and channels</h2>
+  <h3>Creating or joining a space</h3>
+  <figure class="half"><img src="img/new-space.png"><figcaption>Click ＋ in the left bar to create a space or join one with an invite code.</figcaption></figure>
+  <ol class="steps">
+    <li>Click <b>＋</b> in the left bar.</li>
+    <li>To <b>create</b> one: type a name and click <b>Create</b>. You become its <b>owner</b>. It starts with a <code>lobby</code> text channel and a <code>Hangout</code> voice channel.</li>
+    <li>To <b>join</b> one: paste the invite code someone gave you and click <b>Join</b>.</li>
+  </ol>
+  <h3>Inviting people</h3>
+  <p>Open the space menu (▾ next to the space name) and choose <b>✉ Invite people</b>. (The same menu has <b>New channel</b>, <b>Mark all as read</b>, <b>Rename space</b>, <b>Banned people</b>, <b>Delete space</b> and <b>Leave space</b>, depending on your role.) Copy the code and send it to your friends. <b>Make a new code</b> stops the old one from working, which is handy if a code got shared too widely.</p>
+  <div class="two">
+    <figure><img src="img/space-menu.png"><figcaption>The space menu.</figcaption></figure>
+    <figure><img src="img/invite.png"><figcaption>The invite code.</figcaption></figure>
+  </div>
+  <h3>Channels</h3>
+  <p>Owners and admins see <b>＋ New channel</b> at the bottom of the list, and ＋ and ⚙ buttons when they point at a channel.</p>
+  <figure class="half"><img src="img/new-channel.png"><figcaption>Making a new channel.</figcaption></figure>
+  <ul>
+    <li><b>Text channel</b> (#): for messages, files, events and threads.</li>
+    <li><b>Voice channel</b> (🔊): click it to join the call. Everyone in it is listed under it.</li>
+    <li><b>Category</b>: a heading that groups channels, such as TALK or GAMES. Click it to fold it.</li>
+    <li><b>Channels inside channels</b>: point at a channel and click <b>＋</b> to add one inside it, up to 6 levels deep. A ▼ folds them away.</li>
+    <li><b>⚙ Edit</b>: rename a channel, give it a topic (shown at the top), move it, or delete it.</li>
+  </ul>
+  <h3>Roles</h3>
+  <table>
+    <tr><th>Role</th><th>What they can do</th></tr>
+    <tr><td><b>Owner</b></td><td>Everything, including naming admins and deleting the space. There is one owner: the person who made the space.</td></tr>
+    <tr><td><b>Admin</b></td><td>Make, change and delete channels, wiki pages and game servers; name moderators; run game server commands; everything a moderator can do.</td></tr>
+    <tr><td><b>Moderator</b></td><td>Remove anyone's messages, pin messages, and kick or ban members.</td></tr>
+    <tr><td><b>Member</b></td><td>Read and write in channels, join calls, answer events, react.</td></tr>
+  </table>
+  <p>To change someone's role, click them in the member list (see chapter 16).</p>
+</section>
+
+<!-- 6 -->
+<section id="messages">
+  <h2>6. Messages</h2>
+  <p>Type in the message box and press <kbd>Enter</kbd> to send. <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Messages can use simple formatting: <code>**bold**</code>, <code>*italic*</code>, <code>~~crossed out~~</code>, <code>`code`</code> and <code>```</code> blocks of code. Links are clickable, and <code>[text](https://…)</code> makes a link with your own words.</p>
+  <h3>Pictures, videos and files</h3>
+  <p>Click <b>📎</b>, drag files onto the window, or paste a picture. Pictures and videos show in the chat; videos can be played and skipped through. Other files show with their name and size and a download button. The host decides how big files can be (often 100 or 500 MB); the sign-in box shows the limit.</p>
+  <h3>The message tools</h3>
+  <p>Point at a message to see its tools:</p>
+  <figure><img src="img/message-tools.png"><figcaption>From left: react, reply, start a thread, pin, delete, and more. Your own messages also have ✎ edit.</figcaption></figure>
+  <h4>Reactions</h4>
+  <p>Click 😀 to pick an emoji. It appears under the message with a count; click a reaction to add yours, click it again to take it back. Point at a reaction to see who gave it.</p>
+  <figure class="half"><img src="img/emoji.png"><figcaption>The emoji picker.</figcaption></figure>
+  <h4>Replies</h4>
+  <p>Click ↩ <b>Reply</b>. A bar above the message box shows what you are answering; your message shows a small quote of it, and anyone can click the quote to jump to the original. Press <kbd>Esc</kbd> to cancel.</p>
+  <figure><img src="img/reply.png"><figcaption>Replying to Bob's message.</figcaption></figure>
+  <h4>Editing and deleting</h4>
+  <p>Click ✎ on your own message (or press <kbd>↑</kbd> in an empty message box to edit your last one). Change the text and press <kbd>Enter</kbd>; edited messages say <i>(edited)</i>. 🗑 deletes a message after asking. Moderators can delete anyone's messages in their space.</p>
+  <h4>Threads</h4>
+  <p>Click 💬 to start a thread on a message, or click <b>"2 replies"</b> under one. The thread opens on the right, so a side conversation doesn't fill up the channel.</p>
+  <figure><img src="img/thread.png"><figcaption>A thread about the boat, on the right.</figcaption></figure>
+  <h3>Mentions</h3>
+  <p>Type <b>@</b> and the first letters of a name: comms suggests people. Pick one with the arrow keys and <kbd>Enter</kbd> (or click). The person gets a notification and a number on the space, even if they muted the channel. Messages that mention you have a yellow edge. <code>@everyone</code> reaches everyone in the space.</p>
+  <figure><img src="img/mention.png"><figcaption>Typing @c suggests Cat.</figcaption></figure>
+  <h3>Unread messages</h3>
+  <p>Channels with unread messages are bold; a red number counts mentions of you. comms remembers what you have read on the host, so your phone and computer agree.</p>
+  <h3>Pins</h3>
+  <p>Moderators and up can pin important messages (📌 in the message tools). Click <b>📌</b> at the top of a channel to see all its pins, and click one to jump to it.</p>
+  <figure><img src="img/pins.png"><figcaption>The pinned messages of #lobby.</figcaption></figure>
+  <h3>Search</h3>
+  <p>Click <b>🔍</b> at the top, type words and press <kbd>Enter</kbd>. comms searches the whole space (or the private conversation you are in). Click a result to jump to it, however old it is.</p>
+  <figure><img src="img/search.png"><figcaption>Searching for "boat".</figcaption></figure>
+  <h3>Voice typing</h3>
+  <p>Click <b>🎤</b> in the message box, speak, and click it again: your words appear in the box, ready to check and send. On Windows and Linux the speech is turned into text <b>on your own computer</b> (the first time, comms downloads a 140 MB speech model once), so your voice never leaves it. On Android the phone's speech service does it.</p>
+  <h3>Muting</h3>
+  <p>Click 🔔 at the top of a channel, or right-click a channel, space tile or conversation and choose <b>Mute</b>. Muted places make no sound and show no unread marks, but mentions of you still get through.</p>
+</section>
+
+<!-- 7 -->
+<section id="private">
+  <h2>7. Private conversations</h2>
+  <p>Click <b>✉</b> at the top of the left bar to see your private conversations. They work like channels (messages, files, reactions, replies, pins, search and calls), but they are <b>end-to-end encrypted</b>: they are locked on your device and only the people in the conversation can unlock them. The host only stores sealed messages it cannot read.</p>
+  <h3>Starting one</h3>
+  <ol class="steps">
+    <li>Click <b>✉</b>, then <b>＋</b> next to Conversations. (Or click someone in a member list and choose <b>Message privately</b>.)</li>
+    <li>Type one or more names. People on other hosts are written <code>name@host</code>.</li>
+    <li>For a group, you can give it a name. Click <b>Start</b>.</li>
+  </ol>
+  <div class="two">
+    <figure><img src="img/new-conv.png"><figcaption>Starting a conversation with Bob.</figcaption></figure>
+    <figure><img src="img/private.png"><figcaption>"End-to-end encrypted" at the top.</figcaption></figure>
+  </div>
+  <h3>Safety numbers</h3>
+  <p>To be completely sure nobody is listening in between you, open the ⋯ menu of the conversation and choose <b>Safety numbers</b>. Compare the numbers with the other person, face to face or on a call. If they match, your conversation is safe.</p>
+  <figure class="half"><img src="img/safety.png"><figcaption>Safety numbers.</figcaption></figure>
+  <div class="note"><b>Good to know:</b> messages in a space's channels are <i>not</i> end-to-end encrypted: the host can read them, like a forum, so new members can see the history. Use a private conversation for anything personal.</div>
+</section>
+
+<!-- 8 -->
+<section id="calls">
+  <h2>8. Voice calls, camera and screen sharing</h2>
+  <h3>Joining a call</h3>
+  <p>Click a <b>🔊 voice channel</b>. You are in the call straight away; everyone in it is listed under the channel, and their picture lights up while they talk. In a private conversation, click 📞 at the top.</p>
+  <figure><img src="img/call.png"><figcaption>A call in Hangout. Bob has his camera on.</figcaption></figure>
+  <h3>The call buttons</h3>
+  <table>
+    <tr><th>Button</th><th>What it does</th></tr>
+    <tr><td>🎙 <b>Mute</b></td><td>Turns your microphone off or on.</td></tr>
+    <tr><td>🎧 <b>Deafen</b></td><td>Turns off all sound from the call (and your microphone).</td></tr>
+    <tr><td>📷 <b>Camera</b></td><td>Turns your camera on or off.</td></tr>
+    <tr><td>📺 <b>Share screen</b></td><td>Shares your whole screen or one window, with its sound if you like (computers only).</td></tr>
+    <tr><td>🎬 <b>Watch together</b></td><td>A shared video player (chapter 9).</td></tr>
+    <tr><td>✆ <b>Leave</b></td><td>Leaves the call.</td></tr>
+  </table>
+  <p><b>Back to chat</b> at the top right shows the channel again while you stay in the call; the call keeps going in a small box at the bottom left.</p>
+  <h3>Screen sharing</h3>
+  <p>Screen sharing is free at every quality, from 720p up to <b>4K at 60 frames a second</b>. The picture goes straight from you to each person watching, so the best quality depends on your internet upload speed. Choose the usual quality in <b>Settings → Streaming</b>. On a person's tile, <b>Pin</b> keeps it big and ⛶ shows it full screen.</p>
+  <h3>Everyone's own volume</h3>
+  <p>Click the 🔊 button on a person's tile (or right-click them in the channel list) to set <b>their volume</b> (up to 400%), the volume of their stream, a <b>noise filter</b> just for them, <b>mute for me</b>, and which speakers or headset they play on.</p>
+  <h3>Push to talk</h3>
+  <p>Normally your microphone sends sound when you speak. In <b>Settings → Voice &amp; audio</b> you can switch to <b>push to talk</b>: the microphone is on only while you hold a key or mouse side button of your choice. On Windows the key works even when another program is in front. Calls on phones get a <b>Hold to talk</b> button.</p>
+  <div class="tip"><b>Tip:</b> calls go straight between the people in them and are encrypted. They work best with up to about 8 people.</div>
+</section>
+
+<!-- 9 -->
+<section id="watch">
+  <h2>9. Watch together</h2>
+  <p>Watch a video with everyone in a call, perfectly in step: when anyone presses play, pause, skips or changes the speed, everyone's player does the same.</p>
+  <ol class="steps">
+    <li>Join a call and click <b>🎬 Watch together</b>.</li>
+    <li>Pick what to watch:
+      <ul>
+        <li><b>A video from the chat</b>: any video posted in the space or conversation.</li>
+        <li><b>A link</b> to a video file on the web.</li>
+        <li><b>Everyone uses their own copy</b>: when everybody already has the same file (a film you all own, for example). Each person picks their copy on their own computer, and comms keeps the players in step without sending the film.</li>
+      </ul></li>
+    <li>The player appears above the call for everyone. Anyone can control it.</li>
+  </ol>
+  <div class="two">
+    <figure><img src="img/watch-start.png"><figcaption>Choosing what to watch.</figcaption></figure>
+    <figure><img src="img/watch.png"><figcaption>Watching the trailer together.</figcaption></figure>
+  </div>
+  <p>Someone who joins the call later starts at the same moment as everyone else. <b>Change</b> picks another video; <b>Stop for everyone</b> closes the player. If a browser blocks the sound until you click, comms shows a button to start it.</p>
+</section>
+
+<!-- 10 -->
+<section id="events">
+  <h2>10. Event cards</h2>
+  <p>Plan game nights, raids and meetups right in a channel. Everyone answers with one click, and the time is shown in <b>each person's own time zone</b>, so nobody has to work it out.</p>
+  <h3>Making an event</h3>
+  <ol class="steps">
+    <li>In a text channel, click <b>📅</b> in the message box.</li>
+    <li>Fill in <b>What</b>, the <b>Game</b> (optional), <b>When</b> (in your own time), <b>How long</b>, the number of <b>Places</b> (0 means no limit) and <b>Details</b>.</li>
+    <li>Click <b>Post event</b>.</li>
+  </ol>
+  <figure class="half"><img src="img/event-new.png"><figcaption>A new event.</figcaption></figure>
+  <h3>Answering</h3>
+  <p>Click <b>Going</b>, <b>Maybe</b> or <b>Can't</b>. Click your answer again to take it back. When all places are taken, Going is closed until someone drops out. The card shows who answered what, and how long until it starts.</p>
+  <figure><img src="img/event.png"><figcaption>An event card: shown in your own time, with places left.</figcaption></figure>
+  <p><b>📅 Calendar</b> downloads a calendar file for Outlook, Google Calendar or your phone. If you said Going, comms reminds you <b>10 minutes before</b> it starts (while comms is open).</p>
+</section>
+
+<!-- 11 -->
+<section id="models">
+  <h2>11. 3D models</h2>
+  <p>Send <b>.stl</b>, <b>.obj</b> or <b>.3mf</b> files like any other file. comms shows them in a 3D viewer right in the chat, with their size in millimetres (width × depth × height) and the number of triangles. Colours from 3MF files are shown.</p>
+  <figure><img src="img/model.png"><figcaption>A shelf bracket in the chat.</figcaption></figure>
+  <table>
+    <tr><th>To…</th><th>Do this</th></tr>
+    <tr><td>Turn it</td><td>Drag with the left mouse button (or one finger)</td></tr>
+    <tr><td>Move it</td><td>Drag with the right mouse button, or Shift + drag (two fingers on a phone)</td></tr>
+    <tr><td>Zoom</td><td>Mouse wheel, or pinch</td></tr>
+    <tr><td>Reset the view</td><td>Double-click</td></tr>
+    <tr><td>See it big</td><td>Click ⤢ at the bottom right</td></tr>
+    <tr><td>Download it</td><td>Click ⬇</td></tr>
+  </table>
+  <p>Models up to 15 MB open by themselves; bigger ones show a button to open them. 3D models work in encrypted private conversations too.</p>
+</section>
+
+<!-- 12 -->
+<section id="wiki">
+  <h2>12. The wiki</h2>
+  <p>Every space has a <b>Wiki</b> tab for things that should stay easy to find: rules, guides, server addresses, frequently asked questions.</p>
+  <figure><img src="img/wiki.png"><figcaption>The House rules page.</figcaption></figure>
+  <ul>
+    <li>Click a page in the list to read it.</li>
+    <li>Owners and admins see <b>＋ New page</b> and <b>Edit</b>. Pages are written in simple formatting: <code># Heading</code>, <code>* list item</code>, <code>**bold**</code>.</li>
+    <li>Link to another page with its name in double brackets: <code>[[welcome]]</code>.</li>
+  </ul>
+</section>
+
+<!-- 13 -->
+<section id="servers">
+  <h2>13. Game servers</h2>
+  <p>The <b>Servers</b> tab of a space shows your group's game servers live: whether they are up, who is playing, the map, the version and the ping. It checks again every 30 seconds while it is open.</p>
+  <figure><img src="img/servers.png"><figcaption>A Minecraft and a Valheim server, with the players on them.</figcaption></figure>
+  <h3>Which games</h3>
+  <p><b>Minecraft</b> (Java edition), and every game that answers the standard <b>Steam server query</b>: Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and many more.</p>
+  <h3>Adding a server (owners and admins)</h3>
+  <ol class="steps">
+    <li>Open the <b>Servers</b> tab and click <b>＋ Add server</b>.</li>
+    <li>Pick the game: comms fills in its usual ports.</li>
+    <li>Give it a name and type its <b>address</b> (such as <code>play.example.com</code> or an IP address) and <b>game port</b>. Some games answer on a different <b>status port</b> (Valheim uses the game port + 1); change it if your server uses other ports.</li>
+    <li>Optionally set up the <b>console</b> (below), then click <b>Add</b>.</li>
+  </ol>
+  <figure class="half"><img src="img/server-add.png"><figcaption>Adding a 7 Days to Die server.</figcaption></figure>
+  <h3>The admin console</h3>
+  <p>Owners and admins can send commands to the game server from comms. Set up <b>RCON</b> (Minecraft, ARK, Counter-Strike, Project Zomboid, Palworld…) or the <b>telnet console</b> (7 Days to Die) with its port and password when adding the server. Then click <b>⌨ Console</b> on the server's card, type a command and press <kbd>Enter</kbd>. <kbd>↑</kbd> brings back earlier commands.</p>
+  <figure><img src="img/console.png"><figcaption>"list" on a Minecraft server.</figcaption></figure>
+  <div class="note"><b>Safety:</b> the console password stays on the host and is never shown to anyone, not even admins. Members can see the servers but can't use the console. A host on the internet only checks servers on public addresses; a host run at home from the comms app can also check servers on your home network.</div>
+</section>
+
+<!-- 14 -->
+<section id="status">
+  <h2>14. Your status, sounds and alerts</h2>
+  <h3>Your status</h3>
+  <p>Click your picture at the bottom left to choose how you show to others:</p>
+  <figure class="half"><img src="img/status.png"><figcaption>The status menu.</figcaption></figure>
+  <table>
+    <tr><th>Status</th><th>Meaning</th></tr>
+    <tr><td>🟢 <b>Online</b></td><td>You're around.</td></tr>
+    <tr><td>🌙 <b>Away</b></td><td>comms sets this by itself when you haven't used it for 10 minutes (change it in Settings → Sounds &amp; alerts: from 5 minutes to an hour, or never), and back to Online when you return.</td></tr>
+    <tr><td>⛔ <b>Do not disturb</b></td><td>No notifications and no message sounds. Others see you're busy.</td></tr>
+    <tr><td>⚪ <b>Invisible</b></td><td>You show as offline, but can use everything as usual.</td></tr>
+  </table>
+  <p><b>Custom status…</b> adds a short message under your name, such as "Raiding, back at 9".</p>
+  <h3>Sounds and alerts</h3>
+  <p><b>Settings → Sounds &amp; alerts</b> turns each sound on or off: new messages, mentions, people joining or leaving your call, mute and unmute. Set the sound volume and press <b>▶ Try</b> to hear them. Notifications on your computer or phone appear for mentions and private messages while comms is in the background.</p>
+  <figure><img src="img/settings-sounds.png"><figcaption>Settings → Sounds &amp; alerts.</figcaption></figure>
+</section>
+
+<!-- 15 -->
+<section id="settings">
+  <h2>15. Settings, page by page</h2>
+  <p>Click <b>⚙</b> at the bottom left.</p>
+  <h3>Account</h3>
+  <p>Display name, password, sign out, your encryption key, and signing in to another host (see chapter 3).</p>
+  <h3>Voice &amp; audio</h3>
+  <figure><img src="img/settings-audio.png"><figcaption>Settings → Voice &amp; audio.</figcaption></figure>
+  <ul>
+    <li><b>Microphone</b> and <b>Speakers / headphones</b>: pick your devices.</li>
+    <li><b>Microphone volume</b>: up to 300% for quiet microphones.</li>
+    <li><b>Talking in calls</b>: voice activity or push to talk (with <b>Change key</b>).</li>
+    <li><b>Noise suppression</b> (fans, keyboards, hum), <b>Echo cancellation</b>, <b>Automatic volume</b>.</li>
+    <li><b>Noise gate</b>: only sounds louder than the line on the meter are sent, so background noise stays out.</li>
+    <li><b>Test microphone</b> shows your level on the meter; tick <b>Hear myself</b> to listen (use headphones). Changes take effect straight away while testing.</li>
+  </ul>
+  <h3>Streaming</h3>
+  <p>The usual quality for screen sharing (720p to 4K, 30 or 60 frames a second, with how much upload each one needs per viewer) and whether to include sound.</p>
+  <h3>Appearance</h3>
+  <figure><img src="img/settings-look.png"><figcaption>Settings → Appearance.</figcaption></figure>
+  <ul>
+    <li><b>Looks</b>: Dark, Light, Midnight, Forest, Ember, Paper and High contrast.</li>
+    <li><b>Your own colours</b> for the background, panels, text and highlight.</li>
+    <li><b>Font</b>, <b>text size</b> (75–150%), <b>spacing</b> (comfortable or compact) and <b>corner roundness</b>.</li>
+    <li><b>Your own CSS</b> for people who like to tinker; it can change anything about the look.</li>
+    <li><b>Save theme file</b> and <b>Load theme file</b> (or <b>Copy theme</b> and <b>Paste theme</b>) share a look with friends. <b>Reset to Dark</b> goes back to the standard look.</li>
+  </ul>
+  <div class="two">
+    <figure><img src="img/theme-light.png"><figcaption>The Light look.</figcaption></figure>
+    <figure><img src="img/theme-forest.png"><figcaption>The Forest look.</figcaption></figure>
+  </div>
+  <h3>Sounds &amp; alerts</h3>
+  <p>See chapter 14.</p>
+  <h3>Host a server</h3>
+  <p>Run a comms host on this computer (Windows and Linux apps). See chapter 17.</p>
+  <h3>Updates</h3>
+  <p>Your version and <b>Check for updates</b> (see chapter 2).</p>
+  <h3>Privacy</h3>
+  <p>A short summary of how comms keeps your data private.</p>
+  <figure><img src="img/settings-privacy.png"><figcaption>Settings → Privacy.</figcaption></figure>
+  <h3>What's new</h3>
+  <p>Everything each version of comms added or fixed, newest first. The version you have is marked.</p>
+  <figure><img src="img/settings-changes.png"><figcaption>Settings → What's new.</figcaption></figure>
+  <h3>About</h3>
+  <p>Your comms version and the version of each host you are signed in to.</p>
+</section>
+
+<!-- 16 -->
+<section id="moderation">
+  <h2>16. Running a space: moderation</h2>
+  <p>Click someone in the member list for their menu. What you can do depends on your role.</p>
+  <figure><img src="img/member-menu.png"><figcaption>The menu for Dan, as seen by the owner.</figcaption></figure>
+  <ul>
+    <li><b>Message privately</b> and <b>Mention</b>: for everyone.</li>
+    <li><b>Make admin</b> (owner only), <b>Make moderator</b> (owner and admins), <b>Make member</b>: change roles. Nobody can change their own role or that of someone at their level or above.</li>
+    <li><b>Remove from space</b> (kick): they can come back with an invite code.</li>
+    <li><b>Ban from space</b>: removes them and stops them from rejoining. You can give a reason that only moderators see. The space menu's <b>Banned people</b> lists them, with <b>Unban</b>.</li>
+  </ul>
+  <h3>Good habits</h3>
+  <ul>
+    <li>Put the rules in the wiki and pin a message pointing to them.</li>
+    <li>Make a new invite code if the old one was shared too widely.</li>
+    <li>Give trusted friends the moderator role so someone can always help.</li>
+  </ul>
+</section>
+
+<!-- 17 -->
+<section id="hosting">
+  <h2>17. Hosting your own server</h2>
+  <p>A host keeps your group's accounts, spaces, messages and files. Anyone can run one; there are three ways.</p>
+  <h3>From the comms app (easiest)</h3>
+  <figure><img src="img/settings-host.png"><figcaption>Settings → Host a server.</figcaption></figure>
+  <ol class="steps">
+    <li>Open <b>Settings → Host a server</b> and tick <b>Host a server on this computer</b>.</li>
+    <li>Give it a <b>name</b>. Leave the <b>port</b> at 8740 unless you need another.</li>
+    <li><b>Address people use:</b> leave empty to use this computer's address on your home network. For friends elsewhere, type your public address or domain name.</li>
+    <li>Click <b>Apply</b>. When it says it is running, click <b>Sign in to it</b> and create your account there.</li>
+  </ol>
+  <p>People on your home network can join straight away. For friends over the internet, forward <b>TCP port 8740</b> (and <b>UDP 3478</b> for calls) on your router to this computer. The host runs as long as comms is open (on Linux it keeps running after you close the window).</p>
+  <h3>Where files are kept</h3>
+  <p>Open <b>Where files are kept</b> to store uploads somewhere other than comms' own folder:</p>
+  <ul>
+    <li><b>Another folder</b>, such as a bigger drive or a NAS share (<code>\\nas\comms</code>).</li>
+    <li>An <b>S3-compatible bucket</b> (Amazon S3, Cloudflare R2, Backblaze B2, MinIO on a NAS): fill in the bucket address, name, region and keys. People then download files straight from the bucket, so your own internet connection isn't used for them. If the bucket can't be reached, files are kept on the host instead.</li>
+  </ul>
+  <p>Click <b>Test storage</b> to check it works before applying.</p>
+  <h3>On an always-on server</h3>
+  <p>For a group that talks all day, run the host on a computer that is always on, such as a spare PC, a NAS or a rented server. Download <b>comms-linux-x64</b> (or <b>comms-linux-arm64</b>, or the Windows program) and run:</p>
+  <pre>comms serve --host chat.example.com --name "Our place"</pre>
+  <table>
+    <tr><th>Option</th><th>What it sets</th></tr>
+    <tr><td><code>--port</code></td><td>The port (8740).</td></tr>
+    <tr><td><code>--data</code></td><td>Where the host keeps its data (<code>./comms-data</code>).</td></tr>
+    <tr><td><code>--host</code></td><td>The address people and other hosts use.</td></tr>
+    <tr><td><code>--name</code></td><td>The host's name, shown when people sign in.</td></tr>
+    <tr><td><code>--max-upload-mb</code></td><td>The biggest file, in MB (500).</td></tr>
+    <tr><td><code>--no-registration</code></td><td>Stop new accounts being made.</td></tr>
+    <tr><td><code>--files-dir</code></td><td>Keep uploads in another folder.</td></tr>
+    <tr><td><code>--allow-private-game-servers</code></td><td>Let the Servers tab check servers on private network addresses.</td></tr>
+  </table>
+  <p>Browsers only allow microphones and cameras on secure (HTTPS) pages, so put a host on the internet behind HTTPS. The comms README explains a one-line installer for a Linux server that sets up HTTPS for you.</p>
+  <h3>Removing an account</h3>
+  <p>The person running the host can remove an account with <code>comms delete-user &lt;name&gt; --data &lt;data folder&gt;</code>.</p>
+</section>
+
+<!-- 18 -->
+<section id="phone">
+  <h2>18. comms on a phone</h2>
+  <p>The Android app has everything the computer version has except sharing your screen (Android doesn't allow it in apps like comms; you can still watch other people's screens). On a phone, comms shows one panel at a time: the list, then the chat. The ← arrow at the top (or the phone's back button) goes back.</p>
+  <figure class="phones">
+    <div><img src="img/phone-channels.png"><figcaption>The space and its channels.</figcaption></div>
+    <div><img src="img/phone-typing.png"><figcaption>A channel, with voice typing.</figcaption></div>
+    <div><img src="img/phone-call.png"><figcaption>A call.</figcaption></div>
+  </figure>
+  <ul>
+    <li><b>Calls keep going</b> with the screen off or while you use other apps. A notification shows you're in a call.</li>
+    <li><b>Notifications</b> for mentions and private messages, while comms is open in the background.</li>
+    <li><b>Push to talk</b> in calls is a big <b>Hold to talk</b> button.</li>
+    <li><b>Updates:</b> <b>Settings → Updates → Check for updates</b>. Android asks you to confirm the install.</li>
+  </ul>
+</section>
+
+<!-- 19 -->
+<section id="trouble">
+  <h2>19. Questions and problems</h2>
+  <h4>Windows says "Windows protected your PC".</h4>
+  <p>Click <b>More info</b>, then <b>Run anyway</b>. It shows for programs without a paid certificate.</p>
+  <h4>The sign-in box says it can't reach the host.</h4>
+  <p>Check the address for typing mistakes. If the host is on someone's home computer, it must be running and, for people outside that home, its port must be forwarded on their router.</p>
+  <h4>I forgot my password.</h4>
+  <p>The person who runs the host can remove your account so you can make a new one, but your old private messages can't be recovered: nobody has the key but you.</p>
+  <h4>People can't hear me.</h4>
+  <p>Check you're not muted (🎙 at the bottom left). In <b>Settings → Voice &amp; audio</b>, pick the right microphone and use <b>Test microphone</b>: the meter should move when you speak and go past the noise gate line. Try turning the noise gate off.</p>
+  <h4>I hear an echo.</h4>
+  <p>Someone in the call is probably using speakers without echo cancellation. Ask them to use headphones or turn on <b>Echo cancellation</b>.</p>
+  <h4>A call won't connect.</h4>
+  <p>Calls go straight between people. Some very strict networks (some mobile carriers, school or work networks) block that; try another network. The host's owner can add a relay server with the <code>--ice</code> option.</p>
+  <h4>Screen sharing is blurry or jumpy.</h4>
+  <p>Pick a lower quality in <b>Settings → Streaming</b>. The quality depends on your upload speed and how many people watch.</p>
+  <h4>A game server shows Offline.</h4>
+  <p>Check the address and the <b>status port</b> (for Valheim it's the game port + 1; many Steam games use 27015). The server must allow status checks through its firewall.</p>
+  <h4>The desktop shortcut is gone.</h4>
+  <p>comms doesn't put back a shortcut you deleted. To get it back, right-click the comms program and choose <b>Send to → Desktop (create shortcut)</b>, or drag comms from the Start menu to the desktop.</p>
+  <h4>Where does comms keep my settings?</h4>
+  <p>In <code>%APPDATA%\comms</code> on Windows and <code>~/.config/comms</code> on Linux.</p>
+  <div class="tip" style="margin-top:16pt"><b>More help:</b> the comms releases page lists every version and its changes, and Settings → What's new shows the same list inside the app.</div>
+</section>
+
+</body>
+</html>

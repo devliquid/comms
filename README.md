@@ -65,7 +65,7 @@ Every host also serves the web client at `/`.
 
 ## The app
 
-`comms` with no arguments opens the app. Settings live in `%APPDATA%\comms` on Windows and `~/.config/comms` on Linux; set `COMMS_HOME` to use another folder. **Updates:** Settings → Updates checks `devliquid/comms-releases`. A new build is checked against its SHA-256, swapped in, and the app restarts. If anything fails, the old build is put back.
+`comms` with no arguments opens the app. Settings live in `%APPDATA%\comms` on Windows and `~/.config/comms` on Linux; set `COMMS_HOME` to use another folder. **Icon and shortcuts:** the Windows program carries `packaging/windows/comms.ico` and its version info (added by `build.rs`). The first start makes a desktop shortcut (and a Start menu one on Windows; on Linux the AppImage adds an app-menu entry and `~/Desktop/comms.desktop`). Shortcuts follow the program when it moves; one the user deleted is not made again. Headless runs (`COMMS_HEADLESS`) make none unless `COMMS_SHORTCUT_DIR` says where. **Updates:** Settings → Updates checks `devliquid/comms-releases`. A new build is checked against its SHA-256, swapped in, and the app restarts. If anything fails, the old build is put back.
 
 ### Linux
 
@@ -84,9 +84,13 @@ That release key must never be lost: Android only accepts updates signed with th
 
 **Building the desktop app** needs CMake and libclang for the speech engine. On Windows, CMake comes with Visual Studio and libclang from `pip install libclang` (point `LIBCLANG_PATH` at its `clang/native` folder). On Linux: `apt install cmake clang libclang-dev`. `cargo build --no-default-features` leaves voice typing out (the Docker host image does this).
 
+## User manual
+
+`docs/manual/manual.html` is the user manual, with pictures in `docs/manual/img`. Retake the pictures with `node docs/manual/shots.mjs target/debug/comms.exe <scratch folder>` (it runs a host with stand-in users and game servers), then print `docs/manual/comms-manual.pdf` with `node docs/manual/make-pdf.mjs` (it puts the version from `Cargo.toml` in it). Upload the PDF with each release as `comms-manual.pdf`; Settings → About links to the latest one.
+
 ## Versions
 
-`ui/changes.json` lists what each version changed, newest first; the app shows it in Settings → What's new (and once after each update), with the version at the top of the app. When releasing: bump `Cargo.toml`, set that version's `date` in `ui/changes.json`, and run `node scripts/sync-site-changes.mjs` to put the list on the Free Apps page (then push the games site). A version with no date shows as "not released yet" in the app and is left off the page.
+`ui/changes.json` lists what each version changed, newest first; the app shows it in Settings → What's new (and once after each update), with the version at the top of the app. When releasing: bump `Cargo.toml`, set that version's `date` in `ui/changes.json`, print the manual again, and run `node scripts/sync-site-changes.mjs` to put the list on the Free Apps page (then push the games site). A version with no date shows as "not released yet" in the app and is left off the page.
 
 ## Tests
 
