@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : ComponentActivity() {
     lateinit var web: WebView
+    val dictation by lazy { Dictation(this) }
     private var pendingPermission: PermissionRequest? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
@@ -160,7 +161,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() { super.onResume(); foreground = true }
     override fun onPause() { super.onPause(); foreground = false } // the page keeps running: messages and calls go on
 
+    /** Asks for the microphone, then runs [then] if it was allowed. */
+    fun withMic(then: () -> Unit) {
+        if (has(Manifest.permission.RECORD_AUDIO)) then() else { micThen = then; askMic.launch(Manifest.permission.RECORD_AUDIO) }
+    }
+    private var micThen: (() -> Unit)? = null
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val t = micThen; micThen = null
+        if (ok) t?.invoke() else dictation.send(org.json.JSONObject().put("error", "comms needs the microphone for voice typing").put("done", true))
+    }
+
     override fun onDestroy() {
+        dictation.release()
         if (instance === this) instance = null
         CallService.stop(this)
         web.destroy()

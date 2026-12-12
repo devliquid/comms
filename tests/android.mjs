@@ -99,6 +99,17 @@ try {
   ok(await P.until(`return [...document.querySelectorAll('.msg .body')].some(e => e.innerHTML.includes('<b>8pm</b>'))`), 'the phone gets Ann\u2019s message live');
   await P.eval(`${set('textarea[data-draft=main]', 'Count me in, bringing snacks')} document.querySelector('[data-act=send]').click();`);
   ok(await A.until(`return [...document.querySelectorAll('.msg .body')].some(e => e.textContent.includes('bringing snacks'))`), 'Ann gets the phone\u2019s reply');
+
+  // voice typing with the phone's speech service (the emulator's mic is silent, so this checks
+  // the button, listening and stopping, not the words)
+  adb('shell', 'pm', 'grant', 'com.devliquid.comms', 'android.permission.RECORD_AUDIO');
+  ok(await P.eval(`return !!document.querySelector('[data-act=dictate][data-c=main]')`), 'the phone has a mic button next to the message box');
+  await P.eval(`document.querySelector('[data-act=dictate]').click();`);
+  ok(await P.until(`return Dict.state === 'rec' && document.querySelector('[data-act=dictate]').classList.contains('rec')`, 5000), 'tapping it starts listening (the mic turns red)');
+  await phoneShot('phone-dictating.png');
+  await sleep(2500);
+  await P.eval(`document.querySelector('[data-act=dictate]').click();`);
+  ok(await P.until(`return Dict.state === '' && !document.querySelector('[data-act=dictate]').classList.contains('rec')`, 12000), 'tapping it again stops listening');
   await P.eval(`document.activeElement && document.activeElement.blur();`);
   await sleep(600); phoneShot('p03-chat.png');
 

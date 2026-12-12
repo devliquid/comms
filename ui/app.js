@@ -427,7 +427,7 @@ function renderMainInner() {
 function composer(id, placeholder) {
   const files = pending[id] || [];
   return `<div class="composer" data-composer="${id}">${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea><button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+    <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
 
@@ -702,10 +702,151 @@ async function joinCall(acc, room, label) {
   Voice.call = call;
   if (Android) Android.callStarted(label);
   try { await call.start(); } catch (e) { toast('Could not start the call: ' + e.message, true); }
+  syncPtt();
   view.stage = true;
   render();
 }
-function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; } view.stage = false; render(); }
+function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; } syncPtt(); view.stage = false; render(); }
+
+// ---------- push to talk ----------
+// The key works while comms is the active window everywhere; in the Windows app it also works
+// while another window is in front (the app watches that one key for us).
+const Ptt = { es: null };
+function pttActive() { return !!(Voice.call && AudioPrefs.get().mode === 'ptt'); }
+function setTalking(down) {
+  if (!Voice.call) return;
+  Voice.call.setPtt(down);
+  const b = $('#ptt-btn'); if (b) { b.classList.toggle('on', down); b.firstChild.textContent = down ? '🎙 Talking ' : '🎙 Hold to talk '; }
+}
+function syncPtt() {
+  if (Ptt.es) { Ptt.es.close(); Ptt.es = null; }
+  if (!pttActive()) return;
+  const k = AudioPrefs.get().ptt;
+  if (Local.app && Local.info && Local.info.global_ptt && k.vk) {
+    Ptt.es = new EventSource('/local/ptt?vk=' + k.vk);
+    Ptt.es.onmessage = (e) => { if (e.data === '1' && document.hasFocus() && typingWithKey()) return; setTalking(e.data === '1'); };
+  }
+}
+const pttMatch = (code) => pttActive() && AudioPrefs.get().ptt.code === code && !typingWithKey();
+// A key that types a character (a letter, say) still types it while a text box has the focus.
+function typingWithKey() {
+  const k = AudioPrefs.get().ptt, a = document.activeElement;
+  return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|password|url|email|)$/.test(a.type))) && [...(k.label || '')].length === 1;
+}
+document.addEventListener('keydown', (e) => {
+  if (Ptt.capture) return;
+  if (pttMatch(e.code)) { e.preventDefault(); if (!e.repeat) setTalking(true); }
+}, true);
+document.addEventListener('keyup', (e) => { if (pttActive() && AudioPrefs.get().ptt.code === e.code && Voice.call.pttDown) { e.preventDefault(); setTalking(false); } }, true);
+const mouseCode = (e) => (e.button === 3 ? 'Mouse4' : e.button === 4 ? 'Mouse5' : null);
+document.addEventListener('mousedown', (e) => { const c = mouseCode(e); if (c && !Ptt.capture && pttMatch(c)) { e.preventDefault(); setTalking(true); } }, true);
+document.addEventListener('mouseup', (e) => { const c = mouseCode(e); if (c && pttActive() && AudioPrefs.get().ptt.code === c) { e.preventDefault(); setTalking(false); } }, true);
+window.addEventListener('blur', () => { if (pttActive() && !Ptt.es) setTalking(false); });
+// The on-screen button (phones, or anyone who prefers it): held down = talking.
+document.addEventListener('pointerdown', (e) => { if (e.target.closest('#ptt-btn')) { e.preventDefault(); Ptt.byButton = true; setTalking(true); } });
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (Ptt.byButton) { Ptt.byButton = false; setTalking(false); } });
+// Waits for the next key or side mouse button and makes it the push-to-talk key.
+function capturePttKey(done) {
+  Ptt.capture = true;
+  const finish = (k) => { Ptt.capture = false; document.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onMouse, true); done(k); };
+  const onKey = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (e.code === 'Escape') return finish(null);
+    const label = e.code.startsWith('Key') ? e.code.slice(3) : e.code.startsWith('Digit') ? e.code.slice(5) : e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key : e.code;
+    finish({ code: e.code, label, vk: e.keyCode });
+  };
+  const onMouse = (e) => { const c = mouseCode(e); if (c) { e.preventDefault(); finish({ code: c, label: c === 'Mouse4' ? 'Mouse back button' : 'Mouse forward button', vk: c === 'Mouse4' ? 5 : 6 }); } };
+  document.addEventListener('keydown', onKey, true); document.addEventListener('mousedown', onMouse, true);
+}
+
+// ---------- voice typing ----------
+// Click the mic, talk, click again: your words go into the message box. In the desktop app,
+// Whisper turns speech into text on this computer; on Android the phone's speech service does.
+const Dict = { cid: null, state: '', rec: null };
+function canDictate() { return !!((Local.app && Local.info && Local.info.dictation) || (Android && Android.canDictate && Android.canDictate())); }
+const dictLang = () => (navigator.language || 'en').slice(0, 2).toLowerCase();
+function setDict(cid, state) { Dict.cid = state ? cid : null; Dict.state = state; for (const b of $$('[data-act=dictate]')) { const mine = b.dataset.c === cid && state; b.classList.toggle('rec', mine && state === 'rec'); b.classList.toggle('busy', mine && state === 'busy'); b.textContent = mine && state === 'busy' ? '…' : '🎤'; b.title = mine && state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'; } }
+function insertText(cid, text) {
+  const t = $(`textarea[data-draft="${cid}"]`); if (!t || !text) return;
+  const a = t.selectionStart ?? t.value.length, b = t.selectionEnd ?? t.value.length;
+  const before = t.value.slice(0, a), after = t.value.slice(b);
+  const add = (before && !/\s$/.test(before) ? ' ' : '') + text + (after && !/^\s/.test(after) ? ' ' : '');
+  t.value = before + add + after;
+  t.selectionStart = t.selectionEnd = (before + add).length;
+  t.dispatchEvent(new Event('input', { bubbles: true })); t.focus();
+}
+async function toggleDictation(cid) {
+  if (Dict.state === 'busy') return;
+  if (Dict.state === 'rec') { if (Dict.stop) Dict.stop(); return; }
+  if (Android) return androidDictate(cid);
+  // desktop: make sure the speech model is here (asked once)
+  let st = await (await fetch('/local/dictation')).json();
+  if (!st.ready) { if (!(await modelDialog(st))) return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }); }
+  catch (e) { toast('Voice typing needs the microphone: ' + e.message, true); return; }
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = []; let total = 0;
+  proc.onaudioprocess = (e) => { if (total < 16000 * 300) { const d = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(d); total += d.length; } };
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  setDict(cid, 'rec');
+  Dict.stop = async () => {
+    Dict.stop = null;
+    src.disconnect(); proc.disconnect(); stream.getTracks().forEach((t) => t.stop()); ctx.close();
+    setDict(cid, 'busy');
+    const all = new Float32Array(total); let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+    try {
+      const r = await (await fetch('/local/dictate?lang=' + dictLang(), { method: 'POST', body: all.buffer })).json();
+      if (r.error) throw new Error(r.error);
+      if (r.text) insertText(cid, r.text); else toast('No speech heard. Click the mic, talk, then click it again.');
+    } catch (e) { toast('Voice typing: ' + e.message, true); }
+    setDict(cid, '');
+  };
+}
+function modelDialog(st) {
+  return new Promise((resolve) => {
+    const m = modal(`<h3>Voice typing</h3><p>comms turns your speech into text on this computer, so your voice never leaves it. That needs a speech model, about ${fmtSize(st.size)}, downloaded once.</p>
+      <div class="progress" style="display:none"><div id="dm-bar" style="width:0"></div></div><div class="small dim" id="dm-txt"></div>
+      <div class="actions"><button data-x="c">Not now</button><button class="primary" data-x="go">Download</button></div>`);
+    m.querySelector('[data-x=c]').onclick = () => { closeModal(); resolve(false); };
+    m.querySelector('[data-x=go]').onclick = async (e) => {
+      e.target.disabled = true; m.querySelector('.progress').style.display = '';
+      await fetch('/local/dictation/download', { method: 'POST' });
+      const poll = async () => {
+        const s = await (await fetch('/local/dictation')).json();
+        if (!$('#dm-bar')) return resolve(false);
+        if (s.ready) { closeModal(); toast('Voice typing is ready. Click the mic, talk, then click it again.'); return resolve(true); }
+        if (s.error) { $('#dm-txt').textContent = s.error; e.target.disabled = false; return; }
+        $('#dm-bar').style.width = (s.total ? (s.done / s.total) * 100 : 0) + '%';
+        $('#dm-txt').textContent = `${fmtSize(s.done)} of ${fmtSize(s.total || s.size)}`;
+        setTimeout(poll, 400);
+      };
+      poll();
+    };
+  });
+}
+// Android: the phone's speech service, with words appearing as you talk.
+function androidDictate(cid) {
+  const t = $(`textarea[data-draft="${cid}"]`); if (!t) return;
+  const base = t.value, a = t.selectionStart ?? base.length;
+  window.commsDictation = (ev) => {
+    if (ev.error) { toast('Voice typing: ' + ev.error, true); setDict(cid, ''); return; }
+    const tt = $(`textarea[data-draft="${cid}"]`);
+    if (tt && ev.text != null) {
+      const before = base.slice(0, a), after = base.slice(a);
+      const add = (before && !/\s$/.test(before) && ev.text ? ' ' : '') + ev.text;
+      tt.value = before + add + after; tt.selectionStart = tt.selectionEnd = (before + add).length;
+      tt.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (ev.done) setDict(cid, '');
+  };
+  Dict.stop = () => { Dict.stop = null; Android.dictateStop(); setDict(cid, 'busy'); };
+  setDict(cid, 'rec');
+  Android.dictateStart(dictLang());
+}
 
 function renderSpeaking() {
   const c = Voice.call; if (!c) return;
@@ -765,7 +906,8 @@ function renderStage() {
 
 function callBar() {
   const c = Voice.call; if (!c) return '';
-  return `<div class="callbar"><button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
+  const ptt = AudioPrefs.get().mode === 'ptt';
+  return `<div class="callbar">${ptt ? `<button class="ptt ${c.pttDown ? 'on' : ''}" id="ptt-btn" title="Hold to talk, or hold ${esc(AudioPrefs.get().ptt.label)}">${c.pttDown ? '🎙 Talking' : '🎙 Hold to talk'} <span class="faint">${esc(AudioPrefs.get().ptt.label)}</span></button>` : ''}<button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
     <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
 }
 
@@ -975,6 +1117,9 @@ async function settingsDialog(section = 'account') {
     sec.innerHTML = `<label>Microphone</label><select id="a-in">${opt(ins, p.input)}</select>
       <label>Speakers / headphones</label><select id="a-out">${opt(outs, p.output)}</select>
       <label>Microphone volume <b id="a-gv">${Math.round(p.inputGain * 100)}%</b></label><input type="range" id="a-gain" min="0" max="300" step="5" value="${Math.round(p.inputGain * 100)}" style="width:100%">
+      <label>Talking in calls</label><select id="a-mode"><option value="voice" ${p.mode !== 'ptt' ? 'selected' : ''}>Voice activity: the mic turns on when you speak</option><option value="ptt" ${p.mode === 'ptt' ? 'selected' : ''}>Push to talk: the mic is on only while you hold a key</option></select>
+      <div class="row" id="a-pttrow" style="margin-top:8px;${p.mode === 'ptt' ? '' : 'display:none'}"><span>Push-to-talk key: <b id="a-pttkey">${esc(p.ptt.label)}</b></span><button id="a-pttset">Change key</button></div>
+      <p class="small dim" id="a-pttnote" style="${p.mode === 'ptt' ? '' : 'display:none'}">${Local.app && Local.info && Local.info.global_ptt ? 'The key works even while another window is in front.' : Android ? 'Hold the “Hold to talk” button in a call.' : 'The key works while comms is the window in front; in a call you can also hold the “Hold to talk” button.'}</p>
       <label class="check" style="margin-top:14px"><input type="checkbox" id="a-ns" ${p.noiseSuppression ? 'checked' : ''}> Noise suppression (fans, keyboards, hum)</label>
       <label class="check"><input type="checkbox" id="a-ec" ${p.echoCancellation ? 'checked' : ''}> Echo cancellation</label>
       <label class="check"><input type="checkbox" id="a-agc" ${p.autoGain ? 'checked' : ''}> Automatic volume</label>
@@ -988,6 +1133,12 @@ async function settingsDialog(section = 'account') {
     $('#a-out').onchange = (e) => { AudioPrefs.set({ output: e.target.value }); if (Voice.call) { if (Voice.call.ctx.setSinkId) Voice.call.ctx.setSinkId(e.target.value === 'default' ? '' : e.target.value).catch(() => {}); for (const pp of Voice.call.peers.values()) Voice.call.applyUser(pp); } };
     $('#a-gain').oninput = (e) => { AudioPrefs.set({ inputGain: e.target.value / 100 }); $('#a-gv').textContent = e.target.value + '%'; if (Voice.call && Voice.call.inGain) Voice.call.inGain.gain.value = e.target.value / 100; };
     for (const [id, key] of [['a-ns', 'noiseSuppression'], ['a-ec', 'echoCancellation'], ['a-agc', 'autoGain'], ['a-gate', 'gateOn']]) $('#' + id).onchange = (e) => { AudioPrefs.set({ [key]: e.target.checked }); if (key !== 'gateOn') apply(); };
+    const pttUi = () => { const on = AudioPrefs.get().mode === 'ptt'; $('#a-pttrow').style.display = on ? '' : 'none'; $('#a-pttnote').style.display = on ? '' : 'none'; };
+    $('#a-mode').onchange = (e) => { AudioPrefs.set({ mode: e.target.value }); pttUi(); if (Voice.call) Voice.call.setPtt(false); syncPtt(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); };
+    $('#a-pttset').onclick = (e) => {
+      e.target.textContent = 'Press a key or mouse side button… (Esc cancels)';
+      capturePttKey((k) => { if (k) { AudioPrefs.set({ ptt: k }); $('#a-pttkey').textContent = k.label; syncPtt(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } e.target.textContent = 'Change key'; });
+    };
     $('#a-thr').oninput = (e) => { AudioPrefs.set({ gate: +e.target.value }); $('#a-thv').textContent = e.target.value + ' dB'; $('#a-thrmark').style.left = ((+e.target.value + 90) / 70 * 100) + '%'; };
     $('#a-test').onclick = async () => {
       if (micTest) { micTest.stop(); micTest = null; $('#a-test').textContent = 'Test microphone'; $('#a-lvl').style.width = 0; return; }
@@ -1212,7 +1363,8 @@ document.addEventListener('click', async (e) => {
     }
     case 'del-msg': if (confirm('Delete this message?')) acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); break;
     case 'copy-msg': navigator.clipboard.writeText(el.dataset.text || ''); toast('Copied'); break;
-    case 'send': send(el.dataset.c); break;
+    case 'send': if (Dict.state === 'rec' && Dict.stop) Dict.stop(); send(el.dataset.c); break;
+    case 'dictate': toggleDictation(el.dataset.c); break;
     case 'attach': { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.onchange = () => addFiles(el.dataset.c, inp.files); inp.click(); break; }
     case 'unattach': pending[el.dataset.c].splice(+el.dataset.i, 1); renderMain(); break;
     case 'download': {

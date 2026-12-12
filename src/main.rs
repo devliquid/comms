@@ -6,6 +6,7 @@
 
 mod app;
 mod db;
+mod dictate;
 mod server;
 mod stun;
 mod ui;

@@ -41,6 +41,11 @@ class Bridge(private val activity: MainActivity) {
 
     @JavascriptInterface fun checkUpdates() = activity.runOnUiThread { activity.checkUpdates(quiet = false) }
 
+    /** Voice typing with the phone's speech service; words come back through window.commsDictation. */
+    @JavascriptInterface fun canDictate(): Boolean = android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)
+    @JavascriptInterface fun dictateStart(lang: String) = activity.runOnUiThread { activity.dictation.start(lang) }
+    @JavascriptInterface fun dictateStop() = activity.runOnUiThread { activity.dictation.stop() }
+
     /** A plain (not encrypted) file: the phone's download manager fetches it into Downloads. */
     @JavascriptInterface fun download(url: String, name: String, mime: String) {
         val req = DownloadManager.Request(Uri.parse(url))

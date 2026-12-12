@@ -8,7 +8,10 @@
 'use strict';
 const AudioPrefs = (() => {
   const KEY = 'comms.audio';
-  const defaults = { input: 'default', output: 'default', noiseSuppression: true, echoCancellation: true, autoGain: true, gate: -55, gateOn: true, inputGain: 1, quality: '1080p60', shareAudio: true, users: {} };
+  const defaults = { input: 'default', output: 'default', noiseSuppression: true, echoCancellation: true, autoGain: true, gate: -55, gateOn: true, inputGain: 1, quality: '1080p60', shareAudio: true, users: {},
+    // 'voice': the noise gate opens the mic when you speak. 'ptt': only while the key is held.
+    // The key is kept as KeyboardEvent.code (or Mouse4/Mouse5) plus its Windows key code.
+    mode: 'voice', ptt: { code: 'Backquote', label: '`', vk: 192 } };
   let p = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || '{}'));
   return {
     get: () => p,
@@ -42,7 +45,7 @@ class Call {
   constructor(account, room, label, onChange) {
     this.acc = account; this.room = room; this.label = label; this.onChange = onChange;
     this.peers = new Map(); // key -> peer
-    this.muted = false; this.deafened = false;
+    this.muted = false; this.deafened = false; this.pttDown = false;
     this.screen = null; this.camera = null;
     this.speaking = new Set();
     this.ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
@@ -101,17 +104,29 @@ class Call {
     if (this.micAnalyser) {
       const db = this.level(this.micAnalyser);
       this.micLevel = db;
-      // Noise gate: open above the threshold, close softly 300 ms after the voice stops.
-      const open = !p.gateOn || db > p.gate;
-      if (open) this.gateHold = performance.now();
-      const on = open || performance.now() - (this.gateHold || 0) < 300;
-      this.gate.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, on ? 0.01 : 0.08);
-      if (on && !this.muted && db > p.gate) this.speaking.add(this.myKey);
+      if (p.mode === 'ptt') {
+        // Push to talk: the mic is open only while the key is held (setPtt opens it at once).
+        this.gate.gain.setTargetAtTime(this.pttDown ? 1 : 0, this.ctx.currentTime, 0.005);
+        if (this.pttDown && !this.muted && db > -60) this.speaking.add(this.myKey);
+      } else {
+        // Noise gate: open above the threshold, close softly 300 ms after the voice stops.
+        const open = !p.gateOn || db > p.gate;
+        if (open) this.gateHold = performance.now();
+        const on = open || performance.now() - (this.gateHold || 0) < 300;
+        this.gate.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, on ? 0.01 : 0.08);
+        if (on && !this.muted && db > p.gate) this.speaking.add(this.myKey);
+      }
     }
     for (const [k, peer] of this.peers) if (peer.analyser && this.level(peer.analyser) > -50) this.speaking.add(k);
     if ([...this.speaking].join() !== before) this.onChange();
   }
 
+  setPtt(down) {
+    if (this.pttDown === down) return;
+    this.pttDown = down;
+    if (this.gate && AudioPrefs.get().mode === 'ptt') this.gate.gain.setTargetAtTime(down ? 1 : 0, this.ctx.currentTime, 0.005);
+    this.onChange();
+  }
   setMute(m) { this.muted = m; if (this.micOut) this.micOut.enabled = !m; this.sendState(); this.onChange(); }
   setDeafen(d) {
     this.deafened = d;

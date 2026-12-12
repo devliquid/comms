@@ -189,6 +189,11 @@ a { color: var(--accent); }
 .key { font-family: var(--mono); background: var(--bg0); border-radius: 8px; padding: 8px 10px; letter-spacing: .05em; }
 .warnbox { background: rgba(240,180,76,.12); border: 1px solid rgba(240,180,76,.4); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
 
+.dict.rec { color: #fff; background: var(--danger); border-radius: 50%; width: 30px; height: 30px; padding: 0; display: inline-grid; place-items: center; animation: rec-pulse 1.2s ease-in-out infinite; }
+.dict.busy { opacity: .7; }
+@keyframes rec-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(240, 80, 80, .5); } 50% { box-shadow: 0 0 0 6px rgba(240, 80, 80, 0); } }
+.callbar .ptt { user-select: none; touch-action: none; }
+.callbar .ptt.on { background: var(--accent); color: #04130f; }
 .m-back { display: none; }
 @media (max-width: 900px) {
   .app { grid-template-columns: 60px 210px 1fr; }

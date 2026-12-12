@@ -17,6 +17,8 @@ is both the desktop app and a server ("host") that anyone can run. No paid tiers
 | **Nested channels and real threads** | Channels nest inside any channel, up to 6 levels deep, and fold away. Category headings group them. A reply can start a thread that stays out of the channel's main flow. |
 | **Wiki per space** | A Wiki tab with Markdown pages and `[[page]]` links, for rules, guides and FAQs. |
 | **Audio controls** | Pick your microphone and speakers. Mic volume goes up to 300%, with noise suppression, echo cancellation, auto gain and a noise gate with a level meter. **For each person in a call:** volume up to 400%, separate stream volume, an optional noise filter, mute-for-me, and their own output device (audio routing). |
+| **Voice typing** | A 🎤 button next to every message box: click it, talk, click it again, and your words appear in the box. In the desktop app, Whisper turns speech into text on your own computer (a 140 MB speech model, downloaded once and checksum-checked), so your voice never leaves it. On Android it uses the phone's speech service, preferring on-device recognition. |
+| **Push to talk** | Settings → Voice & audio: voice activity (the noise gate) or push to talk on any key or mouse side button. In the Windows app the key works even while another window is in front. Calls also get a "Hold to talk" button, which is how it works on phones. |
 
 Space channels can be read by the host, like a forum, so new members can see the history. Private conversations are end-to-end encrypted.
 
@@ -67,13 +69,16 @@ cd android
 
 That release key must never be lost: Android only accepts updates signed with the same key.
 
+**Building the desktop app** needs CMake and libclang for the speech engine. On Windows, CMake comes with Visual Studio and libclang from `pip install libclang` (point `LIBCLANG_PATH` at its `clang/native` folder). On Linux: `apt install cmake clang libclang-dev`. `cargo build --no-default-features` leaves voice typing out (the Docker host image does this).
+
 ## Tests
 
 ```
 cargo test
 node tests/e2e.mjs target/debug/comms(.exe) <scratch folder>      # two hosts: accounts, channels, threads, wiki, files, E2EE across hosts, calls, STUN
 node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real client in two headless Chrome windows: chat, wiki, E2EE, a live call, 1080p60 screen share
-node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background
+node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing
+node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```
 
 ## Known limits (v0.1)

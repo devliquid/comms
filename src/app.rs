@@ -85,6 +85,7 @@ async fn info(State(l): State<Arc<Local>>) -> Json<Value> {
     let running = l.hosting.lock().unwrap().as_ref().map(|(h, a)| (!h.is_finished(), a.clone()));
     Json(json!({
         "app": true, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+        "dictation": crate::dictate::available(), "global_ptt": cfg!(windows),
         "hosting": {"on": s.host_on, "port": s.host_port.unwrap_or(8740), "name": s.host_name, "address": s.host_address,
                     "running": running.as_ref().map(|r| r.0).unwrap_or(false), "url": running.map(|r| crate::server::host_url(&r.1)),
                     "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip()},
@@ -151,6 +152,56 @@ async fn show(State(l): State<Arc<Local>>) -> Json<Value> {
         f();
     }
     Json(json!({"ok": true}))
+}
+
+/// Push-to-talk that works while another window is in front (Windows): streams "1" while the
+/// key (a Windows virtual-key code, e.g. 192 for the ` key) is held and "0" when it is let go.
+#[derive(Deserialize)]
+struct PttQ {
+    vk: i32,
+}
+async fn ptt(axum::extract::Query(q): axum::extract::Query<PttQ>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    #[cfg(windows)]
+    {
+        use axum::response::sse::{Event, KeepAlive, Sse};
+        if !(1..=254).contains(&q.vk) {
+            return axum::http::StatusCode::BAD_REQUEST.into_response();
+        }
+        let vk = q.vk;
+        let tick = tokio::time::interval(std::time::Duration::from_millis(10));
+        let stream = futures_util::stream::unfold((None::<bool>, tick), move |(last, mut tick)| async move {
+            loop {
+                tick.tick().await;
+                // SAFETY: GetAsyncKeyState only reads the key's state.
+                let down = (unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
+                if Some(down) != last {
+                    let ev = Event::default().data(if down { "1" } else { "0" });
+                    return Some((Ok::<_, std::convert::Infallible>(ev), (Some(down), tick)));
+                }
+            }
+        });
+        Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = q.vk;
+        axum::http::StatusCode::NOT_FOUND.into_response()
+    }
+}
+
+/// The local helpers answer only the app's own page: a request another website makes from the
+/// browser carries that site's Origin and is turned away.
+async fn same_origin(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let h = req.headers();
+    if let Some(origin) = h.get(axum::http::header::ORIGIN).and_then(|o| o.to_str().ok()) {
+        let host = h.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+        if origin != format!("http://{host}") {
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    next.run(req).await
 }
 
 async fn open_link(Json(v): Json<Value>) -> Json<Value> {
@@ -255,7 +306,16 @@ pub fn run() {
         .route("/local/update", get(check_update).post(install_update))
         .route("/local/show", post(show))
         .route("/local/open", post(open_link))
-        .with_state(local.clone());
+        .route("/local/ptt", get(ptt))
+        .with_state(local.clone())
+        .merge(
+            Router::new()
+                .route("/local/dictation", get(crate::dictate::status))
+                .route("/local/dictation/download", post(crate::dictate::download))
+                .route("/local/dictate", post(crate::dictate::dictate).layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024)))
+                .with_state(crate::dictate::Dictation::new(&home)),
+        )
+        .layer(axum::middleware::from_fn(same_origin));
     rt.spawn(async move {
         let _ = axum::serve(listener, app).await;
     });

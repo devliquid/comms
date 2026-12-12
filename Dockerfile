@@ -4,7 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY ui ui
-RUN cargo build --release --locked && strip target/release/comms
+RUN cargo build --release --locked --no-default-features && strip target/release/comms
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
