@@ -116,6 +116,22 @@ impl AppState {
     fn online(&self, id: i64) -> bool {
         self.clients.lock().unwrap().get(&id).map(|l| !l.is_empty()).unwrap_or(false)
     }
+    fn status(&self, id: i64) -> (String, String) {
+        self.db.lock().unwrap().query_row("SELECT status, status_text FROM users WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default()
+    }
+    /// Online as others see it: connected and not invisible.
+    fn visible(&self, id: i64) -> bool {
+        self.online(id) && self.status(id).0 != "invisible"
+    }
+    /// Tells everyone who shares a space with this person how they look now.
+    fn push_presence(&self, id: i64) {
+        let (status, text) = self.status(id);
+        let shown = if status == "invisible" { "" } else { status.as_str() };
+        let n = self.neighbours(id);
+        self.push(&n, &json!({"t": "presence", "user": id, "online": self.visible(id), "status": shown, "status_text": text}));
+        // the person's own devices learn their real status too
+        self.push(&[id], &json!({"t": "my_status", "status": status, "status_text": text}));
+    }
     /// The people who may see a call room's state.
     fn room_audience(&self, room: &str) -> Vec<i64> {
         let c = self.db.lock().unwrap();
@@ -212,10 +228,18 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/spaces/{id}/leave", post(leave_space))
         .route("/api/spaces/{id}/invite", post(new_invite))
         .route("/api/spaces/{id}/members/{uid}", patch(set_role).delete(kick))
+        .route("/api/spaces/{id}/bans", get(list_bans).post(ban))
+        .route("/api/spaces/{id}/bans/{uid}", delete(unban))
         .route("/api/spaces/{id}/channels", post(create_channel))
         .route("/api/channels/{id}", patch(update_channel).delete(delete_channel))
         .route("/api/channels/{id}/messages", get(list_messages).post(post_message))
+        .route("/api/channels/{id}/read", post(read_channel))
+        .route("/api/channels/{id}/pins", get(list_pins))
         .route("/api/messages/{id}", patch(edit_message).delete(delete_message))
+        .route("/api/messages/{id}/reactions", post(react))
+        .route("/api/messages/{id}/pin", post(pin_message))
+        .route("/api/search", get(search))
+        .route("/api/mutes/{target}", put(mute).delete(unmute))
         .route("/api/spaces/{id}/wiki", get(list_wiki))
         .route("/api/spaces/{id}/wiki/{slug}", put(save_wiki).delete(delete_wiki))
         .route("/api/convs", post(create_conv))
@@ -355,6 +379,9 @@ async fn me(State(s): S, h: HeaderMap) -> R {
 #[derive(Deserialize)]
 struct UpdateMe {
     display: Option<String>,
+    /// "" (online), "away", "dnd" (do not disturb) or "invisible"
+    status: Option<String>,
+    status_text: Option<String>,
     /// Changing the password: new auth key and the identity key sealed with the new password.
     old_auth_key: Option<String>,
     auth_key: Option<String>,
@@ -363,6 +390,21 @@ struct UpdateMe {
 
 async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
     let u = s.auth(&h)?;
+    if r.status.is_some() || r.status_text.is_some() {
+        {
+            let c = s.db.lock().unwrap();
+            if let Some(st) = &r.status {
+                if !["", "away", "dnd", "invisible"].contains(&st.as_str()) {
+                    return Err(bad("status is online, away, dnd or invisible"));
+                }
+                c.execute("UPDATE users SET status=?1 WHERE id=?2", params![st, u.id]).map_err(dberr)?;
+            }
+            if let Some(t) = &r.status_text {
+                c.execute("UPDATE users SET status_text=?1 WHERE id=?2", params![t.trim().chars().take(80).collect::<String>(), u.id]).map_err(dberr)?;
+            }
+        }
+        s.push_presence(u.id);
+    }
     let c = s.db.lock().unwrap();
     if let Some(d) = r.display.map(|d| d.trim().chars().take(40).collect::<String>()).filter(|d| !d.is_empty()) {
         c.execute("UPDATE users SET display=?1 WHERE id=?2", params![d, u.id]).map_err(dberr)?;
@@ -394,7 +436,7 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
     for sp in &spaces {
         for m in sp["members"].as_array().into_iter().flatten() {
             let id = m["id"].as_i64().unwrap_or(0);
-            if s.online(id) && !online.contains(&id) {
+            if s.visible(id) && !online.contains(&id) {
                 online.push(id);
             }
         }
@@ -412,7 +454,16 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     };
-    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice})))
+    let (mutes, (status, status_text)) = {
+        let c = s.db.lock().unwrap();
+        let mut st = c.prepare("SELECT target FROM mutes WHERE user_id=?1").map_err(dberr)?;
+        let m: Vec<String> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
+        drop(st);
+        drop(c);
+        (m, s.status(u.id))
+    };
+    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
+                   "mutes": mutes, "status": status, "status_text": status_text})))
 }
 
 #[derive(Deserialize)]
@@ -486,17 +537,28 @@ async fn join_space(State(s): S, h: HeaderMap, Json(r): Json<JoinReq>) -> R {
     let (space, audience) = {
         let c = s.db.lock().unwrap();
         let id: i64 = c.query_row("SELECT id FROM spaces WHERE invite=?1", [&code], |r| r.get(0)).optional().map_err(dberr)?.ok_or(ApiErr(StatusCode::NOT_FOUND, "that invite code does not work".into()))?;
+        if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![id, u.id], |_| Ok(())).is_ok() {
+            return Err(ApiErr(StatusCode::FORBIDDEN, "you are banned from this space".into()));
+        }
         c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![id, u.id, db::now()]).map_err(dberr)?;
         (db::space_json(&c, id, u.id).unwrap_or_default(), db::space_members(&c, id))
     };
     s.push(&audience, &json!({"t": "space_changed", "space": space["id"]}));
+    // The people already there learn the newcomer is online, and the newcomer learns who is.
+    s.push_presence(u.id);
+    for m in audience.iter().filter(|m| **m != u.id) {
+        if s.visible(*m) {
+            let (status, text) = s.status(*m);
+            s.push(&[u.id], &json!({"t": "presence", "user": m, "online": true, "status": status, "status_text": text}));
+        }
+    }
     Ok(Json(space))
 }
 
 fn need_role(s: &AppState, space: i64, user: i64, admin: bool) -> Result<String, ApiErr> {
     let c = s.db.lock().unwrap();
     let role = db::role(&c, space, user).ok_or_else(not_found)?;
-    if admin && role == "member" {
+    if admin && db::rank(&role) < 2 {
         return Err(forbidden());
     }
     Ok(role)
@@ -556,9 +618,14 @@ struct RoleReq {
     role: String,
 }
 
+/// The owner names admins and moderators; admins name moderators. Nobody changes their own role
+/// or the role of someone at their level or above.
 async fn set_role(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>, Json(r): Json<RoleReq>) -> R {
     let u = s.auth(&h)?;
-    if need_role(&s, id, u.id, true)? != "owner" || uid == u.id || !["admin", "member"].contains(&r.role.as_str()) {
+    let mine = db::rank(&need_role(&s, id, u.id, true)?);
+    let theirs = db::rank(&need_role(&s, id, uid, false)?);
+    let new = db::rank(&r.role);
+    if uid == u.id || !["admin", "moderator", "member"].contains(&r.role.as_str()) || theirs >= mine || new >= mine {
         return Err(forbidden());
     }
     s.db.lock().unwrap().execute("UPDATE members SET role=?1 WHERE space_id=?2 AND user_id=?3 AND role!='owner'", params![r.role, id, uid]).map_err(dberr)?;
@@ -568,15 +635,76 @@ async fn set_role(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>, 
 
 async fn kick(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R {
     let u = s.auth(&h)?;
-    let mine = need_role(&s, id, u.id, true)?;
-    let theirs = need_role(&s, id, uid, false)?;
-    if theirs == "owner" || (theirs == "admin" && mine != "owner") {
+    let mine = db::rank(&need_role(&s, id, u.id, false)?);
+    let theirs = db::rank(&need_role(&s, id, uid, false)?);
+    if mine < 1 || theirs >= mine {
         return Err(forbidden());
     }
     s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
     s.push(&[uid], &json!({"t": "space_removed", "space": id}));
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct BanReq {
+    user_id: i64,
+    reason: Option<String>,
+}
+
+/// Moderators and up can ban people below them: they leave the space and can't rejoin with a code.
+async fn ban(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<BanReq>) -> R {
+    let u = s.auth(&h)?;
+    let mine = db::rank(&need_role(&s, id, u.id, false)?);
+    let theirs = {
+        let c = s.db.lock().unwrap();
+        db::role(&c, id, r.user_id).map(|x| db::rank(&x)).unwrap_or(0)
+    };
+    if mine < 1 || theirs >= mine || r.user_id == u.id {
+        return Err(forbidden());
+    }
+    {
+        let c = s.db.lock().unwrap();
+        c.query_row("SELECT 1 FROM users WHERE id=?1", [r.user_id], |_| Ok(())).map_err(|_| not_found())?;
+        c.execute(
+            "INSERT OR REPLACE INTO bans(space_id, user_id, by_id, reason, created) VALUES(?1,?2,?3,?4,?5)",
+            params![id, r.user_id, u.id, r.reason.unwrap_or_default().trim().chars().take(200).collect::<String>(), db::now()],
+        )
+        .map_err(dberr)?;
+        c.execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, r.user_id]).map_err(dberr)?;
+    }
+    s.push(&[r.user_id], &json!({"t": "space_removed", "space": id}));
+    space_changed(&s, id);
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn unban(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R {
+    let u = s.auth(&h)?;
+    if db::rank(&need_role(&s, id, u.id, false)?) < 1 {
+        return Err(forbidden());
+    }
+    s.db.lock().unwrap().execute("DELETE FROM bans WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn list_bans(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    if db::rank(&need_role(&s, id, u.id, false)?) < 1 {
+        return Err(forbidden());
+    }
+    let c = s.db.lock().unwrap();
+    let mut st = c
+        .prepare("SELECT b.user_id, u.name, u.display, b.reason, b.created, bu.display FROM bans b JOIN users u ON u.id=b.user_id LEFT JOIN users bu ON bu.id=b.by_id WHERE b.space_id=?1 ORDER BY b.created DESC")
+        .map_err(dberr)?;
+    let bans: Vec<Value> = st
+        .query_map([id], |r| {
+            Ok(json!({"user_id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "reason": r.get::<_, String>(3)?,
+                      "created": r.get::<_, i64>(4)?, "by": r.get::<_, Option<String>>(5)?}))
+        })
+        .map_err(dberr)?
+        .flatten()
+        .collect();
+    Ok(Json(json!({"bans": bans})))
 }
 
 #[derive(Deserialize)]
@@ -668,6 +796,8 @@ async fn delete_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
 #[derive(Deserialize)]
 struct ListQ {
     before: Option<i64>,
+    /// Messages around this one (for jumping to a search result or a pin).
+    around: Option<i64>,
     thread: Option<i64>,
     limit: Option<i64>,
 }
@@ -678,9 +808,20 @@ async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q):
     let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
     db::role(&c, space, u.id).ok_or_else(not_found)?;
     let limit = q.limit.unwrap_or(60).clamp(1, 200);
-    let base = "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
-                (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id), (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id)
-                FROM messages m JOIN users u ON u.id = m.author_id";
+    let base = db::MSG_SELECT;
+    if let Some(at) = q.around {
+        let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND m.thread_root IS NULL AND m.id < ?2 ORDER BY m.id DESC LIMIT 30")).map_err(dberr)?;
+        let mut before: Vec<Value> = st.query_map(params![id, at], db::row_message).map_err(dberr)?.flatten().collect();
+        before.reverse();
+        let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND m.thread_root IS NULL AND m.id >= ?2 ORDER BY m.id LIMIT 301")).map_err(dberr)?;
+        let mut after: Vec<Value> = st.query_map(params![id, at], db::row_message).map_err(dberr)?.flatten().collect();
+        let more_after = after.len() > 300;
+        after.truncate(300);
+        let more_before = before.len() == 30;
+        before.extend(after);
+        db::enrich(&c, &mut before);
+        return Ok(Json(json!({"messages": before, "more_after": more_after, "more_before": more_before})));
+    }
     let mut out: Vec<Value> = if let Some(root) = q.thread {
         let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND (m.id=?2 OR m.thread_root=?2) ORDER BY m.id")).map_err(dberr)?;
         let v = st.query_map(params![id, root], db::row_message).map_err(dberr)?.flatten().collect();
@@ -690,16 +831,19 @@ async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q):
         let v: Vec<Value> = st.query_map(params![id, q.before.unwrap_or(i64::MAX), limit], db::row_message).map_err(dberr)?.flatten().collect();
         v
     };
+    let more_before = q.thread.is_none() && out.len() as i64 == limit;
     if q.thread.is_none() {
         out.reverse();
     }
-    Ok(Json(json!({"messages": out})))
+    db::enrich(&c, &mut out);
+    Ok(Json(json!({"messages": out, "more_before": more_before})))
 }
 
 #[derive(Deserialize)]
 struct PostReq {
     body: String,
     thread_root: Option<i64>,
+    reply_to: Option<i64>,
     #[serde(default)]
     files: Vec<Value>,
 }
@@ -723,9 +867,17 @@ async fn post_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
                 return Err(bad("that thread is gone"));
             }
         }
+        let reply_to = match r.reply_to {
+            Some(rid) => c.query_row("SELECT id FROM messages WHERE id=?1 AND channel_id=?2", params![rid, id], |r| r.get::<_, i64>(0)).optional().map_err(dberr)?,
+            None => None,
+        };
         let files = serde_json::to_string(&r.files.iter().take(10).collect::<Vec<_>>()).unwrap();
-        c.execute("INSERT INTO messages(channel_id, thread_root, author_id, body, files, created) VALUES(?1,?2,?3,?4,?5,?6)", params![id, r.thread_root, u.id, body, files, db::now()]).map_err(dberr)?;
+        c.execute("INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, r.thread_root, u.id, body, files, db::now(), reply_to]).map_err(dberr)?;
         let mid = c.last_insert_rowid();
+        // Writing in a channel means you have read it.
+        if r.thread_root.is_none() {
+            c.execute("INSERT INTO channel_read(user_id, channel_id, last_read) VALUES(?1,?2,?3) ON CONFLICT(user_id, channel_id) DO UPDATE SET last_read=MAX(last_read, excluded.last_read)", params![u.id, id, mid]).map_err(dberr)?;
+        }
         (db::message_json(&c, mid).unwrap_or_default(), db::space_members(&c, space))
     };
     s.push(&members, &json!({"t": "message", "message": msg}));
@@ -767,7 +919,7 @@ async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
             c.query_row("SELECT author_id, channel_id, thread_root FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
         let (space, _) = db::channel_space(&c, channel).ok_or_else(not_found)?;
         let role = db::role(&c, space, u.id).ok_or_else(not_found)?;
-        if author != u.id && role == "member" {
+        if author != u.id && db::rank(&role) < 1 {
             return Err(forbidden());
         }
         c.execute("DELETE FROM messages WHERE id=?1", [id]).map_err(dberr)?;
@@ -779,6 +931,173 @@ async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
             s.push(&members, &json!({"t": "message_changed", "message": rm}));
         }
     }
+    Ok(Json(json!({"ok": true})))
+}
+
+/// The channel and space of a message, if this person is in that space.
+fn message_place(c: &Connection, msg: i64, user: i64) -> Result<(i64, i64, String), ApiErr> {
+    let channel: i64 = c.query_row("SELECT channel_id FROM messages WHERE id=?1", [msg], |r| r.get(0)).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (space, _) = db::channel_space(c, channel).ok_or_else(not_found)?;
+    let role = db::role(c, space, user).ok_or_else(not_found)?;
+    Ok((channel, space, role))
+}
+
+#[derive(Deserialize)]
+struct ReactReq {
+    emoji: String,
+}
+
+/// Adds the reaction, or takes it away if this person already gave it.
+async fn react(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ReactReq>) -> R {
+    let u = s.auth(&h)?;
+    let emoji = r.emoji.trim().to_string();
+    if emoji.is_empty() || emoji.chars().count() > 8 || emoji.chars().any(|c| c.is_control() || c.is_ascii_alphanumeric() || c == ' ') {
+        return Err(bad("a reaction is one emoji"));
+    }
+    let (msg, members) = {
+        let c = s.db.lock().unwrap();
+        let (_, space, _) = message_place(&c, id, u.id)?;
+        let removed = c.execute("DELETE FROM reactions WHERE message_id=?1 AND user_id=?2 AND emoji=?3", params![id, u.id, emoji]).map_err(dberr)?;
+        if removed == 0 {
+            let kinds: i64 = c.query_row("SELECT COUNT(DISTINCT emoji) FROM reactions WHERE message_id=?1", [id], |r| r.get(0)).map_err(dberr)?;
+            let have: bool = c.query_row("SELECT 1 FROM reactions WHERE message_id=?1 AND emoji=?2", params![id, emoji], |_| Ok(true)).optional().map_err(dberr)?.unwrap_or(false);
+            if kinds >= 20 && !have {
+                return Err(bad("this message has 20 kinds of reactions already"));
+            }
+            c.execute("INSERT INTO reactions(message_id, user_id, emoji, created) VALUES(?1,?2,?3,?4)", params![id, u.id, emoji, db::now()]).map_err(dberr)?;
+        }
+        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space))
+    };
+    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    Ok(Json(msg))
+}
+
+#[derive(Deserialize)]
+struct PinReq {
+    pinned: bool,
+}
+
+/// Moderators and up pin messages to the top of a channel.
+async fn pin_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<PinReq>) -> R {
+    let u = s.auth(&h)?;
+    let (msg, members, channel) = {
+        let c = s.db.lock().unwrap();
+        let (channel, space, role) = message_place(&c, id, u.id)?;
+        if db::rank(&role) < 1 {
+            return Err(forbidden());
+        }
+        if r.pinned {
+            let n: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE channel_id=?1 AND pinned_at IS NOT NULL", [channel], |r| r.get(0)).map_err(dberr)?;
+            if n >= 50 {
+                return Err(bad("a channel can have 50 pinned messages; unpin one first"));
+            }
+            c.execute("UPDATE messages SET pinned_at=?1, pinned_by=?2 WHERE id=?3", params![db::now(), u.id, id]).map_err(dberr)?;
+        } else {
+            c.execute("UPDATE messages SET pinned_at=NULL, pinned_by=NULL WHERE id=?1", [id]).map_err(dberr)?;
+        }
+        (db::message_json(&c, id).unwrap_or_default(), db::space_members(&c, space), channel)
+    };
+    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    s.push(&members, &json!({"t": "pins_changed", "channel_id": channel}));
+    Ok(Json(msg))
+}
+
+async fn list_pins(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
+    db::role(&c, space, u.id).ok_or_else(not_found)?;
+    let mut st = c.prepare(&format!("{} WHERE m.channel_id=?1 AND m.pinned_at IS NOT NULL ORDER BY m.pinned_at DESC", db::MSG_SELECT)).map_err(dberr)?;
+    let mut v: Vec<Value> = st.query_map([id], db::row_message).map_err(dberr)?.flatten().collect();
+    db::enrich(&c, &mut v);
+    Ok(Json(json!({"messages": v})))
+}
+
+#[derive(Deserialize)]
+struct ReadChReq {
+    /// Read up to this message; left out means everything.
+    id: Option<i64>,
+}
+
+async fn read_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ReadChReq>) -> R {
+    let u = s.auth(&h)?;
+    let c = s.db.lock().unwrap();
+    let (space, _) = db::channel_space(&c, id).ok_or_else(not_found)?;
+    db::role(&c, space, u.id).ok_or_else(not_found)?;
+    let upto = match r.id {
+        Some(x) => x,
+        None => c.query_row("SELECT COALESCE(MAX(id),0) FROM messages WHERE channel_id=?1", [id], |r| r.get(0)).map_err(dberr)?,
+    };
+    c.execute(
+        "INSERT INTO channel_read(user_id, channel_id, last_read) VALUES(?1,?2,?3) ON CONFLICT(user_id, channel_id) DO UPDATE SET last_read=MAX(last_read, excluded.last_read)",
+        params![u.id, id, upto],
+    )
+    .map_err(dberr)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct SearchQ {
+    q: String,
+    space: Option<i64>,
+    channel: Option<i64>,
+}
+
+/// Finds messages (and file names) in the channels of your spaces, newest first.
+async fn search(State(s): S, h: HeaderMap, Query(q): Query<SearchQ>) -> R {
+    let u = s.auth(&h)?;
+    let words: Vec<String> = q.q.split_whitespace().take(8).map(|w| w.to_lowercase()).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return Ok(Json(json!({"messages": []})));
+    }
+    let c = s.db.lock().unwrap();
+    let mut sql = format!(
+        "{} JOIN channels ch ON ch.id=m.channel_id JOIN members mb ON mb.space_id=ch.space_id AND mb.user_id=?1 WHERE 1=1",
+        db::MSG_SELECT
+    );
+    let mut args: Vec<rusqlite::types::Value> = vec![u.id.into()];
+    for w in &words {
+        let pat = format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        args.push(pat.into());
+        let n = args.len();
+        sql.push_str(&format!(" AND (lower(m.body) LIKE ?{n} ESCAPE '\\' OR lower(m.files) LIKE ?{n} ESCAPE '\\' OR lower(u.display) LIKE ?{n} ESCAPE '\\')"));
+    }
+    if let Some(sp) = q.space {
+        args.push(sp.into());
+        sql.push_str(&format!(" AND ch.space_id=?{}", args.len()));
+    }
+    if let Some(ch) = q.channel {
+        args.push(ch.into());
+        sql.push_str(&format!(" AND m.channel_id=?{}", args.len()));
+    }
+    sql.push_str(" ORDER BY m.id DESC LIMIT 50");
+    let mut st = c.prepare(&sql).map_err(dberr)?;
+    let mut v: Vec<Value> = st.query_map(rusqlite::params_from_iter(args), db::row_message).map_err(dberr)?.flatten().collect();
+    db::enrich(&c, &mut v);
+    for m in v.iter_mut() {
+        let name: Option<String> = c.query_row("SELECT name FROM channels WHERE id=?1", [m["channel_id"].as_i64().unwrap_or(0)], |r| r.get(0)).optional().map_err(dberr)?;
+        m["channel_name"] = json!(name);
+    }
+    Ok(Json(json!({"messages": v})))
+}
+
+/// Muting a channel ("ch:5"), a space ("sp:2") or a conversation ("conv:<id>") stops its
+/// notifications and unread dots for you (mentions still count).
+async fn mute(State(s): S, h: HeaderMap, Path(target): Path<String>) -> R {
+    let u = s.auth(&h)?;
+    let ok = target.split_once(':').map(|(k, v)| ["ch", "sp", "conv"].contains(&k) && !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or(false);
+    if !ok {
+        return Err(bad("unknown thing to mute"));
+    }
+    s.db.lock().unwrap().execute("INSERT OR IGNORE INTO mutes(user_id, target) VALUES(?1,?2)", params![u.id, target]).map_err(dberr)?;
+    s.push(&[u.id], &json!({"t": "mutes", "target": target, "muted": true}));
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn unmute(State(s): S, h: HeaderMap, Path(target): Path<String>) -> R {
+    let u = s.auth(&h)?;
+    s.db.lock().unwrap().execute("DELETE FROM mutes WHERE user_id=?1 AND target=?2", params![u.id, target]).map_err(dberr)?;
+    s.push(&[u.id], &json!({"t": "mutes", "target": target, "muted": false}));
     Ok(Json(json!({"ok": true})))
 }
 
@@ -933,11 +1252,12 @@ async fn list_dms(State(s): S, h: HeaderMap, Path(id): Path<String>, Query(q): Q
     if !conv_member(&c, &id, u.id) {
         return Err(not_found());
     }
-    let mut st = c.prepare("SELECT id, seq, sender, envelope, created FROM dms WHERE conv_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT 80").map_err(dberr)?;
+    let mut st = c.prepare("SELECT id, seq, sender, envelope, created, quiet FROM dms WHERE conv_id=?1 AND seq < ?2 ORDER BY seq DESC LIMIT 200").map_err(dberr)?;
     let mut v: Vec<Value> = st
         .query_map(params![id, q.before.unwrap_or(i64::MAX)], |r| {
             Ok(json!({"id": r.get::<_, String>(0)?, "seq": r.get::<_, i64>(1)?, "sender": r.get::<_, String>(2)?,
-                      "envelope": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(), "created": r.get::<_, i64>(4)?}))
+                      "envelope": serde_json::from_str::<Value>(&r.get::<_, String>(3)?).unwrap_or_default(), "created": r.get::<_, i64>(4)?,
+                      "quiet": r.get::<_, i64>(5)? != 0}))
         })
         .map_err(dberr)?
         .flatten()
@@ -947,11 +1267,11 @@ async fn list_dms(State(s): S, h: HeaderMap, Path(id): Path<String>, Query(q): Q
 }
 
 /// Stores a sealed message and tells the local members. Returns the stored message.
-fn store_dm(s: &AppState, conv: &str, id: &str, sender: &str, envelope: &Value, created: i64) -> Result<Value, ApiErr> {
+fn store_dm(s: &AppState, conv: &str, id: &str, sender: &str, envelope: &Value, created: i64, quiet: bool) -> Result<Value, ApiErr> {
     let c = s.db.lock().unwrap();
     let seq: i64 = c.query_row("SELECT COALESCE(MAX(seq),0)+1 FROM dms WHERE conv_id=?1", [conv], |r| r.get(0)).map_err(dberr)?;
-    let n = c.execute("INSERT OR IGNORE INTO dms(id, conv_id, seq, sender, envelope, created) VALUES(?1,?2,?3,?4,?5,?6)", params![id, conv, seq, sender, envelope.to_string(), created]).map_err(dberr)?;
-    let msg = json!({"id": id, "conv": conv, "seq": seq, "sender": sender, "envelope": envelope, "created": created});
+    let n = c.execute("INSERT OR IGNORE INTO dms(id, conv_id, seq, sender, envelope, created, quiet) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, conv, seq, sender, envelope.to_string(), created, quiet as i64]).map_err(dberr)?;
+    let msg = json!({"id": id, "conv": conv, "seq": seq, "sender": sender, "envelope": envelope, "created": created, "quiet": quiet});
     if n == 1 {
         let mut st = c.prepare("SELECT user_id FROM conv_local WHERE conv_id=?1").map_err(dberr)?;
         let locals: Vec<i64> = st.query_map([conv], |r| r.get(0)).map_err(dberr)?.flatten().collect();
@@ -967,6 +1287,9 @@ fn store_dm(s: &AppState, conv: &str, id: &str, sender: &str, envelope: &Value, 
 struct DmReq {
     id: String,
     envelope: Value,
+    /// A reaction, edit, removal or pin: delivered like any message, but not counted as new.
+    #[serde(default)]
+    quiet: bool,
 }
 
 async fn post_dm(State(s): S, h: HeaderMap, Path(conv): Path<String>, Json(r): Json<DmReq>) -> R {
@@ -984,13 +1307,13 @@ async fn post_dm(State(s): S, h: HeaderMap, Path(conv): Path<String>, Json(r): J
     };
     let me = s.addr(&u.name);
     let created = db::now();
-    let msg = store_dm(&s, &conv, &r.id, &me, &r.envelope, created)?;
+    let msg = store_dm(&s, &conv, &r.id, &me, &r.envelope, created, r.quiet)?;
     // Hand it to every other host with people in this conversation.
     let mut hosts: Vec<String> = members.iter().filter_map(|m| m.split_once('@').map(|x| x.1.to_string())).filter(|h| *h != s.cfg.host).collect();
     hosts.sort();
     hosts.dedup();
     if !hosts.is_empty() {
-        let payload = json!({"origin": s.cfg.host, "id": r.id, "conv": {"id": conv, "title": title, "members": members}, "sender": me, "envelope": r.envelope, "created": created});
+        let payload = json!({"origin": s.cfg.host, "id": r.id, "conv": {"id": conv, "title": title, "members": members}, "sender": me, "envelope": r.envelope, "created": created, "quiet": r.quiet});
         let digest = {
             use sha2::{Digest, Sha256};
             hex::encode(Sha256::digest(payload.to_string().as_bytes()))
@@ -1106,7 +1429,7 @@ async fn fed_inbox(State(s): S, body: String) -> R {
     if locals.is_empty() {
         return Err(not_found());
     }
-    store_dm(&s, &conv, &id, &sender, &v["envelope"], db::now())?;
+    store_dm(&s, &conv, &id, &sender, &v["envelope"], db::now(), v["quiet"].as_bool().unwrap_or(false))?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1216,8 +1539,7 @@ async fn client(s: Arc<AppState>, user: User, socket: WebSocket) {
     let was_online = s.online(user.id);
     s.clients.lock().unwrap().entry(user.id).or_default().push((conn, tx.clone()));
     if !was_online {
-        let n = s.neighbours(user.id);
-        s.push(&n, &json!({"t": "presence", "user": user.id, "online": true}));
+        s.push_presence(user.id);
     }
     let _ = tx.send(json!({"t": "hello", "conn": conn}).to_string());
     let (mut sink, mut stream) = socket.split();
@@ -1250,8 +1572,7 @@ async fn client(s: Arc<AppState>, user: User, socket: WebSocket) {
         }
     }
     if !s.online(user.id) {
-        let n = s.neighbours(user.id);
-        s.push(&n, &json!({"t": "presence", "user": user.id, "online": false}));
+        s.push_presence(user.id);
     }
 }
 

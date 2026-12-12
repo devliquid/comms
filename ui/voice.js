@@ -313,8 +313,14 @@ class Call {
   onJoined(peers) { for (const u of peers) this.peer(u.user_id, u.conn, u, true); }
 
   onRoom(users) {
+    const before = this.users ? new Set(this.users.map((u) => u.user_id + ':' + u.conn)) : null;
     this.users = users;
     const here = new Set(users.map((u) => u.user_id + ':' + u.conn));
+    if (before && this.onPeople) {
+      const me = this.acc.state.user.id + ':' + this.acc.conn;
+      const joined = [...here].filter((k) => !before.has(k) && k !== me).length, left = [...before].filter((k) => !here.has(k) && k !== me).length;
+      if (joined || left) this.onPeople(joined, left);
+    }
     for (const u of users) { const p = this.peers.get(u.user_id + ':' + u.conn); if (p) { p.info = u; } }
     for (const [k, p] of this.peers) if (!here.has(k)) this.dropPeer(p);
     this.onChange();

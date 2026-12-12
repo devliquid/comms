@@ -33,9 +33,44 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
             sender TEXT NOT NULL, envelope TEXT NOT NULL, created INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS dms_by_conv ON dms(conv_id, seq);
          CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, digest TEXT NOT NULL, created INTEGER NOT NULL);
-         CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, created INTEGER NOT NULL);",
+         CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, created INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS reactions(message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
+            emoji TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(message_id, user_id, emoji));
+         CREATE TABLE IF NOT EXISTS channel_read(user_id INTEGER NOT NULL, channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+            last_read INTEGER NOT NULL, PRIMARY KEY(user_id, channel_id));
+         CREATE TABLE IF NOT EXISTS mutes(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target TEXT NOT NULL, PRIMARY KEY(user_id, target));
+         CREATE TABLE IF NOT EXISTS bans(space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
+            by_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY(space_id, user_id));",
     )?;
+    // Columns added after the first release (older databases get them here).
+    add_column(&c, "messages", "reply_to", "INTEGER")?;
+    add_column(&c, "messages", "pinned_at", "INTEGER")?;
+    add_column(&c, "messages", "pinned_by", "INTEGER")?;
+    add_column(&c, "users", "status", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "users", "status_text", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "dms", "quiet", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(&c, "members", "last_seen", "INTEGER")?;
+    c.execute_batch("CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions(message_id);")?;
     Ok(c)
+}
+
+fn add_column(c: &Connection, table: &str, col: &str, def: &str) -> rusqlite::Result<()> {
+    let mut st = c.prepare(&format!("PRAGMA table_info({table})"))?;
+    let have = st.query_map([], |r| r.get::<_, String>(1))?.flatten().any(|n| n == col);
+    if !have {
+        c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}"))?;
+    }
+    Ok(())
+}
+
+/// Owner 3, admin 2, moderator 1, member 0.
+pub fn rank(role: &str) -> u8 {
+    match role {
+        "owner" => 3,
+        "admin" => 2,
+        "moderator" => 1,
+        _ => 0,
+    }
 }
 
 pub fn now() -> i64 {
@@ -98,18 +133,48 @@ pub fn channel_space(c: &Connection, channel: i64) -> Option<(i64, String)> {
     c.query_row("SELECT space_id, kind FROM channels WHERE id=?1", [channel], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
 }
 
+/// The columns row_message reads; add a WHERE / ORDER BY after it.
+pub const MSG_SELECT: &str = "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
+        (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id), (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id),
+        m.reply_to, m.pinned_at, m.pinned_by
+        FROM messages m JOIN users u ON u.id = m.author_id";
+
 pub fn message_json(c: &Connection, id: i64) -> Option<Value> {
-    c.query_row(
-        "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
-                (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id),
-                (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id)
-         FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?1",
-        [id],
-        row_message,
-    )
-    .optional()
-    .ok()
-    .flatten()
+    let mut v = c.query_row(&format!("{MSG_SELECT} WHERE m.id = ?1"), [id], row_message).optional().ok().flatten()?;
+    enrich(c, std::slice::from_mut(&mut v));
+    Some(v)
+}
+
+/// Adds reactions and the message being replied to.
+pub fn enrich(c: &Connection, list: &mut [Value]) {
+    let Ok(mut rs) = c.prepare("SELECT emoji, user_id FROM reactions WHERE message_id=?1 ORDER BY created") else { return };
+    let Ok(mut rp) = c.prepare("SELECT m.id, m.author_id, u.display, m.body, m.files FROM messages m JOIN users u ON u.id=m.author_id WHERE m.id=?1") else { return };
+    for m in list.iter_mut() {
+        let id = m["id"].as_i64().unwrap_or(0);
+        let mut groups: Vec<(String, Vec<i64>)> = vec![];
+        if let Ok(rows) = rs.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            for (e, u) in rows.flatten() {
+                match groups.iter_mut().find(|g| g.0 == e) {
+                    Some(g) => g.1.push(u),
+                    None => groups.push((e, vec![u])),
+                }
+            }
+        }
+        m["reactions"] = json!(groups.into_iter().map(|(e, u)| json!({"emoji": e, "users": u})).collect::<Vec<_>>());
+        if let Some(rid) = m["reply_to"].as_i64() {
+            let r = rp
+                .query_row([rid], |r| {
+                    let body: String = r.get(3)?;
+                    let files: String = r.get(4)?;
+                    Ok(json!({"id": r.get::<_, i64>(0)?, "author_id": r.get::<_, i64>(1)?, "author": r.get::<_, String>(2)?,
+                              "body": body.chars().take(200).collect::<String>(), "files": files != "[]"}))
+                })
+                .optional()
+                .ok()
+                .flatten();
+            m["reply"] = r.unwrap_or(json!({"id": rid, "gone": true}));
+        }
+    }
 }
 
 pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {
@@ -120,6 +185,7 @@ pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "body": r.get::<_, String>(6)?, "files": serde_json::from_str::<Value>(&files).unwrap_or(json!([])),
         "created": r.get::<_, i64>(8)?, "edited": r.get::<_, Option<i64>>(9)?,
         "replies": r.get::<_, i64>(10)?, "last_reply": r.get::<_, Option<i64>>(11)?,
+        "reply_to": r.get::<_, Option<i64>>(12)?, "pinned_at": r.get::<_, Option<i64>>(13)?, "pinned_by": r.get::<_, Option<i64>>(14)?,
     }))
 }
 
@@ -127,8 +193,10 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
     let (name, owner, invite): (String, i64, String) =
         c.query_row("SELECT name, owner_id, invite FROM spaces WHERE id=?1", [space], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
     let my_role = role(c, space, me)?;
+    let my_name: String = c.query_row("SELECT name FROM users WHERE id=?1", [me], |r| r.get(0)).unwrap_or_default();
+    let joined: i64 = c.query_row("SELECT joined FROM members WHERE space_id=?1 AND user_id=?2", params![space, me], |r| r.get(0)).unwrap_or(0);
     let mut st = c.prepare("SELECT id, parent_id, name, kind, topic, position FROM channels WHERE space_id=?1 ORDER BY position, id").ok()?;
-    let channels: Vec<Value> = st
+    let mut channels: Vec<Value> = st
         .query_map([space], |r| {
             Ok(json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "name": r.get::<_, String>(2)?,
                       "kind": r.get::<_, String>(3)?, "topic": r.get::<_, String>(4)?, "position": r.get::<_, i64>(5)?}))
@@ -136,13 +204,39 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
         .ok()?
         .flatten()
         .collect();
-    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
+    // Unread messages (top level, by others) and mentions of me, per text channel. A channel never
+    // opened counts from when I joined the space.
+    for ch in channels.iter_mut().filter(|c| c["kind"] == "text") {
+        let id = ch["id"].as_i64().unwrap_or(0);
+        let last: Option<i64> = c.query_row("SELECT last_read FROM channel_read WHERE user_id=?1 AND channel_id=?2", params![me, id], |r| r.get(0)).optional().ok().flatten();
+        let (cond, arg) = match last {
+            Some(l) => ("m.id > ?2", l),
+            None => ("m.created > ?2", joined),
+        };
+        let (unread, mentions): (i64, i64) = c
+            .query_row(
+                &format!("SELECT COUNT(*), COALESCE(SUM(CASE WHEN (' ' || lower(m.body) || ' ') LIKE ?4 OR lower(m.body) LIKE '%@everyone%' THEN 1 ELSE 0 END),0)
+                          FROM messages m WHERE m.channel_id=?1 AND {cond} AND m.thread_root IS NULL AND m.author_id != ?3"),
+                params![id, arg, me, format!("%@{}%", my_name.to_lowercase())],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap_or((0, 0));
+        ch["unread"] = json!(unread);
+        ch["mentions"] = json!(mentions);
+    }
+    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role, u.status, u.status_text FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
     let members: Vec<Value> = st
-        .query_map([space], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?})))
+        .query_map([space], |r| {
+            let status: String = r.get(4)?;
+            // Someone invisible looks offline to everyone else.
+            let shown = if status == "invisible" && r.get::<_, i64>(0)? != me { String::new() } else { status };
+            Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
+                      "status": shown, "status_text": r.get::<_, String>(5)?}))
+        })
         .ok()?
         .flatten()
         .collect();
-    let admin = my_role != "member";
+    let admin = rank(&my_role) >= 2;
     Ok::<_, ()>(json!({"id": space, "name": name, "owner_id": owner, "invite": if admin { Value::from(invite) } else { Value::Null },
                        "role": my_role, "channels": channels, "members": members}))
     .ok()
@@ -151,7 +245,8 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
 pub fn conv_json(c: &Connection, conv: &str, me: i64) -> Option<Value> {
     let (title, members, created): (String, String, i64) =
         c.query_row("SELECT title, members, created FROM convs WHERE id=?1", [conv], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().ok().flatten()?;
-    let last: Option<(i64, i64)> = c.query_row("SELECT seq, created FROM dms WHERE conv_id=?1 ORDER BY seq DESC LIMIT 1", [conv], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+    // Quiet messages (reactions, edits, pins) don't count as new messages.
+    let last: Option<(i64, i64)> = c.query_row("SELECT seq, created FROM dms WHERE conv_id=?1 AND quiet=0 ORDER BY seq DESC LIMIT 1", [conv], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
     let last_read: i64 = c.query_row("SELECT last_read FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, me], |r| r.get(0)).unwrap_or(0);
     Some(json!({"id": conv, "title": title, "members": serde_json::from_str::<Value>(&members).unwrap_or(json!([])), "created": created,
                 "last_seq": last.map(|l| l.0).unwrap_or(0), "last_at": last.map(|l| l.1).unwrap_or(created), "last_read": last_read}))

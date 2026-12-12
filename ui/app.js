@@ -101,7 +101,8 @@ class Account {
     Object.assign(this, saved);
     this.state = null; this.ws = null; this.conn = 0; this.info = {};
     this.msgs = new Map(); this.threads = new Map(); this.dms = new Map(); this.plain = new Map();
-    this.unread = new Set(); this.online = new Set(); this.typing = new Map(); this.keys = new Map();
+    this.online = new Set(); this.typing = new Map(); this.keys = new Map();
+    this.more = new Map(); this.pins = new Map(); this.dmShown = new Map();
     this.wiki = new Map(); this.backoff = 1000; this.signedOut = false;
   }
   save() { return { url: this.url, host: this.host, token: this.token, name: this.name, addr: this.addr, priv: this.priv, pub: this.pub }; }
@@ -178,11 +179,15 @@ function onEvent(acc, ev) {
     case 'message': {
       const m = ev.message;
       if (m.thread_root) { const t = acc.threads.get(m.thread_root); if (t && !t.some((x) => x.id === m.id)) t.push(m); }
-      else { const list = acc.msgs.get(m.channel_id); if (list && !list.some((x) => x.id === m.id)) list.push(m); }
+      else { const list = acc.msgs.get(m.channel_id); if (list && !acc.more.get('after:' + m.channel_id) && !list.some((x) => x.id === m.id)) list.push(m); }
       const open = acc === curAcc() && view.kind === 'space' && view.channelId === m.channel_id && !document.hidden;
-      if (!open && !m.thread_root && m.author.id !== st.user.id) acc.unread.add('ch:' + m.channel_id);
+      const sp = st.spaces.find((x) => x.channels.some((c) => c.id === m.channel_id));
+      const ch = sp && sp.channels.find((c) => c.id === m.channel_id);
+      const mine = m.author.id === st.user.id, ment = !mine && mentions(acc, m.body);
+      if (!m.thread_root && ch) { if (open) markRead(acc, m.channel_id, m.id); else if (!mine) { ch.unread = (ch.unread || 0) + 1; if (ment) ch.mentions = (ch.mentions || 0) + 1; } }
       acc.typing.delete(m.channel_id + ':' + m.author.id);
-      if (m.author.id !== st.user.id && mentions(acc, m.body)) notify(acc, m.author.display + ' mentioned you', m.body);
+      if (ment) { notify(acc, m.author.display + ' mentioned you', m.body); sfx('mention', acc); }
+      else if (!mine && !open && !m.thread_root && ch && !chMuted(acc, sp, ch)) { notify(acc, m.author.display + ' in #' + ch.name, m.body, true); sfx('message', acc); }
       refreshMain(); renderSide(); renderRail();
       break;
     }
@@ -209,6 +214,9 @@ function onEvent(acc, ev) {
       st.spaces = st.spaces.filter((s) => s.id !== ev.space);
       if (acc === curAcc() && view.spaceId === ev.space) go({ kind: 'home' }); else render();
       break;
+    case 'pins_changed': acc.pins.delete(ev.channel_id); if (acc === curAcc() && view.panel === 'pins') renderRight(); break;
+    case 'mutes': { const set = new Set(st.mutes || []); if (ev.muted) set.add(ev.target); else set.delete(ev.target); st.mutes = [...set]; renderSide(); renderRail(); if (acc === curAcc()) renderMain(); break; }
+    case 'my_status': st.status = ev.status; st.status_text = ev.status_text; renderSide(); break;
     case 'wiki_changed': acc.wiki.delete(ev.space); if (acc === curAcc() && view.spaceId === ev.space && view.tab === 'wiki') loadWiki(acc, ev.space); break;
     case 'conv': if (!acc.conv(ev.conv.id)) st.convs.push(ev.conv); render(); break;
     case 'dm': {
@@ -218,11 +226,17 @@ function onEvent(acc, ev) {
       const c = acc.conv(m.conv);
       const open = acc === curAcc() && view.kind === 'home' && view.convId === m.conv && !document.hidden;
       if (m.sender === acc.addr || open) { c.last_read = m.seq; if (open) acc.api('POST', `/api/convs/${m.conv}/read`, { seq: m.seq }).catch(() => {}); }
-      else openDm(acc, m).then((p) => notify(acc, 'Message from ' + m.sender.split('@')[0], p.text || 'sent a file'));
+      else openDm(acc, m).then((p) => {
+        if (p.kind || m.quiet || isMuted(acc, 'conv:' + m.conv)) return;
+        notify(acc, 'Message from ' + m.sender.split('@')[0], p.text || 'sent a file'); sfx('message', acc);
+      });
       refreshMain(); renderSide(); renderRail();
       break;
     }
-    case 'presence': if (ev.online) acc.online.add(ev.user); else acc.online.delete(ev.user); renderSide(); renderMembers(); break;
+    case 'presence':
+      if (ev.online) acc.online.add(ev.user); else acc.online.delete(ev.user);
+      if ('status' in ev) for (const sp of st.spaces) for (const mb of sp.members) if (mb.id === ev.user) { mb.status = ev.status; mb.status_text = ev.status_text; }
+      renderSide(); renderMembers(); break;
     case 'typing': {
       const k = ev.channel + ':' + ev.user.id;
       acc.typing.set(k, { name: ev.user.display, until: Date.now() + 6000, channel: ev.channel });
@@ -248,7 +262,9 @@ function onEvent(acc, ev) {
 }
 
 function mentions(acc, body) { return new RegExp('(^|\\s)@(' + acc.name + '|' + acc.addr.replace(/[.]/g, '\\.') + '|everyone)\\b', 'i').test(body || ''); }
-function notify(acc, title, body) {
+function notify(acc, title, body, quietly) {
+  if (acc && acc.state && acc.state.status === 'dnd') return; // do not disturb
+  if (quietly && !store.get('notifyAll', false)) return; // ordinary channel messages only when asked for
   if (Android) { if (store.get('notify', true)) Android.notify(String(title), String(body).slice(0, 140)); return; }
   if (!document.hidden && document.hasFocus()) return;
   if (store.get('notify', true) && 'Notification' in window) {
@@ -270,14 +286,15 @@ function render() {
 function renderRail() {
   const rail = $('.rail'); if (!rail) return;
   let dmUnread = 0;
-  for (const a of accounts) for (const c of a.state?.convs || []) if (c.last_seq > c.last_read) dmUnread++;
+  for (const a of accounts) for (const c of a.state?.convs || []) if (c.last_seq > c.last_read && !isMuted(a, 'conv:' + c.id)) dmUnread++;
   let h = `<div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
   accounts.forEach((a, i) => {
     if (accounts.length > 1 || a.offline || a.signedOut) h += `<div class="host-label" title="${esc(a.host)}">${a.signedOut ? '⚠ ' : a.offline ? '○ ' : ''}${esc(a.info.name && a.info.name !== 'comms' ? a.info.name : a.host)}</div>`;
     for (const sp of a.state?.spaces || []) {
       const on = view.kind === 'space' && view.acc === i && view.spaceId === sp.id;
-      const un = sp.channels.some((c) => a.unread.has('ch:' + c.id));
-      h += `<div class="tile ${on ? 'on' : ''}" data-act="space" data-acc="${i}" data-id="${sp.id}" title="${esc(sp.name)} (${esc(a.host)})">${esc(initials(sp.name))}${un && !on ? '<span class="badge" style="padding:0;min-width:8px;height:8px;background:var(--text)"></span>' : ''}</div>`;
+      const ment = sp.channels.reduce((n, c) => n + (c.mentions || 0), 0);
+      const un = sp.channels.some((c) => c.unread && !chMuted(a, sp, c));
+      h += `<div class="tile ${on ? 'on' : ''} ${isMuted(a, 'sp:' + sp.id) ? 'muted' : ''}" data-act="space" data-acc="${i}" data-id="${sp.id}" title="${esc(sp.name)} (${esc(a.host)})">${esc(initials(sp.name))}${ment ? `<span class="badge">${ment}</span>` : un && !on ? '<span class="badge" style="padding:0;min-width:8px;height:8px;background:var(--text)"></span>' : ''}</div>`;
     }
   });
   h += `<div class="tile add" data-act="new-space" title="Create or join a space">+</div>`;
@@ -306,13 +323,14 @@ function renderSide() {
       const on = view.acc === i && view.convId === c.id;
       const title = convTitle(a, c);
       const live = a.state.voice['conv:' + c.id];
-      h += `<div class="ch ${on ? 'on' : ''} ${c.last_seq > c.last_read ? 'unread' : ''}" data-act="conv" data-acc="${i}" data-id="${c.id}">${avatar(title, 'sm')}<span class="name">${esc(title)}${accounts.length > 1 ? ` <span class="faint small">· ${esc(a.host)}</span>` : ''}</span>${live ? '<span title="Call in progress">🔊</span>' : ''}</div>`;
+      const cm = isMuted(a, 'conv:' + c.id);
+      h += `<div class="ch ${on ? 'on' : ''} ${c.last_seq > c.last_read && !cm ? 'unread' : ''} ${cm ? 'muted' : ''}" data-act="conv" data-acc="${i}" data-id="${c.id}">${avatar(title, 'sm')}<span class="name">${esc(title)}${accounts.length > 1 ? ` <span class="faint small">· ${esc(a.host)}</span>` : ''}</span>${cm ? '<span title="Muted">🔕</span>' : ''}${live ? '<span title="Call in progress">🔊</span>' : ''}</div>`;
     }
     h += '</div>';
   } else {
     const sp = acc.space(view.spaceId);
     if (!sp) { view.kind = 'home'; return renderSide(); }
-    const admin = sp.role !== 'member';
+    const admin = rank(sp.role) >= 2;
     const tab = view.tab || 'channels';
     h += `<div class="side-head"><span class="title">${esc(sp.name)}</span><button class="icon" data-act="space-menu" title="Space menu">▾</button></div>
       <div class="subtabs"><button class="${tab === 'channels' ? 'on' : ''}" data-act="tab" data-tab="channels">Channels</button><button class="${tab === 'wiki' ? 'on' : ''}" data-act="tab" data-tab="wiki">Wiki</button></div><div class="list">`;
@@ -331,7 +349,9 @@ function renderSide() {
           } else {
             const on = view.channelId === c.id;
             const ico = c.kind === 'voice' ? '🔊' : '#';
-            out += `<div class="ch ${on ? 'on' : ''} ${acc.unread.has('ch:' + c.id) ? 'unread' : ''}" data-act="${c.kind === 'voice' ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${acts}</div>`;
+            const muted = chMuted(acc, sp, c);
+            const badge = c.mentions ? `<span class="badge sm" title="${c.mentions} mention${c.mentions === 1 ? '' : 's'}">${c.mentions}</span>` : '';
+            out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${c.kind === 'voice' ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${acts}</div>`;
             if (c.kind === 'voice') {
               const users = acc.state.voice['ch:' + c.id] || [];
               if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}">${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted ? '🎙̸' : ''}</div>`).join('')}</div>`;
@@ -368,7 +388,8 @@ function meBar(acc) {
       ${canShareScreen() ? `<button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button>` : ''}<button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : ''}</div>`;
   }
   const u = acc.state?.user;
-  h += `<div class="who">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`)}<div class="grow"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${esc(acc.addr)}</div></div>
+  const stv = acc.state?.status || '', stt = acc.state?.status_text || '';
+  h += `<div class="who"><div class="me-av" data-act="status-menu" title="Set your status">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`)}<span class="sdot ${statusClass(stv, true)}"></span></div><div class="grow" data-act="status-menu" style="cursor:pointer;min-width:0" title="Set your status"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${stt ? esc(stt) : stv ? STATUS[stv] : esc(acc.addr)}</div></div>
     <button class="icon ${c && c.muted ? 'red' : ''}" data-act="mute" title="${c && c.muted ? 'Unmute' : 'Mute'}">${c && c.muted ? '🎙̸' : '🎙'}</button><button class="icon ${c && c.deafened ? 'red' : ''}" data-act="deafen" title="Deafen">${c && c.deafened ? '🔇' : '🎧'}</button></div></div>`;
   return h;
 }
@@ -404,7 +425,7 @@ function renderMainInner() {
     const title = convTitle(acc, c);
     const live = acc.state.voice['conv:' + c.id];
     h = `<div class="main-head">${avatar(title, 'sm')}<span class="title">${esc(title)}</span><span class="lock" data-act="safety" title="Check the safety numbers">🔒 End-to-end encrypted</span><span class="grow"></span>
-      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
+      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search this conversation">🔍</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message ' + title)}`;
   } else {
     const sp = acc.space(view.spaceId);
@@ -416,7 +437,7 @@ function renderMainInner() {
       if (first) { view.channelId = first.id; return renderMain(); }
       main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
     }
-    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${store.get('members', !isPhone()) ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message #' + ch.name)}`;
   }
   main.innerHTML = h;
@@ -426,10 +447,12 @@ function renderMainInner() {
 
 function composer(id, placeholder) {
   const files = pending[id] || [];
-  return `<div class="composer" data-composer="${id}">${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
+  const rp = replying[id];
+  return `<div class="composer" data-composer="${id}">${rp ? `<div class="replying">↩ Replying to <b>${esc(rp.author)}</b> <span class="faint">${esc(rp.text.slice(0, 80))}</span><button class="icon" data-act="cancel-reply" data-c="${id}" title="Cancel the reply">✕</button></div>` : ''}${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
     <div class="box"><button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
+const replying = {}; // composer id -> the message being replied to
 
 function refreshMain() { renderMessages(); renderRight(); }
 
@@ -443,46 +466,57 @@ async function renderMessages() {
   if (view.kind === 'home') {
     list = acc.dms.get(view.convId);
     if (!list) { box.innerHTML = '<div class="empty">Loading…</div>'; return; }
-    const shown = [];
-    for (const m of list) {
-      const p = await openDm(acc, m);
-      shown.push({ id: m.id, created: m.created, author: { id: m.sender, display: m.sender === acc.addr ? (acc.state.user.display) : m.sender.endsWith('@' + acc.host) ? m.sender.split('@')[0] : m.sender }, body: p.text || '', files: p.files || [], error: p.error, e2e: true, sender: m.sender });
-    }
+    const shown = await dmView(acc, view.convId, list);
     if ($('#msgs') !== box) return;
     html = drawMessages(acc, shown, { e2e: true });
+    if (!shown.length) list = [];
   } else {
     list = acc.msgs.get(view.channelId);
     if (!list) { box.innerHTML = '<div class="empty">Loading…</div>'; return; }
-    html = drawMessages(acc, list, {});
+    html = (acc.more.get(view.channelId) ? '<div class="older"><button data-act="older">Load older messages</button></div>' : '') + drawMessages(acc, list, {});
+    if (acc.more.get('after:' + view.channelId)) html += '<div class="older"><button data-act="newest">Jump to the newest messages</button></div>';
   }
   if (!list.length) html = `<div class="empty"><p>${view.kind === 'home' ? 'Say hello. Only the people here can read it.' : 'This is the start of the channel.'}</p></div>`;
+  const keepFrom = box.dataset.keep ? box.scrollHeight - box.scrollTop : null;
   box.innerHTML = html;
   box.dataset.ready = '1';
   hydrateMedia(box, acc);
-  if (stick) box.scrollTop = box.scrollHeight;
+  if (keepFrom != null) { box.scrollTop = box.scrollHeight - keepFrom; delete box.dataset.keep; }
+  else if (view.jump) { const el = box.querySelector(`[data-mid="${view.jump}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } view.jump = null; }
+  else if (stick) box.scrollTop = box.scrollHeight;
+  const ed = box.querySelector('textarea.edit'); if (ed && document.activeElement !== ed) { ed.focus(); ed.selectionStart = ed.selectionEnd = ed.value.length; autoGrow(ed); }
 }
 
 function drawMessages(acc, list, opts) {
   let html = '', prev = null;
-  const me = acc.state.user.id;
+  const me = opts.e2e ? acc.addr : acc.state.user.id;
   const sp = view.kind === 'space' ? acc.space(view.spaceId) : null;
-  const admin = sp && sp.role !== 'member';
+  const mod = opts.e2e || (sp && rank(sp.role) >= 1);
   for (const m of list) {
     const day = fmtDay(m.created);
     if (!prev || fmtDay(prev.created) !== day) html += `<div class="day">${day}</div>`;
-    const follow = prev && prev.author.id === m.author.id && m.created - prev.created < 5 * 60000 && fmtDay(prev.created) === day && !opts.thread;
+    const follow = prev && prev.author.id === m.author.id && m.created - prev.created < 5 * 60000 && fmtDay(prev.created) === day && !opts.thread && !m.reply;
     const mine = opts.e2e ? m.sender === acc.addr : m.author.id === me;
+    const mid = esc(m.id);
     const tools = [];
-    if (!opts.e2e && !opts.thread && !m.thread_root) tools.push(`<button class="icon" data-act="thread" data-id="${m.id}" title="Reply in a thread">💬</button>`);
-    if (!opts.e2e && mine) tools.push(`<button class="icon" data-act="edit-msg" data-id="${m.id}" title="Edit">✎</button>`);
-    if (!opts.e2e && (mine || admin)) tools.push(`<button class="icon" data-act="del-msg" data-id="${m.id}" title="Delete">🗑</button>`);
+    if (!m.error) tools.push(`<button class="icon" data-act="react-pick" data-id="${mid}" title="Add a reaction">😀</button>`);
+    if (!opts.thread && !m.error) tools.push(`<button class="icon" data-act="reply" data-id="${mid}" title="Reply">↩</button>`);
+    if (!opts.e2e && !opts.thread && !m.thread_root) tools.push(`<button class="icon" data-act="thread" data-id="${mid}" title="Reply in a thread">💬</button>`);
+    if (mine && !m.error) tools.push(`<button class="icon" data-act="edit-msg" data-id="${mid}" title="Edit">✎</button>`);
+    if (mod && !opts.thread && !m.error) tools.push(`<button class="icon" data-act="pin" data-id="${mid}" title="${m.pinned_at ? 'Unpin' : 'Pin to the top'}">${m.pinned_at ? '📍' : '📌'}</button>`);
+    if (mine || (!opts.e2e && mod)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
     tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
-    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''}" data-mid="${m.id}">${avatar(m.author.display)}<div class="grow">
-      ${follow ? '' : `<div class="head"><span class="author">${esc(m.author.display)}</span><span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span></div>`}
-      ${m.error ? `<div class="body err">${esc(m.error)}</div>` : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
+    const editing = view.editing === String(m.id);
+    const reply = m.reply ? (m.reply.gone ? '<div class="reply gone">↩ <i>The original message was deleted</i></div>' : `<div class="reply" data-act="jump" data-id="${esc(m.reply.id)}" title="Show the original message">↩ <b>${esc(m.reply.author)}</b> ${esc((m.reply.body || (m.reply.files ? '📎 a file' : '')).slice(0, 120))}</div>`) : '';
+    const reacts = (m.reactions || []).length ? `<div class="reacts">${m.reactions.map((r) => `<button class="react ${r.users.includes(me) ? 'mine' : ''}" data-act="react" data-id="${mid}" data-emoji="${esc(r.emoji)}" title="${esc(reactNames(acc, r.users, opts.e2e))}">${esc(r.emoji)} <b>${r.users.length}</b></button>`).join('')}<button class="react add" data-act="react-pick" data-id="${mid}" title="Add a reaction">＋</button></div>` : '';
+    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.author.display)}<div class="grow">
+      ${reply}${follow ? '' : `<div class="head"><span class="author">${esc(m.author.display)}</span><span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
+      ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
+        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
+      ${reacts}
       ${m.replies ? `<div class="thread-chip" data-act="thread" data-id="${m.id}">💬 ${m.replies} ${m.replies === 1 ? 'reply' : 'replies'} <span class="faint">· ${fmtTime(m.last_reply)}</span></div>` : ''}
-      </div><div class="tools">${tools.join('')}</div></div>`;
+      </div>${editing ? '' : `<div class="tools">${tools.join('')}</div>`}</div>`;
     prev = m;
   }
   return html;
@@ -573,6 +607,7 @@ function renderRight() {
     return;
   }
   right.dataset.thread = '';
+  if (view.panel && !view.stage) { renderPanel(right, acc); return; }
   if (view.kind === 'space' && store.get('members', !isPhone()) && (view.tab || 'channels') === 'channels' && !view.stage) { right.innerHTML = '<div class="members"></div>'; renderMembers(); }
   else right.innerHTML = '';
 }
@@ -581,7 +616,7 @@ function renderMembers() {
   const box = $('.members'); if (!box) return;
   const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
   const on = sp.members.filter((m) => acc.online.has(m.id)), off = sp.members.filter((m) => !acc.online.has(m.id));
-  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="presence ${isOn ? 'on' : ''}" style="position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;border:2px solid var(--bg1);background:${isOn ? 'var(--ok)' : 'var(--faint)'}"></span></div><div class="grow"><div>${esc(m.display)}</div><div class="small faint">${esc(m.name)}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
+  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div>${esc(m.display)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : ''}</div>`;
   box.innerHTML = (isPhone() ? '<div class="row"><b class="grow">Members</b><button class="icon" data-act="close-members">✕</button></div>' : '') + `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
 }
 
@@ -598,7 +633,7 @@ function renderWiki(main, acc, sp) {
   const pages = acc.wiki.get(sp.id);
   $('#right').innerHTML = '';
   if (!pages) { main.innerHTML = '<div class="empty">Loading…</div>'; return; }
-  const admin = sp.role !== 'member';
+  const admin = rank(sp.role) >= 2;
   if (view.wikiEdit) {
     const p = pages.find((x) => x.slug === view.wikiSlug) || { slug: '', title: '', body: '' };
     main.innerHTML = `<div class="main-head"><span class="title">${p.slug ? 'Edit page' : 'New page'}</span><span class="grow"></span><button class="ghost" data-act="wiki-cancel">Cancel</button><button class="primary" data-act="wiki-save">Save</button></div>
@@ -616,13 +651,13 @@ function renderWiki(main, acc, sp) {
 async function afterNavigate() {
   const acc = curAcc(); if (!acc || !acc.state) return;
   if (view.kind === 'space' && view.channelId && (view.tab || 'channels') === 'channels') {
-    acc.unread.delete('ch:' + view.channelId);
     if (!acc.msgs.has(view.channelId)) {
       const id = view.channelId;
-      try { const v = await acc.api('GET', `/api/channels/${id}/messages`); acc.msgs.set(id, v.messages); } catch (e) { acc.msgs.set(id, []); toast(e.message, true); }
+      try { const v = await acc.api('GET', `/api/channels/${id}/messages`); acc.msgs.set(id, v.messages); acc.more.set(id, !!v.more_before); } catch (e) { acc.msgs.set(id, []); toast(e.message, true); }
       if (view.channelId === id) renderMessages();
     }
-    renderRail();
+    const list = acc.msgs.get(view.channelId);
+    if (!document.hidden) markRead(acc, view.channelId, list && list.length ? list[list.length - 1].id : null);
   }
   if (view.kind === 'home' && view.convId) {
     const id = view.convId;
@@ -664,14 +699,17 @@ async function send(cid) {
         sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: f.type, key: e.key, iv: e.iv });
       }
       const id = CX.newId();
-      const envelope = await CX.seal({ text, files: sealedFiles }, { msgId: id, sender: acc.addr, myPriv: acc.priv, recipients });
-      acc.plain.set(id, { text, files: sealedFiles });
+      const content = { text, files: sealedFiles };
+      if (replying[cid]) content.reply_to = replying[cid].id;
+      const envelope = await CX.seal(content, { msgId: id, sender: acc.addr, myPriv: acc.priv, recipients });
+      acc.plain.set(id, content);
       await acc.api('POST', `/api/convs/${c.id}/messages`, { id, envelope });
     } else {
       const done = [];
       for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: f.type }); }
-      await acc.api('POST', `/api/channels/${view.channelId}/messages`, { body: text, thread_root: cid === 'thread' ? view.thread : null, files: done });
+      await acc.api('POST', `/api/channels/${view.channelId}/messages`, { body: text, thread_root: cid === 'thread' ? view.thread : null, files: done, reply_to: replying[cid] ? replying[cid].id : null });
     }
+    delete replying[cid];
   } catch (e) { toast('Not sent: ' + e.message, true); if (!ta.value) ta.value = text; }
   up.innerHTML = '';
   renderMain();
@@ -693,6 +731,339 @@ function upload(acc, blob, name, el) {
 
 function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 220) + 'px'; }
 
+// ---------- ranks, mutes and read marks ----------
+const RANKS = { owner: 3, admin: 2, moderator: 1, member: 0 };
+function rank(role) { return RANKS[role] || 0; }
+function isMuted(acc, target) { return !!(acc && acc.state && (acc.state.mutes || []).includes(target)); }
+function chMuted(acc, sp, ch) { return isMuted(acc, 'ch:' + ch.id) || (!!sp && isMuted(acc, 'sp:' + sp.id)); }
+async function setMute(acc, target, on) {
+  try { await acc.api(on ? 'PUT' : 'DELETE', '/api/mutes/' + encodeURIComponent(target)); } catch (e) { toast(e.message, true); return; }
+  const set = new Set(acc.state.mutes || []); if (on) set.add(target); else set.delete(target); acc.state.mutes = [...set];
+  toast(on ? 'Muted. Mentions of you still show.' : 'Unmuted');
+  renderSide(); renderRail(); if (acc === curAcc()) renderMain();
+}
+// Tells the host how far this person has read a channel (the newest message when upto is left out).
+function markRead(acc, channelId, upto) {
+  const sp = acc.state.spaces.find((x) => x.channels.some((c) => c.id === channelId));
+  const ch = sp && sp.channels.find((c) => c.id === channelId); if (!ch) return;
+  const had = ch.unread || ch.mentions;
+  ch.unread = 0; ch.mentions = 0;
+  if (had || upto == null || (ch.readSent || 0) < upto) {
+    if (upto != null) ch.readSent = upto;
+    acc.api('POST', `/api/channels/${channelId}/read`, upto != null ? { id: upto } : {}).catch(() => {});
+  }
+  if (had) { renderSide(); renderRail(); }
+}
+
+// ---------- status ----------
+const STATUS = { '': 'Online', away: 'Away', dnd: 'Do not disturb', invisible: 'Invisible' };
+function statusClass(st, on) { return !on ? 'off' : st === 'away' ? 'away' : st === 'dnd' ? 'dnd' : st === 'invisible' ? 'inv' : 'on'; }
+async function setStatus(acc, status, text) {
+  const body = { status }; if (text !== undefined) body.status_text = text;
+  try { await acc.api('PATCH', '/api/me', body); } catch (e) { toast(e.message, true); return; }
+  acc.state.status = status; if (text !== undefined) acc.state.status_text = text.trim().slice(0, 80);
+  Idle.auto.delete(acc);
+  renderSide();
+}
+function statusMenu(acc, x, y) {
+  const icon = { '': '🟢', away: '🌙', dnd: '⛔', invisible: '⚪' };
+  menu(x, Math.max(8, y), [
+    ...Object.keys(STATUS).map((k) => ({ label: `${icon[k]} ${STATUS[k]}${(acc.state.status || '') === k ? '  ✓' : ''}`, fn: () => setStatus(acc, k) })),
+    { label: '✎ Custom status…', fn: async () => { const v = await ask('Custom status', [{ id: 't', label: 'What are you up to? Leave it empty to clear it.', value: acc.state.status_text || '', placeholder: 'Playing games until 9' }], 'Save'); if (v) setStatus(acc, acc.state.status || '', v.t); } },
+    ...(acc.state.status_text ? [{ label: '✕ Clear custom status', fn: () => setStatus(acc, acc.state.status || '', '') }] : []),
+  ]);
+}
+// After a while with no mouse or keys, people show as Away; they come back by themselves.
+const Idle = { last: Date.now(), auto: new Set() };
+window.commsIdle = Idle;
+for (const t of ['mousemove', 'keydown', 'pointerdown', 'touchstart', 'wheel']) document.addEventListener(t, () => {
+  Idle.last = Date.now();
+  for (const acc of [...Idle.auto]) { Idle.auto.delete(acc); if (acc.state && acc.state.status === 'away') acc.api('PATCH', '/api/me', { status: '' }).then(() => { acc.state.status = ''; renderSide(); }).catch(() => {}); }
+}, { passive: true, capture: true });
+Idle.check = () => {
+  const mins = +store.get('awayMinutes', 10);
+  if (!mins || Date.now() - Idle.last < mins * 60000 || (Voice.call && !Voice.call.muted)) return;
+  for (const acc of accounts) if (acc.state && !acc.state.status && !Idle.auto.has(acc)) {
+    Idle.auto.add(acc);
+    acc.api('PATCH', '/api/me', { status: 'away' }).then(() => { acc.state.status = 'away'; renderSide(); }).catch(() => Idle.auto.delete(acc));
+  }
+};
+setInterval(Idle.check, 30000);
+
+// ---------- sound effects ----------
+// Short tones made on the spot, so there are no sound files to ship.
+const Sfx = { ctx: null, count: 0, last: '' };
+window.commsSfx = Sfx;
+const SFX = {
+  join: [[523, 0, 0.1], [784, 0.09, 0.16]],
+  leave: [[659, 0, 0.1], [392, 0.09, 0.18]],
+  mute: [[440, 0, 0.07], [311, 0.06, 0.09]],
+  unmute: [[311, 0, 0.07], [440, 0.06, 0.09]],
+  message: [[880, 0, 0.08], [1175, 0.07, 0.12]],
+  mention: [[988, 0, 0.08], [1319, 0.08, 0.08], [1760, 0.16, 0.16]],
+};
+function sfx(kind, acc) {
+  if (!store.get('sounds', true) || !SFX[kind]) return;
+  if ((kind === 'message' || kind === 'mention') && accounts.some((a) => a.state && a.state.status === 'dnd') && (!acc || acc.state?.status === 'dnd')) return;
+  if (kind === 'message' && !store.get('soundMessages', true)) return;
+  if ((kind === 'join' || kind === 'leave') && !store.get('soundCalls', true)) return;
+  if ((kind === 'mute' || kind === 'unmute') && !store.get('soundMute', true)) return;
+  Sfx.last = kind; Sfx.count++;
+  try {
+    const ctx = Sfx.ctx || (Sfx.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === 'suspended') ctx.resume();
+    const vol = (store.get('soundVolume', 60) / 100) * 0.3;
+    const t0 = ctx.currentTime + 0.01;
+    for (const [f, at, len] of SFX[kind]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), t0 + at + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+      o.connect(g).connect(ctx.destination); o.start(t0 + at); o.stop(t0 + at + len + 0.03);
+    }
+  } catch (e) {}
+}
+
+// ---------- reactions, replies, editing ----------
+const EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '😢', '🔥', '👀', '✅', '❌', '🙏', '💯', '🤔', '😎', '🥳', '👏', '👎', '😡', '🍕', '🎮', '⭐', '🚀', '💀', '🤝'];
+function emojiPicker(x, y, pick) {
+  $$('.emoji-pick').forEach((e) => e.remove());
+  const recent = store.get('recentEmoji', []);
+  const list = [...new Set([...recent, ...EMOJI])].slice(0, 32);
+  const el = document.createElement('div'); el.className = 'emoji-pick';
+  el.innerHTML = list.map((e) => `<button data-e="${esc(e)}">${esc(e)}</button>`).join('') + '<input placeholder="or type any emoji" maxlength="8">';
+  document.body.appendChild(el);
+  const r = el.getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px';
+  el.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px';
+  const out = (ev) => { if (!el.contains(ev.target)) done(); };
+  const done = (e) => {
+    el.remove(); document.removeEventListener('pointerdown', out, true);
+    if (e) { store.set('recentEmoji', [e, ...recent.filter((x) => x !== e)].slice(0, 8)); pick(e); }
+  };
+  setTimeout(() => document.addEventListener('pointerdown', out, true), 0);
+  el.addEventListener('click', (ev) => { const b = ev.target.closest('button[data-e]'); if (b) done(b.dataset.e); });
+  el.querySelector('input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.value.trim()) done(ev.target.value.trim()); if (ev.key === 'Escape') done(); });
+}
+function reactNames(acc, users, e2e) {
+  if (e2e) return users.map((a) => (a === acc.addr ? 'You' : a.endsWith('@' + acc.host) ? a.split('@')[0] : a)).join(', ');
+  const sp = acc.space(view.spaceId);
+  return users.map((id) => (id === acc.state.user.id ? 'You' : (sp && sp.members.find((m) => m.id === id)?.display) || 'someone')).join(', ');
+}
+async function toggleReaction(acc, id, emoji) {
+  if (view.kind === 'home') return sendControl(acc, { kind: 'react', target: id, emoji });
+  try { await acc.api('POST', `/api/messages/${id}/reactions`, { emoji }); } catch (e) { toast(e.message, true); }
+}
+function findMsg(acc, id) {
+  const same = (m) => String(m.id) === String(id);
+  if (view.kind === 'home') return (acc.dmShown.get(view.convId) || []).find(same);
+  return (acc.msgs.get(view.channelId) || []).find(same) || (acc.threads.get(view.thread) || []).find(same);
+}
+function startReply(acc, id) {
+  const m = findMsg(acc, id); if (!m) return;
+  replying.main = { id: m.id, author: m.author.display, text: m.body || ((m.files || []).length ? '📎 a file' : '') };
+  renderMain();
+  setTimeout(() => { const t = $('textarea[data-draft=main]'); if (t) t.focus(); }, 0);
+}
+function startEdit(id) { view.editing = String(id); refreshMain(); }
+async function saveEdit(acc, id, text) {
+  if (text == null) return;
+  const m = findMsg(acc, id);
+  view.editing = null;
+  text = text.trim();
+  if (!m || text === (m.body || '')) { refreshMain(); return; }
+  if (!text) { refreshMain(); if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((e) => toast(e.message, true)); } return; }
+  if (view.kind === 'home') { m.body = text; refreshMain(); await sendControl(acc, { kind: 'edit', target: id, text }); return; }
+  m.body = text; refreshMain();
+  acc.api('PATCH', '/api/messages/' + id, { body: text }).catch((e) => toast(e.message, true));
+}
+function lastOwnMessage(acc) {
+  if (view.kind === 'home') { const l = acc.dmShown.get(view.convId) || []; for (let i = l.length - 1; i >= 0; i--) if (l[i].sender === acc.addr && !l[i].error) return l[i]; return null; }
+  const l = acc.msgs.get(view.channelId) || []; for (let i = l.length - 1; i >= 0; i--) if (l[i].author.id === acc.state.user.id) return l[i];
+  return null;
+}
+async function togglePin(acc, id) {
+  const m = findMsg(acc, id); const pinned = !(m && m.pinned_at);
+  if (view.kind === 'home') { await sendControl(acc, { kind: 'pin', target: id, pinned }); toast(pinned ? 'Pinned' : 'Unpinned'); return; }
+  try { await acc.api('POST', `/api/messages/${id}/pin`, { pinned }); toast(pinned ? 'Pinned' : 'Unpinned'); } catch (e) { toast(e.message, true); }
+}
+function flash(el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); }
+async function jumpTo(acc, id) {
+  if (view.kind === 'home') { const el = $(`#msgs [data-mid="${CSS.escape(String(id))}"]`); if (el) flash(el); else toast('That message is further back than this conversation has loaded', true); return; }
+  const list = acc.msgs.get(view.channelId) || [];
+  if (!list.some((m) => m.id === +id)) {
+    try { const v = await acc.api('GET', `/api/channels/${view.channelId}/messages?around=${+id}`); acc.msgs.set(view.channelId, v.messages); acc.more.set(view.channelId, !!v.more_before); acc.more.set('after:' + view.channelId, !!v.more_after); } catch (e) { toast(e.message, true); return; }
+  }
+  view.jump = String(id); renderMessages();
+}
+async function loadOlder(acc) {
+  const id = view.channelId, list = acc.msgs.get(id); if (!list || !list.length) return;
+  try { const v = await acc.api('GET', `/api/channels/${id}/messages?before=${list[0].id}`); acc.msgs.set(id, [...v.messages, ...list]); acc.more.set(id, !!v.more_before); } catch (e) { toast(e.message, true); return; }
+  const box = $('#msgs'); if (box) box.dataset.keep = '1';
+  renderMessages();
+}
+
+// Private conversations are sealed end to end, so reactions, edits, removals and pins travel as small
+// sealed messages too ("quiet": they don't count as new), and each device applies them itself.
+async function sendControl(acc, content) {
+  const c = acc.conv(view.convId); if (!c) return;
+  try {
+    const recipients = [];
+    for (const a of c.members) recipients.push({ addr: a, pub: await acc.pubOf(a) });
+    const id = CX.newId();
+    const envelope = await CX.seal(content, { msgId: id, sender: acc.addr, myPriv: acc.priv, recipients });
+    acc.plain.set(id, content);
+    await acc.api('POST', `/api/convs/${c.id}/messages`, { id, envelope, quiet: true });
+  } catch (e) { toast(e.message, true); }
+}
+async function dmView(acc, convId, list) {
+  const shown = [], byId = new Map();
+  const nameOf = (a) => (a === acc.addr ? acc.state.user.display : a.endsWith('@' + acc.host) ? a.split('@')[0] : a);
+  for (const m of list) {
+    const p = await openDm(acc, m);
+    if (p.kind) {
+      const t = byId.get(p.target); if (!t) continue;
+      if (p.kind === 'react' && typeof p.emoji === 'string' && p.emoji.length <= 16) {
+        const s = t.rx.get(p.emoji) || new Set(); if (s.has(m.sender)) s.delete(m.sender); else s.add(m.sender); t.rx.set(p.emoji, s);
+      } else if (p.kind === 'edit' && t.sender === m.sender) { t.body = String(p.text || '').slice(0, 4000); t.edited = m.created; }
+      else if (p.kind === 'delete' && t.sender === m.sender) t.deleted = true;
+      else if (p.kind === 'pin') t.pinned_at = p.pinned ? m.created : null;
+      continue;
+    }
+    const v = { id: m.id, created: m.created, author: { id: m.sender, display: nameOf(m.sender) }, body: p.text || '', files: p.files || [], error: p.error, e2e: true, sender: m.sender, reply_to: p.reply_to, rx: new Map() };
+    byId.set(m.id, v); shown.push(v);
+  }
+  const out = shown.filter((v) => !v.deleted);
+  for (const v of out) {
+    v.reactions = [...v.rx].filter(([, s]) => s.size).map(([emoji, s]) => ({ emoji, users: [...s] }));
+    if (v.reply_to) {
+      const r = byId.get(v.reply_to);
+      v.reply = !r ? { id: v.reply_to, author: '', body: 'an earlier message' } : r.deleted ? { id: v.reply_to, gone: true } : { id: r.id, author: r.author.display, body: r.body.slice(0, 200), files: r.files.length > 0 };
+    }
+  }
+  acc.dmShown.set(convId, out);
+  return out;
+}
+
+// ---------- search and pinned messages (the right-hand panel) ----------
+const Search = { hits: [], q: '', done: false, here: false, token: null };
+function highlight(text, q) {
+  const words = (q || '').split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return esc(text);
+  return text.split(new RegExp('(' + words.join('|') + ')', 'gi')).map((p, i) => (i % 2 ? `<mark>${esc(p)}</mark>` : esc(p))).join('');
+}
+function hitHtml(m, kind, i, q) {
+  const where = m.channel_name ? `#${esc(m.channel_name)} · ` : '';
+  const text = m.body ? m.body.slice(0, 300) : (m.files || []).map((f) => '📎 ' + f.name).join('  ');
+  return `<div class="hit" data-act="${kind === 'pin' ? 'jump' : 'search-hit'}" data-id="${esc(m.id)}" data-i="${i}">${avatar(m.author.display, 'sm')}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where}${new Date(m.created).toLocaleString()}</span></div><div class="hit-body">${highlight(text, q)}</div></div></div>`;
+}
+async function renderPanel(right, acc) {
+  const head = (t) => `<div class="main-head"><span class="title">${t}</span><span class="grow"></span><button class="icon" data-act="close-panel" title="Close">✕</button></div>`;
+  if (view.panel === 'search') {
+    if (!$('#search-q') || right.dataset.panel !== 'search') {
+      right.dataset.panel = 'search';
+      right.innerHTML = `<div class="panel">${head('🔍 Search')}<div class="search-box"><input id="search-q" placeholder="${view.kind === 'home' ? 'Search this conversation' : 'Search this space'}" value="${esc(Search.q)}">${view.kind === 'space' ? `<label class="check small"><input type="checkbox" id="search-here" ${Search.here ? 'checked' : ''}> Only this channel</label>` : ''}</div><div class="messages search-hits" id="search-hits"></div></div>`;
+      const inp = $('#search-q'); let t;
+      inp.oninput = () => { clearTimeout(t); t = setTimeout(() => runSearch(acc, inp.value), 250); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') { clearTimeout(t); runSearch(acc, inp.value); } if (e.key === 'Escape') { view.panel = null; renderMain(); } };
+      const here = $('#search-here'); if (here) here.onchange = () => { Search.here = here.checked; runSearch(acc, inp.value); };
+      if (Search.q) runSearch(acc, Search.q);
+    }
+    drawHits();
+    return;
+  }
+  right.dataset.panel = 'pins';
+  let pins;
+  if (view.kind === 'home') {
+    const conv = view.convId;
+    pins = (await dmView(acc, conv, acc.dms.get(conv) || [])).filter((m) => m.pinned_at).sort((a, b) => b.pinned_at - a.pinned_at);
+    if (view.panel !== 'pins' || view.convId !== conv) return;
+  }
+  else {
+    pins = acc.pins.get(view.channelId);
+    if (!pins) {
+      right.innerHTML = `<div class="panel">${head('📌 Pinned')}<div class="messages"><div class="empty">Loading…</div></div></div>`;
+      const ch = view.channelId;
+      try { pins = (await acc.api('GET', `/api/channels/${ch}/pins`)).messages; } catch (e) { pins = []; toast(e.message, true); }
+      acc.pins.set(ch, pins);
+      if (view.panel !== 'pins' || view.channelId !== ch) return;
+    }
+  }
+  right.innerHTML = `<div class="panel">${head('📌 Pinned')}<div class="messages" id="pins-list">${pins.length ? pins.map((m, i) => hitHtml(m, 'pin', i)).join('') : `<div class="empty"><p>Nothing is pinned here yet.</p><p class="small faint">${view.kind === 'home' ? 'Use 📌 on a message to pin it.' : 'Moderators can pin messages with 📌.'}</p></div>`}</div></div>`;
+}
+async function runSearch(acc, q) {
+  Search.q = q;
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) { Search.hits = []; Search.done = false; drawHits(); return; }
+  const token = (Search.token = {});
+  let hits;
+  if (view.kind === 'home') {
+    // Only this device can read a private conversation, so it is searched here.
+    hits = (acc.dmShown.get(view.convId) || []).filter((m) => { const hay = ((m.body || '') + ' ' + (m.files || []).map((f) => f.name).join(' ') + ' ' + m.author.display).toLowerCase(); return words.every((w) => hay.includes(w)); }).reverse().slice(0, 100);
+  } else {
+    try { const p = new URLSearchParams({ q }); if (Search.here) p.set('channel', view.channelId); else p.set('space', view.spaceId); hits = (await acc.api('GET', '/api/search?' + p)).messages; } catch (e) { toast(e.message, true); hits = []; }
+  }
+  if (Search.token !== token) return;
+  Search.hits = hits; Search.done = true; drawHits();
+}
+function drawHits() {
+  const box = $('#search-hits'); if (!box) return;
+  box.innerHTML = !Search.q.trim() ? `<div class="empty"><p class="small faint">Find messages, file names and people.${view.kind === 'home' ? ' Private conversations are searched on this device only.' : ''}</p></div>`
+    : !Search.done ? '' : Search.hits.length ? `<div class="small faint" style="padding:6px 14px">${Search.hits.length}${Search.hits.length >= 50 && view.kind === 'space' ? '+' : ''} found</div>` + Search.hits.map((m, i) => hitHtml(m, 'search', i, Search.q)).join('') : '<div class="empty"><p>Nothing found.</p></div>';
+}
+async function openHit(acc, m) {
+  if (view.kind === 'home') { jumpTo(acc, m.id); return; }
+  if (m.thread_root) {
+    if (view.channelId !== m.channel_id) go({ channelId: m.channel_id, tab: 'channels' });
+    view.panel = null; view.thread = m.thread_root; renderMain(); return;
+  }
+  if (!(acc.msgs.get(m.channel_id) || []).some((x) => x.id === m.id)) {
+    try { const v = await acc.api('GET', `/api/channels/${m.channel_id}/messages?around=${m.id}`); acc.msgs.set(m.channel_id, v.messages); acc.more.set(m.channel_id, !!v.more_before); acc.more.set('after:' + m.channel_id, !!v.more_after); } catch (e) { toast(e.message, true); return; }
+  }
+  view.jump = String(m.id);
+  if (isPhone()) view.panel = null;
+  if (view.channelId !== m.channel_id) go({ channelId: m.channel_id, tab: 'channels' }); else renderMessages();
+}
+
+// ---------- @mention suggestions ----------
+const Mention = { open: false, items: [], i: 0, start: 0, ta: null };
+function mentionInput(t) {
+  const pos = t.selectionStart, m = /(^|\s)@([\w.@-]*)$/.exec(t.value.slice(0, pos));
+  if (!m) return closeMention();
+  const q = m[2].toLowerCase(), acc = curAcc();
+  let people = [];
+  if (view.kind === 'space') { const sp = acc.space(view.spaceId); people = (sp ? sp.members : []).filter((u) => u.id !== acc.state.user.id).map((u) => ({ name: u.name, display: u.display })); people.push({ name: 'everyone', display: 'Everyone in this space' }); }
+  else { const c = acc.conv(view.convId); people = (c ? c.members : []).filter((a) => a !== acc.addr).map((a) => ({ name: a.endsWith('@' + acc.host) ? a.split('@')[0] : a, display: a })); }
+  const items = people.filter((p) => p.name.toLowerCase().startsWith(q) || p.display.toLowerCase().includes(q)).slice(0, 8);
+  if (!items.length) return closeMention();
+  Object.assign(Mention, { open: true, items, i: 0, start: pos - m[2].length - 1, ta: t });
+  drawMention();
+}
+function drawMention() {
+  let el = $('#mention-pop');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'mention-pop'; el.className = 'mention-pop'; document.body.appendChild(el);
+    el.addEventListener('mousedown', (ev) => { const b = ev.target.closest('[data-i]'); if (b) { ev.preventDefault(); Mention.i = +b.dataset.i; pickMention(); } });
+  }
+  el.innerHTML = Mention.items.map((p, i) => `<div class="${i === Mention.i ? 'on' : ''}" data-i="${i}">${avatar(p.display, 'sm')}<b>@${esc(p.name)}</b> <span class="faint small">${esc(p.display)}</span></div>`).join('');
+  const r = Mention.ta.getBoundingClientRect();
+  el.style.left = r.left + 'px'; el.style.bottom = innerHeight - r.top + 6 + 'px'; el.style.width = Math.min(360, r.width) + 'px';
+}
+function closeMention() { Mention.open = false; const el = $('#mention-pop'); if (el) el.remove(); }
+function pickMention() {
+  const p = Mention.items[Mention.i], t = Mention.ta; if (!p || !t) return closeMention();
+  const end = t.selectionStart;
+  t.value = t.value.slice(0, Mention.start) + '@' + p.name + ' ' + t.value.slice(end);
+  t.selectionStart = t.selectionEnd = Mention.start + p.name.length + 2;
+  closeMention(); t.focus();
+}
+function mentionKey(e) {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); Mention.i = (Mention.i + (e.key === 'ArrowDown' ? 1 : -1) + Mention.items.length) % Mention.items.length; drawMention(); return true; }
+  if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(); return true; }
+  if (e.key === 'Escape') { e.preventDefault(); closeMention(); return true; }
+  return false;
+}
+document.addEventListener('focusout', (e) => { if (Mention.open && e.target === Mention.ta) setTimeout(closeMention, 150); });
+
 // ---------- calls ----------
 const Voice = { call: null };
 async function joinCall(acc, room, label) {
@@ -700,13 +1071,14 @@ async function joinCall(acc, room, label) {
   if (!acc.conn) { toast('Not connected to ' + acc.host + ' yet', true); return; }
   const call = new Call(acc, room, label, () => { renderSpeaking(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
   Voice.call = call;
+  call.onPeople = (joined) => sfx(joined ? 'join' : 'leave');
   if (Android) Android.callStarted(label);
-  try { await call.start(); } catch (e) { toast('Could not start the call: ' + e.message, true); }
+  try { await call.start(); sfx('join'); } catch (e) { toast('Could not start the call: ' + e.message, true); }
   syncPtt();
   view.stage = true;
   render();
 }
-function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; } syncPtt(); view.stage = false; render(); }
+function leaveCall() { if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
 
 // ---------- push to talk ----------
 // The key works while comms is the active window everywhere; in the Windows app it also works
@@ -1058,8 +1430,12 @@ async function channelDialog(acc, sp, ch, parentId) {
 
 function spaceMenu(x, y) {
   const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
-  const admin = sp.role !== 'member';
+  const admin = rank(sp.role) >= 2;
   const items = [];
+  const sm = isMuted(acc, 'sp:' + sp.id);
+  items.push({ label: sm ? '🔔 Unmute space' : '🔕 Mute space', fn: () => setMute(acc, 'sp:' + sp.id, !sm) });
+  items.push({ label: '✓ Mark all as read', fn: () => { for (const c of sp.channels) if (c.unread || c.mentions) markRead(acc, c.id); } });
+  if (rank(sp.role) >= 1) items.push({ label: '⛔ Banned people', fn: () => bansDialog(acc, sp) });
   if (admin) items.push({ label: '✉ Invite people', fn: () => inviteDialog(acc, sp) });
   if (admin) items.push({ label: '＋ New channel', fn: () => channelDialog(acc, sp, null, null) });
   if (admin) items.push({ label: '✎ Rename space', fn: async () => { const v = await ask('Rename space', [{ id: 'n', label: 'Name', value: sp.name }], 'Save'); if (v) acc.api('PATCH', '/api/spaces/' + sp.id, { name: v.n }).catch((e) => toast(e.message, true)); } });
@@ -1078,17 +1454,34 @@ function inviteDialog(acc, sp) {
 
 function memberMenu(x, y, uid) {
   const acc = curAcc(); const sp = acc.space(view.spaceId); const m = sp && sp.members.find((u) => u.id === uid); if (!m) return;
-  const items = [{ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } }];
-  if (sp.role === 'owner' && m.role !== 'owner') items.push({ label: m.role === 'admin' ? 'Make member' : 'Make admin', fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message, true)) });
-  if (sp.role !== 'member' && m.role !== 'owner' && uid !== acc.state.user.id) items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}?`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
+  const items = [];
+  if (uid !== acc.state.user.id) items.push({ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } });
+  items.push({ label: '@ Mention', fn: () => insertText('main', '@' + m.name + ' ') });
+  const mine = rank(sp.role), theirs = rank(m.role);
+  if (uid !== acc.state.user.id && theirs < mine) {
+    const roles = [['admin', 'Make admin'], ['moderator', 'Make moderator'], ['member', 'Make member']].filter(([r]) => rank(r) < mine && r !== m.role);
+    if (mine >= 2) for (const [r, label] of roles) items.push({ label, fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: r }).catch((e) => toast(e.message, true)) });
+    if (mine >= 1) {
+      items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}? They can come back with an invite code.`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
+      items.push({ label: 'Ban from space', danger: true, fn: async () => { const v = await ask(`Ban ${m.display}?`, [{ id: 'r', label: 'Reason (optional, only moderators see it)', value: '' }], 'Ban', `<p class="small dim">They leave ${esc(sp.name)} and can't come back with an invite code until someone unbans them.</p>`); if (v) acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: uid, reason: v.r }).then(() => toast(m.display + ' is banned')).catch((e) => toast(e.message, true)); } });
+    }
+  }
   menu(x, y, items);
+}
+
+async function bansDialog(acc, sp) {
+  let bans = [];
+  try { bans = (await acc.api('GET', `/api/spaces/${sp.id}/bans`)).bans; } catch (e) { toast(e.message, true); return; }
+  const m = modal(`<h3>Banned from ${esc(sp.name)}</h3>${bans.length ? bans.map((b) => `<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="grow"><b>${esc(b.display)}</b> <span class="faint small">${esc(b.name)}</span><div class="small dim">${b.reason ? esc(b.reason) + ' · ' : ''}by ${esc(b.by || '?')} · ${new Date(b.created).toLocaleDateString()}</div></div><button data-unban="${b.user_id}">Unban</button></div>`).join('') : '<p class="dim">Nobody is banned.</p>'}<div class="actions"><button class="primary" data-x="c">Done</button></div>`);
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  m.querySelectorAll('[data-unban]').forEach((b) => (b.onclick = async () => { try { await acc.api('DELETE', `/api/spaces/${sp.id}/bans/${b.dataset.unban}`); b.closest('.row').remove(); toast('Unbanned'); } catch (e) { toast(e.message, true); } }));
 }
 
 // ---------- settings ----------
 let micTest = null;
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['privacy', 'Privacy'], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -1179,6 +1572,19 @@ async function settingsDialog(section = 'account') {
       <label class="check" style="margin-top:12px"><input type="checkbox" id="l-n" ${store.get('notify', true) ? 'checked' : ''}> Desktop notifications for private messages and mentions</label>`;
     $('#l-t').onchange = (e) => { store.set('theme', e.target.value); document.documentElement.classList.toggle('light', e.target.value === 'light'); };
     $('#l-n').onchange = (e) => { store.set('notify', e.target.checked); if (e.target.checked && 'Notification' in window) Notification.requestPermission(); };
+  } else if (section === 'sounds') {
+    const ck = (id, key, label, def = true) => `<label class="check"><input type="checkbox" id="${id}" data-key="${key}" ${store.get(key, def) ? 'checked' : ''}> ${label}</label>`;
+    sec.innerHTML = `${ck('s-on', 'sounds', 'Play sounds')}
+      <label>Sound volume</label><div class="row"><input type="range" id="s-vol" min="5" max="100" value="${store.get('soundVolume', 60)}" class="grow"><button id="s-try">▶ Try</button></div>
+      ${ck('s-call', 'soundCalls', 'When people join or leave a call')}${ck('s-mute', 'soundMute', 'When you mute or unmute')}${ck('s-msg', 'soundMessages', 'For new messages (mentions always sound)')}
+      <hr>${ck('s-all', 'notifyAll', 'Notify me about every channel message, not only mentions and private messages', false)}
+      <label>Show me as Away after</label><select id="s-away">${[[0, 'Never'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour']].map(([v, l]) => `<option value="${v}" ${+store.get('awayMinutes', 10) === v ? 'selected' : ''}>${l} without using comms</option>`).join('')}</select>
+      <p class="small dim">Do not disturb (click your name at the bottom left) silences notifications and message sounds. Muted channels, spaces and conversations stay quiet, but mentions of you still show.</p>`;
+    sec.querySelectorAll('input[type=checkbox][data-key]').forEach((c) => (c.onchange = () => store.set(c.dataset.key, c.checked)));
+    $('#s-vol').oninput = (e) => store.set('soundVolume', +e.target.value);
+    $('#s-vol').onchange = () => sfx('mention');
+    $('#s-try').onclick = () => { const k = ['join', 'leave', 'mute', 'unmute', 'message', 'mention']; sfx(k[(Sfx.count || 0) % k.length]); };
+    $('#s-away').onchange = (e) => store.set('awayMinutes', +e.target.value);
   } else if (section === 'host') {
     const i = (await localInfo()).hosting;
     sec.innerHTML = `<p>Run a comms host on this computer for your friends. People on your network can use it right away; for the internet, forward TCP port <b>${i.port}</b> (and UDP 3478 for calls) on your router, or run the host on an always-on server instead (see the README).</p>
@@ -1408,12 +1814,24 @@ document.addEventListener('click', async (e) => {
     case 'member': { const r = el.getBoundingClientRect(); memberMenu(r.left - 230, r.top, +el.dataset.uid); break; }
     case 'thread': view.thread = +id; renderRight(); setTimeout(() => { const t = $('#right textarea'); if (t) t.focus(); }, 30); break;
     case 'close-thread': view.thread = null; renderRight(); break;
-    case 'edit-msg': {
-      const list = acc.msgs.get(view.channelId) || [], m = list.find((x) => x.id === +id) || (acc.threads.get(view.thread) || []).find((x) => x.id === +id);
-      const v = await ask('Edit message', [{ id: 'b', label: 'Message', value: m ? m.body : '' }], 'Save'); if (v) acc.api('PATCH', '/api/messages/' + id, { body: v.b }).catch((err) => toast(err.message, true));
-      break;
-    }
-    case 'del-msg': if (confirm('Delete this message?')) acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); break;
+    case 'edit-msg': startEdit(id); break;
+    case 'edit-save': e.preventDefault(); saveEdit(acc, id, $(`textarea.edit[data-id="${id}"]`)?.value); break;
+    case 'edit-cancel': e.preventDefault(); view.editing = null; refreshMain(); break;
+    case 'del-msg': if (confirm('Delete this message?')) { if (view.kind === 'home') sendControl(acc, { kind: 'delete', target: id }); else acc.api('DELETE', '/api/messages/' + id).catch((err) => toast(err.message, true)); } break;
+    case 'react': toggleReaction(acc, id, el.dataset.emoji); break;
+    case 'react-pick': { const r = el.getBoundingClientRect(); emojiPicker(r.left - 200, r.bottom + 4, (emo) => toggleReaction(acc, id, emo)); break; }
+    case 'reply': startReply(acc, id); break;
+    case 'cancel-reply': delete replying[el.dataset.c]; renderMain(); break;
+    case 'jump': jumpTo(acc, id); break;
+    case 'pin': togglePin(acc, id); break;
+    case 'pins': view.panel = view.panel === 'pins' ? null : 'pins'; view.thread = null; renderMain(); break;
+    case 'search': view.panel = view.panel === 'search' ? null : 'search'; view.thread = null; renderMain(); setTimeout(() => { const i = $('#search-q'); if (i) i.focus(); }, 30); break;
+    case 'close-panel': view.panel = null; renderMain(); break;
+    case 'search-hit': { const hit = Search.hits[+el.dataset.i]; if (hit) openHit(acc, hit); break; }
+    case 'older': loadOlder(acc); break;
+    case 'newest': acc.msgs.delete(view.channelId); acc.more.delete('after:' + view.channelId); afterNavigate(); break;
+    case 'mute-ch': setMute(acc, 'ch:' + id, !isMuted(acc, 'ch:' + id)); break;
+    case 'status-menu': { const r = el.getBoundingClientRect(); statusMenu(acc, r.left, r.top - 290); break; }
     case 'copy-msg': navigator.clipboard.writeText(el.dataset.text || ''); toast('Copied'); break;
     case 'send': if (Dict.state === 'rec' && Dict.stop) Dict.stop(); send(el.dataset.c); break;
     case 'dictate': toggleDictation(el.dataset.c); break;
@@ -1431,9 +1849,9 @@ document.addEventListener('click', async (e) => {
     case 'open-media': { const w = modal(`<img src="${esc(el.src)}" style="max-width:100%;max-height:80vh;display:block;margin:auto"><div class="actions"><button data-x="c">Close</button></div>`, 'wide'); w.querySelector('[data-x=c]').onclick = closeModal; break; }
     case 'safety': safetyDialog(); break;
     case 'call-conv': { const c = acc.conv(view.convId); const remote = c.members.filter((m) => !m.endsWith('@' + acc.host)); if (remote.length) toast('Calls reach people on ' + acc.host + ' only for now; ' + remote.join(', ') + ' will not hear the call.', true); joinCall(acc, 'conv:' + c.id, convTitle(acc, c)); break; }
-    case 'conv-menu': { const r = el.getBoundingClientRect(); menu(r.left - 180, r.bottom + 4, [{ label: '🔒 Safety numbers', fn: safetyDialog }, { label: 'Hide conversation', danger: true, fn: async () => { if (!confirm('Hide this conversation? It comes back if someone writes in it.')) return; await acc.api('DELETE', '/api/convs/' + view.convId); acc.state.convs = acc.state.convs.filter((c) => c.id !== view.convId); go({ convId: null }); } }]); break; }
-    case 'mute': if (Voice.call) { Voice.call.setMute(!Voice.call.muted); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
-    case 'deafen': if (Voice.call) { Voice.call.setDeafen(!Voice.call.deafened); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
+    case 'conv-menu': { const r = el.getBoundingClientRect(); const cmu = isMuted(acc, 'conv:' + view.convId); menu(r.left - 180, r.bottom + 4, [{ label: '🔒 Safety numbers', fn: safetyDialog }, { label: cmu ? '🔔 Unmute conversation' : '🔕 Mute conversation', fn: () => setMute(acc, 'conv:' + view.convId, !cmu) }, { label: 'Hide conversation', danger: true, fn: async () => { if (!confirm('Hide this conversation? It comes back if someone writes in it.')) return; await acc.api('DELETE', '/api/convs/' + view.convId); acc.state.convs = acc.state.convs.filter((c) => c.id !== view.convId); go({ convId: null }); } }]); break; }
+    case 'mute': if (Voice.call) { Voice.call.setMute(!Voice.call.muted); sfx(Voice.call.muted ? 'mute' : 'unmute'); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
+    case 'deafen': if (Voice.call) { Voice.call.setDeafen(!Voice.call.deafened); sfx(Voice.call.deafened ? 'mute' : 'unmute'); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
     case 'camera': if (Voice.call) { try { await Voice.call.toggleCamera(); } catch (err) { toast('Camera: ' + err.message, true); } renderStage(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
     case 'share': shareDialog(); break;
     case 'hangup': leaveCall(); break;
@@ -1452,18 +1870,36 @@ document.addEventListener('click', async (e) => {
   }
 });
 document.addEventListener('contextmenu', (e) => {
+  const chEl = e.target.closest('.ch[data-act=channel], .ch[data-act=voice], .ch[data-act=conv]');
+  if (chEl) {
+    e.preventDefault();
+    const acc = chEl.dataset.acc != null ? accounts[+chEl.dataset.acc] : curAcc();
+    const target = (chEl.dataset.act === 'conv' ? 'conv:' : 'ch:') + chEl.dataset.id;
+    const muted = isMuted(acc, target);
+    const items = [{ label: muted ? '🔔 Unmute' : '🔕 Mute', fn: () => setMute(acc, target, !muted) }];
+    if (chEl.dataset.act === 'channel') items.push({ label: '✓ Mark as read', fn: () => markRead(acc, +chEl.dataset.id) });
+    menu(e.clientX, e.clientY, items);
+    return;
+  }
   const vu = e.target.closest('.vu[data-uid]');
   if (vu && Voice.call) { e.preventDefault(); const k = vu.dataset.uid + ':' + vu.dataset.conn; if (Voice.call.peers.has(k)) userMenu(e.clientX, e.clientY, k); }
 });
 document.addEventListener('keydown', (e) => {
   const t = e.target;
+  if (t.matches && t.matches('textarea.edit')) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); saveEdit(curAcc(), t.dataset.id, t.value); return; }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); view.editing = null; refreshMain(); return; }
+  }
   if (t.matches && t.matches('textarea[data-draft]')) {
+    if (Mention.open && mentionKey(e, t)) return;
+    if (e.key === 'ArrowUp' && !t.value && !e.shiftKey) { const last = lastOwnMessage(curAcc()); if (last) { e.preventDefault(); startEdit(String(last.id)); return; } }
+    if (e.key === 'Escape' && replying[t.dataset.draft]) { delete replying[t.dataset.draft]; renderMain(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(t.dataset.draft); return; }
     if (view.kind === 'space' && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); curAcc().send({ t: 'typing', channel: view.channelId }); }
   }
   if (e.key === 'Escape') { closeMenu(); if ($('#modal-layer').innerHTML) closeModal(); }
 });
-document.addEventListener('input', (e) => { if (e.target.matches('textarea[data-draft]')) autoGrow(e.target); });
+document.addEventListener('input', (e) => { if (e.target.matches('textarea[data-draft]')) { autoGrow(e.target); mentionInput(e.target); } if (e.target.matches('textarea.edit')) autoGrow(e.target); });
 function addFiles(cid, files) {
   if (!files || !files.length) return;
   pending[cid] = (pending[cid] || []).concat([...files]);
