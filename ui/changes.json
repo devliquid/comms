@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.18",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "A new home for comms",
+        "items": [
+          "The free public host is now comms.kb3dprints.com, our own server: calls can connect straight between people, and bigger calls go through the server's own relay",
+          "The apps fill in comms.kb3dprints.com when you create an account or sign in",
+          "You can also open https://comms.kb3dprints.com in a web browser and use comms there, without installing anything",
+          "Moving from the old test host (comms-host.onrender.com): add an account at comms.kb3dprints.com from the ⇄ button at the bottom left"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.17",
     "date": "2026-12-13",
     "groups": [

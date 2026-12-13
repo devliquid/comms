@@ -57,6 +57,8 @@ const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`
 async function signUp(p, host, name, pw) {
   await p.until(`return !!document.querySelector('[data-mode=up]')`, 20000);
   await p.eval(click('[data-mode=up]'));
+  const offered = await p.eval(`return document.querySelector('#au-host').value`);
+  ok(offered === 'comms.kb3dprints.com', `a fresh install offers the public host (${offered})`);
   await p.eval(`${set('#au-host', host)} ${set('#au-name', name)} ${set('#au-display', name[0].toUpperCase() + name.slice(1))} ${set('#au-pw', pw)} ${set('#au-pw2', pw)}`);
   await sleep(800);
   await p.eval(click('#au-go'));

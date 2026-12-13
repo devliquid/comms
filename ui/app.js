@@ -11,6 +11,8 @@ const store = {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function hue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+// The public comms host (a DigitalOcean server since 0.1.18; Render before).
+const PUBLIC_HOST = 'comms.kb3dprints.com';
 const UpdateNote = { latest: null }; // a newer comms, when one is available (see checkUpdateQuietly)
 // A round icon: the person's own picture when they chose one (uid given), otherwise their initials.
 function avatar(name, cls = '', extra = '', uid = null, acc = null) {
@@ -2485,7 +2487,8 @@ function keepPassword(host, name, pw) {
 }
 function renderAuth(root) {
   const last = store.get('signin', {});
-  const defHost = authHost || last.host || store.get('lastHost', '') || (Local.app ? '' : Android ? 'comms-host.onrender.com' : location.host);
+  // the app (Windows, Linux, Android) offers the public comms host; in a browser it is the host serving the page
+  const defHost = authHost || last.host || store.get('lastHost', '') || (Local.app || Android ? PUBLIC_HOST : location.host);
   const defName = authMode === 'in' ? (authName || last.name || '') : '';
   const defPw = authMode === 'in' && defName ? savedPassword(defHost, defName) : '';
   root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, voice and streaming with your people. Private by default.</div>
