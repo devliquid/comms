@@ -754,3 +754,7 @@ canvas.board { width: min(100%, calc(52vh * 16 / 9)); aspect-ratio: 16 / 9; bord
 /* Settings → About: free software note, and text files in a box */
 .free-note { background: var(--bg1); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; font-size: 14px; }
 pre.text-file { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size: 12.5px; background: var(--bg1); padding: 12px; border-radius: var(--radius); }
+
+/* push to talk: the key types while the cursor is in the message box */
+.ptt-hint { background: var(--bg1); border: 1px solid var(--line); border-left: 3px solid var(--warn, #ffb300); border-radius: 8px; padding: 5px 10px; margin: 0 0 6px; color: var(--dim); }
+.ptt-hint b { color: var(--fg, inherit); }

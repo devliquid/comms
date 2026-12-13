@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.12",
+    "date": "",
+    "groups": [
+      {
+        "title": "Calls",
+        "items": [
+          "Push to talk keeps working when you go to a text channel during a call: the cursor no longer follows you into the new channel's message box, where a push-to-talk key that types (like ` or a letter) would type instead of talk",
+          "Esc takes the cursor out of the message box, so the push-to-talk key talks again",
+          "While the cursor is in the message box and your push-to-talk key types, a hint says so and how to talk"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.11",
     "date": "2026-12-13",
     "groups": [

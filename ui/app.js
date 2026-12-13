@@ -475,11 +475,17 @@ function renderMain() {
   const head = $('.main .main-head');
   if (head && !head.querySelector('.m-back')) head.insertAdjacentHTML('afterbegin', '<button class="icon m-back" data-act="m-back" title="Back">←</button>');
 }
+let lastPlace = '';
 function renderMainInner() {
   const main = $('.main'); if (!main) return;
   const acc = curAcc();
   const drafts = {};
-  $$('textarea[data-draft]').forEach((t) => (drafts[t.dataset.draft] = { v: t.value, f: document.activeElement === t, s: t.selectionStart }));
+  const place = [view.acc, view.kind, view.spaceId, view.channelId, view.convId, view.stage ? 's' : ''].join(':');
+  // In a call with a push-to-talk key that types (a letter, say), the cursor doesn't follow you to
+  // another channel: there the key talks, until you click into the message box yourself.
+  const keepCursor = place === lastPlace || !pttTypes();
+  lastPlace = place;
+  $$('textarea[data-draft]').forEach((t) => (drafts[t.dataset.draft] = { v: t.value, f: keepCursor && document.activeElement === t, s: t.selectionStart }));
   if (acc.signedOut) { main.innerHTML = `<div class="empty"><h2>Signed out of ${esc(acc.host)}</h2><p>Sign in again to keep using it.</p><button class="primary" data-act="reauth">Sign in</button> <button data-act="remove-acc">Remove this host</button></div>`; $('#right').innerHTML = ''; return; }
   if (!acc.state) { main.innerHTML = `<div class="empty"><h2>${acc.offline ? 'Cannot reach ' + esc(acc.host) : 'Loading…'}</h2><p class="dim">${esc(acc.error || '')}</p></div>`; return; }
   let h = '';
@@ -1663,6 +1669,7 @@ function setTalking(down) {
   const b = $('#ptt-btn'); if (b) { b.classList.toggle('on', down); b.firstChild.textContent = down ? '🎙 Talking ' : '🎙 Hold to talk '; }
 }
 function syncPtt() {
+  setTimeout(pttHint, 0);
   if (Ptt.es) { Ptt.es.close(); Ptt.es = null; }
   if (!pttActive()) return;
   const k = AudioPrefs.get().ptt;
@@ -1672,6 +1679,20 @@ function syncPtt() {
   }
 }
 const pttMatch = (code) => pttActive() && AudioPrefs.get().ptt.code === code && !typingWithKey();
+// push to talk is on with a key that types a character
+function pttTypes() { return pttActive() && [...(AudioPrefs.get().ptt.label || '')].length === 1; }
+function pttHint() {
+  const a = document.activeElement, old = $('.ptt-hint');
+  const want = pttTypes() && typingWithKey() && a && a.matches && a.matches('textarea[data-draft]');
+  if (!want) { if (old) old.remove(); return; }
+  const box = a.closest('.composer') || a.parentElement;
+  if (old && old.parentElement === box) return;
+  if (old) old.remove();
+  const k = esc(AudioPrefs.get().ptt.label);
+  box.insertAdjacentHTML('afterbegin', `<div class="ptt-hint small">🎙 Push to talk: while you write here, <b>${k}</b> types into the message box. Press <b>Esc</b> or click outside the box to talk with ${k}, or pick a key that doesn't type in Settings → Voice &amp; audio.</div>`);
+}
+document.addEventListener('focusin', pttHint);
+document.addEventListener('focusout', () => setTimeout(pttHint, 0));
 // A key that types a character (a letter, say) still types it while a text box has the focus.
 function typingWithKey() {
   const k = AudioPrefs.get().ptt, a = document.activeElement;
@@ -1680,6 +1701,7 @@ function typingWithKey() {
 document.addEventListener('keydown', (e) => {
   if (Ptt.capture) return;
   if (pttMatch(e.code)) { e.preventDefault(); if (!e.repeat) setTalking(true); }
+  else if (pttActive() && AudioPrefs.get().ptt.code === e.code) pttHint(); // it typed instead: say why
 }, true);
 document.addEventListener('keyup', (e) => { if (pttActive() && AudioPrefs.get().ptt.code === e.code && Voice.call.pttDown) { e.preventDefault(); setTalking(false); } }, true);
 const mouseCode = (e) => (e.button === 3 ? 'Mouse4' : e.button === 4 ? 'Mouse5' : null);
@@ -2584,6 +2606,7 @@ document.addEventListener('keydown', (e) => {
     if (Slash.open && slashKey(e, t)) return;
     if (e.key === 'ArrowUp' && !t.value && !e.shiftKey) { const last = lastOwnMessage(curAcc()); if (last) { e.preventDefault(); startEdit(String(last.id)); return; } }
     if (e.key === 'Escape' && replying[t.dataset.draft]) { delete replying[t.dataset.draft]; renderMain(); return; }
+    if (e.key === 'Escape' && !$('#menu') && !$('#modal-layer').innerHTML) { t.blur(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(t.dataset.draft); return; }
     if (view.kind === 'space' && Date.now() - lastTyping > 3000) { lastTyping = Date.now(); curAcc().send({ t: 'typing', channel: view.channelId }); }
   }
