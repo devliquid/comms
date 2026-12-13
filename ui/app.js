@@ -1658,8 +1658,9 @@ async function joinCall(acc, room, label) {
   const call = new Call(acc, room, label, () => { renderSpeaking(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
   Voice.call = call;
   call.onPeople = (joined) => sfx(joined ? 'join' : 'leave');
-  if (Android) Android.callStarted(label);
+  // On Android the "In a call" service starts once the microphone is open: Android only allows it then.
   try { await call.start(); sfx('join'); } catch (e) { toast('Could not start the call: ' + e.message, true); }
+  if (Android && Voice.call === call) Android.callStarted(label);
   syncPtt();
   view.stage = true;
   render();

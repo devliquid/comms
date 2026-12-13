@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.15",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Android",
+        "items": [
+          "Joining a voice channel no longer closes comms on Android 14 and later: comms now opens the microphone first (Android asks you) and only then starts the \"In a call\" notification that keeps the call going",
+          "If you say no to the microphone, comms keeps running: you join and listen, and it asks again the next time"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.14",
     "date": "2026-12-13",
     "groups": [

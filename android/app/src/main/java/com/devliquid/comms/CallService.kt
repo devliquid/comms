@@ -29,7 +29,15 @@ class CallService : Service() {
             .setOngoing(true)
             .setContentIntent(open)
             .build()
-        if (Build.VERSION.SDK_INT >= 30) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(7, n)
+        // Android 14 and later only let a microphone service start once comms may use the microphone;
+        // starting it before (a first call, or after "Don't allow") would close the whole app.
+        val ok = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(7, n)
+        }.isSuccess
+        if (!ok) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "comms:call").apply { acquire(6 * 60 * 60 * 1000L) }
         }
@@ -44,6 +52,8 @@ class CallService : Service() {
 
     companion object {
         fun start(ctx: Context, label: String) {
+            // without the microphone the service may not run (see above); the call still works while comms is open
+            if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
             runCatching { ctx.startForegroundService(Intent(ctx, CallService::class.java).putExtra("label", label)) }
         }
         fun stop(ctx: Context) {
