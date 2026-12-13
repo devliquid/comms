@@ -1,0 +1,35 @@
+comms: free software for everyone
+Copyright (c) 2026 devliquid. All rights reserved, except as given below.
+
+comms is free, for everyone in the world. It is made to be given away, never sold.
+
+YOU MAY
+  - use comms for free, for anything: at home, at school, at work, in a club or a business;
+  - give unchanged copies of comms to anyone, as long as you give them away for free;
+  - run your own comms host (server) for your friends, family, club, school or company.
+
+YOU MAY NOT
+  - sell comms, or ask for money (or anything else) to download, install, unlock or get it;
+  - include or bundle comms with software, devices or services that are sold;
+  - put comms behind ads, sign-ups, paywalls, "download managers" or installers that add other things;
+  - charge people for a comms host where what they pay for is comms itself;
+  - pass on a changed copy of comms, or one with parts taken out or added;
+  - remove or change this notice, the name comms, or the name of its maker.
+
+IF YOU PAID FOR COMMS
+  You were cheated. comms is free. Ask whoever sold it to you for your money back, and get comms
+  for free from its only official places:
+    https://devliquid.github.io/games/#apps
+    https://github.com/devliquid/comms-releases/releases
+  Copies from anywhere else may have been changed. We would also like to hear where it was sold.
+
+PARTS MADE BY OTHERS
+  comms is built with free and open-source parts made by others. They are listed, with their own
+  licenses, in THIRD-PARTY-NOTICES.txt. Their own licenses apply to those parts, and nothing here
+  takes away any right those licenses give you.
+
+NO WARRANTY
+  comms is given as it is, without any warranty. Its maker is not responsible for any loss or harm
+  that comes from using it, as far as the law allows.
+
+Anyone who breaks these terms loses the right to use and share comms.

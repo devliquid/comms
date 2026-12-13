@@ -357,6 +357,8 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
+        .route("/license.txt", get(crate::ui::license_txt))
+        .route("/notices.txt", get(crate::ui::notices_txt))
         .route("/style.css", get(crate::ui::style_css))
         .route("/icon.svg", get(crate::ui::icon))
         .route("/api/info", get(info))

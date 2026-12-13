@@ -49,6 +49,14 @@ pub async fn theme_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", THEME_JS)
 }
 /// What each version changed (shown in Settings > What's new).
+const LICENSE: &str = include_str!("../LICENSE.txt");
+const NOTICES: &str = include_str!("../THIRD-PARTY-NOTICES.txt");
+pub async fn license_txt() -> impl IntoResponse {
+    page("text/plain; charset=utf-8", LICENSE)
+}
+pub async fn notices_txt() -> impl IntoResponse {
+    page("text/plain; charset=utf-8", NOTICES)
+}
 pub async fn changes_json() -> impl IntoResponse {
     page("application/json; charset=utf-8", CHANGES)
 }

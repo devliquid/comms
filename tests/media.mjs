@@ -119,6 +119,16 @@ try {
   await A.eval(`pending.main = [${asFile('song two.wav')}]; await send('main'); return 1`);
   await B.until(`return document.querySelectorAll('#msgs img.media, #msgs .play-file').length === 5`, 15000);
 
+  // every file the page loads must be served by both the host and the desktop app
+  {
+    const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
+    const files = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]).filter((f) => !/^https?:/.test(f));
+    for (const src of ['server.rs', 'app.rs']) {
+      const rs = fs.readFileSync(new URL('../src/' + src, import.meta.url), 'utf8');
+      const missing = [...files, 'license.txt', 'notices.txt'].filter((f) => !rs.includes(`.route("/${f}"`));
+      ok(missing.length === 0, `src/${src} serves every script of the page` + (missing.length ? ': missing ' + missing.join(', ') : ''));
+    }
+  }
   console.log('the big player');
   await B.until(`return [...document.querySelectorAll('#msgs img.media')].every(i => i.complete && i.naturalWidth > 0)`, 10000);
   await B.eval(`document.querySelector('#msgs img.media').click(); return 1`);
@@ -452,10 +462,25 @@ try {
   await B.eval(`pending.main = []; view.stage = true; renderMain(); return 1`);
   await A.eval(`captionsStop(); return 1`);
   ok(await B.until(`return /Nobody is written out/.test(document.querySelector('.captions')?.textContent || '')`, 6000), 'Ann stops and everyone sees it');
+  ok(await B.eval(`return document.querySelectorAll('.cap-line').length > 0`), 'what she said stays on Bob\'s screen');
   const n2 = await B.eval(`return commsTogether.kept.cap.list.length`);
   await sleep(4000);
   ok(await B.eval(`return commsTogether.kept.cap.list.length`) === n2, 'nothing more is written out');
   for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
+  console.log('About: our website, and the license');
+  await A.eval(`settingsDialog('about'); return 1`);
+  ok(await A.until(`const a = document.querySelector('a.about-site'); return a && a.textContent === 'link' && a.href === 'https://devliquid.github.io/games/#apps' && /More free apps/.test(a.parentElement.textContent)`), 'About has a link to our website, saying "link", with More free apps next to it');
+  ok(await A.eval(`return /If you paid for comms, you were cheated/.test(document.querySelector('.free-note').textContent)`), 'and says comms is free and never to be sold');
+  await A.shot('about.png');
+  await A.eval(`document.querySelector('[data-act=show-text][data-f="license.txt"]').click(); return 1`);
+  ok(await A.until(`return /YOU MAY NOT[\\s\\S]*sell comms/.test(document.querySelector('pre.text-file')?.textContent || '')`), '📜 License shows the comms license');
+  await A.shot('license.png');
+  await A.eval(`closeModal(); settingsDialog('about'); return 1`);
+  await A.until(`return !!document.querySelector('[data-f="notices.txt"]')`);
+  await A.eval(`document.querySelector('[data-act=show-text][data-f="notices.txt"]').click(); return 1`);
+  ok(await A.until(`const t = document.querySelector('pre.text-file')?.textContent || ''; return /whisper-rs/.test(t) && /Apache License/.test(t) && /MIT License/i.test(t)`), '🧩 Parts made by others lists them with their licenses');
+  await A.eval(`closeModal(); return 1`);
 
   //@@MORE@@
 
