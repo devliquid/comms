@@ -18,6 +18,10 @@ let failed = 0;
 const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
 const procs = [];
 const PORT = 18752, HOST = `http://127.0.0.1:${PORT}`, PHONE_HOST = `10.0.2.2:${PORT}`;
+// the phone runs the newest debug build of the app, not whatever was installed before
+const APK = new URL('../android/app/build/outputs/apk/debug/app-debug.apk', import.meta.url);
+if (fs.existsSync(APK)) adb('install', '-r', path.normalize(decodeURIComponent(APK.pathname.replace(/^\/([A-Za-z]:)/, '$1'))));
+console.log('app on the phone: ' + (adb('shell', 'dumpsys', 'package', 'com.devliquid.comms').match(/versionName=(\S+)/) || [])[1]);
 procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', PHONE_HOST, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: 'ignore' }));
 
 async function connect(name, listUrl) {

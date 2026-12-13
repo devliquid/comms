@@ -589,7 +589,7 @@ try {
     await A.eval(`tgSetActivity(null); return 1`); await sleep(500);
   });
   await step('captions', async () => {
-    await A.eval(`const said = ['Okay, the castle walls are done on the north side.', 'Can someone bring more stone to the gate?', 'I will start on the towers after dinner.']; let n = 0; commsCaptions.maxMs = 2500; commsCaptions.pauseMs = 500; commsCaptions.transcribe = async () => said[n++ % said.length]; await captionsStart(); return 1`);
+    await A.eval(`const said = ['Okay, the castle walls are done on the north side.', 'Can someone bring more stone to the gate?', 'I will start on the towers after dinner.']; commsCaptions.transcribe = async () => ''; await captionsStart(); const me = Voice.call.acc.state.user; const t0 = Date.now() - 60000; said.forEach((text, k) => tgSend('cap', { id: me.id + '-' + k, uid: me.id, name: me.display, text, at: t0 + k * 15000 }, { keep: 'add' })); return 1`);
     await B.eval(`commsCaptions.on = true; renderMain(); return 1`);
     await B.until(`return document.querySelectorAll('.cap-line').length >= 2`, 15000);
     await sleep(600); await B.eval(`document.querySelectorAll('.toast').forEach(t => t.remove()); return 1`); await B.shot('captions.png');
