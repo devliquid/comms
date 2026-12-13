@@ -92,6 +92,56 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
             channel_id INTEGER NOT NULL REFERENCES channels(id) ON DELETE CASCADE, name TEXT NOT NULL, token TEXT NOT NULL, user_id INTEGER NOT NULL,
             created_by INTEGER NOT NULL, created INTEGER NOT NULL);",
     )?;
+    // 0.1.9: profiles, friends, blocking, moderation tools, two-step sign-in, stickers, sounds.
+    add_column(&c, "users", "about", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "users", "banner", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "members", "nick", "TEXT NOT NULL DEFAULT ''")?;
+    // a time-out: until when this person may not write, react or talk in the space
+    add_column(&c, "members", "quiet_until", "INTEGER")?;
+    // seconds between two messages of one person ("slow mode"); 0 = off
+    add_column(&c, "channels", "slow", "INTEGER NOT NULL DEFAULT 0")?;
+    // the most people a voice channel takes; 0 = no limit
+    add_column(&c, "channels", "user_limit", "INTEGER NOT NULL DEFAULT 0")?;
+    // a forwarded message: where it came from
+    add_column(&c, "messages", "fwd", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "users", "totp", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(&c, "users", "recovery", "TEXT NOT NULL DEFAULT '[]'")?;
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS friends(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, other_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            state TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id, other_id));
+         CREATE TABLE IF NOT EXISTS blocks(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target TEXT NOT NULL, created INTEGER NOT NULL,
+            PRIMARY KEY(user_id, target));
+         CREATE TABLE IF NOT EXISTS invites(code TEXT PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, created_by INTEGER NOT NULL,
+            created INTEGER NOT NULL, expires INTEGER, max_uses INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '');
+         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, by_id INTEGER NOT NULL,
+            action TEXT NOT NULL, target_id INTEGER, detail TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS audit_by_space ON audit(space_id, id);
+         CREATE TABLE IF NOT EXISTS filters(space_id INTEGER PRIMARY KEY REFERENCES spaces(id) ON DELETE CASCADE, words TEXT NOT NULL DEFAULT '[]',
+            links INTEGER NOT NULL DEFAULT 0, invites INTEGER NOT NULL DEFAULT 0, caps INTEGER NOT NULL DEFAULT 0, flood INTEGER NOT NULL DEFAULT 0,
+            mentions INTEGER NOT NULL DEFAULT 0, action TEXT NOT NULL DEFAULT 'block', exempt TEXT NOT NULL DEFAULT '[]');
+         CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+            message_id INTEGER, channel_id INTEGER, author_id INTEGER, snapshot TEXT NOT NULL DEFAULT '', by_id INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '',
+            created INTEGER NOT NULL, closed_by INTEGER, closed INTEGER, outcome TEXT NOT NULL DEFAULT '');
+         CREATE TABLE IF NOT EXISTS stickers(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, name TEXT NOT NULL,
+            url TEXT NOT NULL, created_by INTEGER NOT NULL, created INTEGER NOT NULL, UNIQUE(space_id, name));
+         CREATE TABLE IF NOT EXISTS sounds(id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, name TEXT NOT NULL,
+            emoji TEXT NOT NULL DEFAULT '', url TEXT NOT NULL, volume REAL NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, created INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS alerts_by_user ON alerts(user_id, id);
+         CREATE TABLE IF NOT EXISTS previews(url TEXT PRIMARY KEY, data TEXT NOT NULL, fetched INTEGER NOT NULL);",
+    )?;
+    // Moderators of spaces made before 0.1.9 get the new moderation permissions once.
+    let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 2 {
+        for (base, p) in [("moderator", "timeout"), ("moderator", "manage_nicks"), ("moderator", "view_audit"), ("moderator", "handle_reports"), ("moderator", "stage"), ("member", "soundboard")] {
+            c.execute(
+                "UPDATE roles SET perms = json_insert(perms, '$[#]', ?1) WHERE base=?2 AND NOT EXISTS (SELECT 1 FROM json_each(roles.perms) WHERE value=?1)",
+                params![p, base],
+            )?;
+        }
+        c.execute_batch("PRAGMA user_version=2;")?;
+    }
     Ok(c)
 }
 
@@ -214,7 +264,8 @@ pub fn channel_space(c: &Connection, channel: i64) -> Option<(i64, String)> {
 /// The columns row_message reads; add a WHERE / ORDER BY after it.
 pub const MSG_SELECT: &str = "SELECT m.id, m.channel_id, m.thread_root, m.author_id, u.name, u.display, m.body, m.files, m.created, m.edited,
         (SELECT COUNT(*) FROM messages t WHERE t.thread_root = m.id), (SELECT MAX(t.created) FROM messages t WHERE t.thread_root = m.id),
-        m.reply_to, m.pinned_at, m.pinned_by, m.title, m.tags, m.as_name, u.kind
+        m.reply_to, m.pinned_at, m.pinned_by, m.title, m.tags, m.as_name, u.kind,
+        (SELECT mb.nick FROM members mb JOIN channels cc ON cc.space_id = mb.space_id WHERE cc.id = m.channel_id AND mb.user_id = m.author_id), m.fwd
         FROM messages m JOIN users u ON u.id = m.author_id";
 
 pub fn message_json(c: &Connection, id: i64) -> Option<Value> {
@@ -310,9 +361,14 @@ pub fn poll_json(c: &Connection, message: i64) -> Option<Value> {
 
 pub fn row_message(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let files: String = r.get(7)?;
+    // a nickname in this space is shown in place of the display name
+    let display: String = r.get(5)?;
+    let nick: String = r.get::<_, Option<String>>(19)?.unwrap_or_default();
+    let fwd: String = r.get(20)?;
     Ok(json!({
         "id": r.get::<_, i64>(0)?, "channel_id": r.get::<_, i64>(1)?, "thread_root": r.get::<_, Option<i64>>(2)?,
-        "author": {"id": r.get::<_, i64>(3)?, "name": r.get::<_, String>(4)?, "display": r.get::<_, String>(5)?},
+        "author": {"id": r.get::<_, i64>(3)?, "name": r.get::<_, String>(4)?, "display": if nick.is_empty() { display.clone() } else { nick }, "account_display": display},
+        "fwd": if fwd.is_empty() { Value::Null } else { serde_json::from_str::<Value>(&fwd).unwrap_or(Value::Null) },
         "body": r.get::<_, String>(6)?, "files": serde_json::from_str::<Value>(&files).unwrap_or(json!([])),
         "created": r.get::<_, i64>(8)?, "edited": r.get::<_, Option<i64>>(9)?,
         "replies": r.get::<_, i64>(10)?, "last_reply": r.get::<_, Option<i64>>(11)?,
@@ -330,12 +386,12 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
     let my_perms = px.space(me);
     let my_name: String = c.query_row("SELECT name FROM users WHERE id=?1", [me], |r| r.get(0)).unwrap_or_default();
     let joined: i64 = c.query_row("SELECT joined FROM members WHERE space_id=?1 AND user_id=?2", params![space, me], |r| r.get(0)).unwrap_or(0);
-    let mut st = c.prepare("SELECT id, parent_id, name, kind, topic, position, tags FROM channels WHERE space_id=?1 ORDER BY position, id").ok()?;
+    let mut st = c.prepare("SELECT id, parent_id, name, kind, topic, position, tags, slow, user_limit FROM channels WHERE space_id=?1 ORDER BY position, id").ok()?;
     let mut channels: Vec<Value> = st
         .query_map([space], |r| {
             Ok(json!({"id": r.get::<_, i64>(0)?, "parent_id": r.get::<_, Option<i64>>(1)?, "name": r.get::<_, String>(2)?,
                       "kind": r.get::<_, String>(3)?, "topic": r.get::<_, String>(4)?, "position": r.get::<_, i64>(5)?,
-                      "tags": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!([]))}))
+                      "tags": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or(json!([])), "slow": r.get::<_, i64>(7)?, "user_limit": r.get::<_, i64>(8)?}))
         })
         .ok()?
         .flatten()
@@ -368,25 +424,43 @@ pub fn space_json(c: &Connection, space: i64, me: i64) -> Option<Value> {
         ch["unread"] = json!(unread);
         ch["mentions"] = json!(mentions);
     }
-    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role, u.status, u.status_text, u.kind FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
+    let mut st = c.prepare("SELECT u.id, u.name, u.display, m.role, u.status, u.status_text, u.kind, m.nick, m.quiet_until, u.banner FROM members m JOIN users u ON u.id=m.user_id WHERE m.space_id=?1 ORDER BY u.name").ok()?;
     let members: Vec<Value> = st
         .query_map([space], |r| {
             let status: String = r.get(4)?;
             let id: i64 = r.get(0)?;
             // Someone invisible looks offline to everyone else.
             let shown = if status == "invisible" && id != me { String::new() } else { status };
-            Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "display": r.get::<_, String>(2)?, "role": r.get::<_, String>(3)?,
-                      "status": shown, "status_text": r.get::<_, String>(5)?, "bot": r.get::<_, String>(6)?, "roles": px.member_roles(id)}))
+            let display: String = r.get(2)?;
+            let nick: String = r.get(7)?;
+            let quiet: Option<i64> = r.get::<_, Option<i64>>(8)?.filter(|t| *t > now());
+            Ok(json!({"id": id, "name": r.get::<_, String>(1)?, "display": if nick.is_empty() { display.clone() } else { nick.clone() }, "account_display": display, "nick": nick,
+                      "role": r.get::<_, String>(3)?, "status": shown, "status_text": r.get::<_, String>(5)?, "bot": r.get::<_, String>(6)?, "roles": px.member_roles(id),
+                      "quiet_until": quiet, "banner": r.get::<_, String>(9)?}))
         })
         .ok()?
         .flatten()
         .collect();
     let mut st = c.prepare("SELECT id, name, url FROM emojis WHERE space_id=?1 ORDER BY name").ok()?;
     let emojis: Vec<Value> = st.query_map([space], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "url": r.get::<_, String>(2)?}))).ok()?.flatten().collect();
+    let mut st = c.prepare("SELECT id, name, url FROM stickers WHERE space_id=?1 ORDER BY name").ok()?;
+    let stickers: Vec<Value> = st.query_map([space], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "url": r.get::<_, String>(2)?}))).ok()?.flatten().collect();
+    let mut st = c.prepare("SELECT id, name, emoji, url, volume FROM sounds WHERE space_id=?1 ORDER BY name").ok()?;
+    let sounds: Vec<Value> = st
+        .query_map([space], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "emoji": r.get::<_, String>(2)?, "url": r.get::<_, String>(3)?, "volume": r.get::<_, f64>(4)?})))
+        .ok()?
+        .flatten()
+        .collect();
+    let open_reports: i64 = if my_perms.contains("handle_reports") {
+        c.query_row("SELECT COUNT(*) FROM reports WHERE space_id=?1 AND closed IS NULL", [space], |r| r.get(0)).unwrap_or(0)
+    } else {
+        0
+    };
     let mut perms: Vec<String> = my_perms.iter().cloned().collect();
     perms.sort();
     Ok::<_, ()>(json!({"id": space, "name": name, "owner_id": owner, "invite": if my_perms.contains("invite") { Value::from(invite) } else { Value::Null },
-                       "role": my_role, "perms": perms, "roles": px.roles_json(), "channels": channels, "members": members, "emojis": emojis}))
+                       "role": my_role, "perms": perms, "roles": px.roles_json(), "channels": channels, "members": members, "emojis": emojis,
+                       "stickers": stickers, "sounds": sounds, "open_reports": open_reports}))
     .ok()
 }
 

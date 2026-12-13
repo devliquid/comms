@@ -106,6 +106,7 @@ node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real cli
 node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing
 node tests/signin.mjs target/release/comms(.exe) <scratch folder>  # the app keeps its local address, your sign-in and settings across restarts; the sign-in box remembers host, name and (if ticked) password
 node tests/social.mjs target/debug/comms(.exe) <scratch folder>  # reactions, replies, edits, mentions and unread counts, mute, roles and bans, pins, search, status, sounds (also in E2EE conversations)
+node tests/people.mjs target/debug/comms(.exe) <scratch folder>  # profiles, nicknames, friends, blocking, time-outs, slow mode, filters, invite codes, reports, activity log
 node tests/look.mjs target/debug/comms(.exe) <scratch folder>    # appearance, 3D models, event cards across time zones, watch together, version and What's new
 node tests/storage.mjs target/debug/comms(.exe) <scratch folder> # uploads to another folder and to a stand-in S3 bucket that checks signatures; fallback when it fails
 node tests/games.mjs target/debug/comms(.exe) <scratch folder>   # stand-in Minecraft, Steam-query, RCON and telnet servers: status, console, permissions, private addresses, typed games, other servers

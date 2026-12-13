@@ -133,7 +133,7 @@ impl AppState {
         self.online(id) && self.status(id).0 != "invisible"
     }
     /// Tells everyone who shares a space with this person how they look now.
-    fn push_presence(&self, id: i64) {
+    pub fn push_presence(&self, id: i64) {
         let (status, text) = self.status(id);
         let shown = if status == "invisible" { "" } else { status.as_str() };
         let n = self.neighbours(id);
@@ -165,7 +165,13 @@ impl AppState {
             };
         }
         if let Some(conv) = room.strip_prefix("conv:") {
-            return c.query_row("SELECT 1 FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, user], |_| Ok(())).is_ok();
+            if c.query_row("SELECT 1 FROM conv_local WHERE conv_id=?1 AND user_id=?2", params![conv, user], |_| Ok(())).is_err() {
+                return false;
+            }
+            // no calling someone who blocked you
+            let members: Vec<String> = c.query_row("SELECT members FROM convs WHERE id=?1", [conv], |r| r.get::<_, String>(0)).ok().and_then(|m| serde_json::from_str(&m).ok()).unwrap_or_default();
+            let name: String = c.query_row("SELECT name FROM users WHERE id=?1", [user], |r| r.get(0)).unwrap_or_default();
+            return !crate::social::dm_refused(self, &c, &members, &self.addr(&name));
         }
         false
     }
@@ -196,7 +202,10 @@ impl AppState {
     /// Users who share a space with this one (for online/offline notices).
     fn neighbours(&self, user: i64) -> Vec<i64> {
         let c = self.db.lock().unwrap();
-        let mut st = c.prepare("SELECT DISTINCT b.user_id FROM members a JOIN members b ON a.space_id=b.space_id WHERE a.user_id=?1").unwrap();
+        // people in a shared space, and friends
+        let mut st = c
+            .prepare("SELECT DISTINCT b.user_id FROM members a JOIN members b ON a.space_id=b.space_id WHERE a.user_id=?1 UNION SELECT other_id FROM friends WHERE user_id=?1 AND state='yes'")
+            .unwrap();
         st.query_map([user], |r| r.get(0)).unwrap().flatten().collect()
     }
 }
@@ -242,6 +251,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/theme.js", get(crate::ui::theme_js))
         .route("/viewer3d.js", get(crate::ui::viewer3d_js))
         .route("/more.js", get(crate::ui::more_js))
+        .route("/social.js", get(crate::ui::social_js))
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
@@ -310,6 +320,20 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/spaces/{id}/bots", post(F::add_bot))
         .route("/sdk/comms-bot.mjs", get(F::sdk))
         .route("/sdk/{name}", get(F::sdk_file))
+        .route("/api/users/{id}/profile", get(crate::social::profile))
+        .route("/api/spaces/{id}/members/{uid}/nick", put(crate::social::set_nick))
+        .route("/api/friends", get(crate::social::list_friends).post(crate::social::add_friend))
+        .route("/api/friends/{id}", delete(crate::social::remove_friend))
+        .route("/api/blocks", get(crate::social::list_blocks))
+        .route("/api/blocks/{addr}", put(crate::social::block).delete(crate::social::unblock))
+        .route("/api/spaces/{id}/audit", get(crate::moderation::audit))
+        .route("/api/spaces/{id}/members/{uid}/timeout", post(crate::moderation::timeout))
+        .route("/api/spaces/{id}/filters", get(crate::moderation::get_filters).put(crate::moderation::set_filters))
+        .route("/api/spaces/{id}/invites", get(crate::moderation::list_invites).post(crate::moderation::create_invite))
+        .route("/api/invites/{code}", delete(crate::moderation::delete_invite))
+        .route("/api/messages/{id}/report", post(crate::moderation::report))
+        .route("/api/spaces/{id}/reports", get(crate::moderation::list_reports))
+        .route("/api/reports/{id}", post(crate::moderation::close_report))
         .route("/fed/user/{name}", get(fed_user))
         .route("/fed/inbox", post(fed_inbox))
         .route("/fed/verify", get(fed_verify))
@@ -433,8 +457,11 @@ async fn logout(State(s): S, h: HeaderMap) -> R {
 async fn me(State(s): S, h: HeaderMap) -> R {
     let u = s.auth(&h)?;
     let c = s.db.lock().unwrap();
-    let (pubk, backup): (String, String) = c.query_row("SELECT identity_pub, key_backup FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
-    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "identity_pub": pubk, "key_backup": backup})))
+    let (pubk, backup, about, banner, totp): (String, String, String, String, String) = c
+        .query_row("SELECT identity_pub, key_backup, about, banner, totp FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .map_err(dberr)?;
+    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "identity_pub": pubk, "key_backup": backup, "about": about, "banner": banner,
+                   "two_step": totp.starts_with("on:")})))
 }
 
 #[derive(Deserialize)]
@@ -443,6 +470,10 @@ struct UpdateMe {
     /// "" (online), "away", "dnd" (do not disturb) or "invisible"
     status: Option<String>,
     status_text: Option<String>,
+    /// A few lines about yourself, shown on your profile card.
+    about: Option<String>,
+    /// Your profile banner: a colour (#rrggbb), a picture uploaded here (/files/...), or "" for none.
+    banner: Option<String>,
     /// Changing the password: new auth key and the identity key sealed with the new password.
     old_auth_key: Option<String>,
     auth_key: Option<String>,
@@ -469,6 +500,13 @@ async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
     let c = s.db.lock().unwrap();
     if let Some(d) = r.display.map(|d| d.trim().chars().take(40).collect::<String>()).filter(|d| !d.is_empty()) {
         c.execute("UPDATE users SET display=?1 WHERE id=?2", params![d, u.id]).map_err(dberr)?;
+    }
+    if let Some(a) = &r.about {
+        c.execute("UPDATE users SET about=?1 WHERE id=?2", params![crate::social::clean_about(a), u.id]).map_err(dberr)?;
+    }
+    if let Some(b) = &r.banner {
+        let b = crate::social::clean_banner(b).ok_or(bad("a banner is a colour like #3366ff or a picture you uploaded"))?;
+        c.execute("UPDATE users SET banner=?1 WHERE id=?2", params![b, u.id]).map_err(dberr)?;
     }
     if let (Some(old), Some(new), Some(backup)) = (r.old_auth_key, r.auth_key, r.key_backup) {
         let (salt, hash): (String, String) = c.query_row("SELECT auth_salt, auth_hash FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
@@ -515,16 +553,26 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     };
-    let (mutes, (status, status_text)) = {
+    let (mutes, friends, blocks, about, banner, two_step) = {
         let c = s.db.lock().unwrap();
         let mut st = c.prepare("SELECT target FROM mutes WHERE user_id=?1").map_err(dberr)?;
         let m: Vec<String> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
         drop(st);
-        drop(c);
-        (m, s.status(u.id))
+        let (about, banner, totp): (String, String, String) =
+            c.query_row("SELECT about, banner, totp FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(dberr)?;
+        (m, crate::social::friends_json(&s, &c, u.id), crate::social::blocks_json(&c, u.id), about, banner, totp.starts_with("on:"))
     };
+    // friends who are online, though they share no space
+    for f in friends.as_array().into_iter().flatten() {
+        let id = f["id"].as_i64().unwrap_or(0);
+        if f["state"] == "yes" && s.visible(id) && !online.contains(&id) {
+            online.push(id);
+        }
+    }
+    let (status, status_text) = s.status(u.id);
     Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
-                   "mutes": mutes, "status": status, "status_text": status_text})))
+                   "mutes": mutes, "status": status, "status_text": status_text, "friends": friends, "blocks": blocks,
+                   "about": about, "banner": banner, "two_step": two_step})))
 }
 
 #[derive(Deserialize)]
@@ -600,11 +648,15 @@ async fn join_space(State(s): S, h: HeaderMap, Json(r): Json<JoinReq>) -> R {
     let code = r.code.trim().rsplit('/').next().unwrap_or("").to_string();
     let (space, audience) = {
         let c = s.db.lock().unwrap();
-        let id: i64 = c.query_row("SELECT id FROM spaces WHERE invite=?1", [&code], |r| r.get(0)).optional().map_err(dberr)?.ok_or(ApiErr(StatusCode::NOT_FOUND, "that invite code does not work".into()))?;
+        let id = crate::moderation::use_code(&c, &code)?;
         if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![id, u.id], |_| Ok(())).is_ok() {
             return Err(ApiErr(StatusCode::FORBIDDEN, "you are banned from this space".into()));
         }
-        c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![id, u.id, db::now()]).map_err(dberr)?;
+        let n = c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![id, u.id, db::now()]).map_err(dberr)?;
+        if n == 1 {
+            crate::moderation::count_use(&c, &code);
+            crate::moderation::log_with(&c, id, u.id, "join", Some(u.id), &code);
+        }
         (db::space_json(&c, id, u.id).unwrap_or_default(), db::space_members(&c, id))
     };
     s.push(&audience, &json!({"t": "space_changed", "space": space["id"]}));
@@ -668,7 +720,9 @@ async fn get_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
 async fn rename_space(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<NameReq>) -> R {
     let u = s.auth(&h)?;
     need_role(&s, id, u.id, true)?;
-    s.db.lock().unwrap().execute("UPDATE spaces SET name=?1 WHERE id=?2", params![clean_name(&r.name, 60)?, id]).map_err(dberr)?;
+    let name = clean_name(&r.name, 60)?;
+    s.db.lock().unwrap().execute("UPDATE spaces SET name=?1 WHERE id=?2", params![name, id]).map_err(dberr)?;
+    crate::moderation::log(&s, id, u.id, "space_rename", None, &name);
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
 }
@@ -700,6 +754,7 @@ async fn new_invite(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     need(&s, id, u.id, "invite")?;
     let code = db::random_token(6);
     s.db.lock().unwrap().execute("UPDATE spaces SET invite=?1 WHERE id=?2", params![code, id]).map_err(dberr)?;
+    crate::moderation::log(&s, id, u.id, "invite_reset", None, "");
     Ok(Json(json!({"invite": code})))
 }
 
@@ -719,6 +774,7 @@ async fn set_role(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>, 
         return Err(forbidden());
     }
     s.db.lock().unwrap().execute("UPDATE members SET role=?1 WHERE space_id=?2 AND user_id=?3 AND role!='owner'", params![r.role, id, uid]).map_err(dberr)?;
+    crate::moderation::log(&s, id, u.id, "role", Some(uid), &r.role);
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
 }
@@ -733,6 +789,7 @@ async fn kick(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R
         return Err(forbidden());
     }
     s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
+    crate::moderation::log(&s, id, u.id, "kick", Some(uid), "");
     s.push(&[uid], &json!({"t": "space_removed", "space": id}));
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
@@ -760,6 +817,8 @@ async fn ban(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<BanRe
         )
         .map_err(dberr)?;
         c.execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, r.user_id]).map_err(dberr)?;
+        let reason: String = c.query_row("SELECT reason FROM bans WHERE space_id=?1 AND user_id=?2", params![id, r.user_id], |r| r.get(0)).unwrap_or_default();
+        crate::moderation::log_with(&c, id, u.id, "ban", Some(r.user_id), &reason);
     }
     s.push(&[r.user_id], &json!({"t": "space_removed", "space": id}));
     space_changed(&s, id);
@@ -770,6 +829,7 @@ async fn unban(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> 
     let u = s.auth(&h)?;
     need(&s, id, u.id, "ban")?;
     s.db.lock().unwrap().execute("DELETE FROM bans WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
+    crate::moderation::log(&s, id, u.id, "unban", Some(uid), "");
     Ok(Json(json!({"ok": true})))
 }
 
@@ -802,6 +862,10 @@ struct ChannelReq {
     top_level: Option<bool>,
     /// A forum's tags.
     tags: Option<Vec<String>>,
+    /// Slow mode: seconds between two messages of one person (0 = off).
+    slow: Option<i64>,
+    /// The most people a voice or stage channel takes (0 = no limit).
+    user_limit: Option<i64>,
 }
 
 /// A forum's tags: short, unique, at most 20.
@@ -841,8 +905,8 @@ async fn create_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
     let u = s.auth(&h)?;
     need(&s, id, u.id, "manage_channels")?;
     let kind = r.kind.clone().unwrap_or("text".into());
-    if !["text", "voice", "category", "forum"].contains(&kind.as_str()) {
-        return Err(bad("channels are text, forum, voice or category"));
+    if !["text", "voice", "category", "forum", "stage"].contains(&kind.as_str()) {
+        return Err(bad("channels are text, forum, voice, stage or category"));
     }
     let tags = clean_tags(r.tags.as_deref().unwrap_or(&[]));
     let name = clean_name(&r.name.unwrap_or_default(), 60)?;
@@ -851,7 +915,15 @@ async fn create_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
         check_parent(&c, id, r.parent_id, None)?;
         let pos: i64 = c.query_row("SELECT COALESCE(MAX(position),-1)+1 FROM channels WHERE space_id=?1 AND parent_id IS ?2", params![id, r.parent_id], |r| r.get(0)).map_err(dberr)?;
         c.execute("INSERT INTO channels(space_id, parent_id, name, kind, topic, position, tags) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![id, r.parent_id, name, kind, r.topic.unwrap_or_default(), pos, serde_json::to_string(&tags).unwrap()]).map_err(dberr)?;
-        c.last_insert_rowid()
+        let nid = c.last_insert_rowid();
+        if let Some(sl) = r.slow {
+            c.execute("UPDATE channels SET slow=?1 WHERE id=?2", params![sl.clamp(0, 6 * 3600), nid]).map_err(dberr)?;
+        }
+        if let Some(l) = r.user_limit {
+            c.execute("UPDATE channels SET user_limit=?1 WHERE id=?2", params![l.clamp(0, 99), nid]).map_err(dberr)?;
+        }
+        crate::moderation::log_with(&c, id, u.id, "channel_create", None, &format!("{kind} {name}"));
+        nid
     };
     space_changed(&s, id);
     Ok(Json(json!({"ok": true, "id": new_id})))
@@ -861,6 +933,7 @@ async fn update_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
     let u = s.auth(&h)?;
     let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
     need(&s, space, u.id, "manage_channels")?;
+    let edited = r.name.is_some() || r.topic.is_some() || r.tags.is_some();
     {
         let c = s.db.lock().unwrap();
         if let Some(t) = &r.tags {
@@ -881,6 +954,18 @@ async fn update_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
         if let Some(p) = r.position {
             c.execute("UPDATE channels SET position=?1 WHERE id=?2", params![p, id]).map_err(dberr)?;
         }
+        let name: String = c.query_row("SELECT name FROM channels WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+        if let Some(sl) = r.slow {
+            let sl = sl.clamp(0, 6 * 3600);
+            c.execute("UPDATE channels SET slow=?1 WHERE id=?2", params![sl, id]).map_err(dberr)?;
+            crate::moderation::log_with(&c, space, u.id, "slow_mode", None, &format!("#{name}: {}", if sl == 0 { "off".to_string() } else { crate::moderation::human_seconds(sl) }));
+        }
+        if let Some(l) = r.user_limit {
+            c.execute("UPDATE channels SET user_limit=?1 WHERE id=?2", params![l.clamp(0, 99), id]).map_err(dberr)?;
+        }
+        if edited {
+            crate::moderation::log_with(&c, space, u.id, "channel_edit", None, &format!("#{name}"));
+        }
     }
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
@@ -890,7 +975,12 @@ async fn delete_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
     let (space, _) = db::channel_space(&s.db.lock().unwrap(), id).ok_or_else(not_found)?;
     need(&s, space, u.id, "manage_channels")?;
-    s.db.lock().unwrap().execute("DELETE FROM channels WHERE id=?1", [id]).map_err(dberr)?;
+    {
+        let c = s.db.lock().unwrap();
+        let name: String = c.query_row("SELECT name FROM channels WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+        crate::moderation::log_with(&c, space, u.id, "channel_delete", None, &format!("#{name}"));
+        c.execute("DELETE FROM channels WHERE id=?1", [id]).map_err(dberr)?;
+    }
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
 }
@@ -1007,7 +1097,8 @@ pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_nam
     if let Some(rolled) = roll(body.trim()) {
         body = rolled;
     }
-    let (_, kind, px) = need_in(s, id, u.id, "send")?;
+    let (space_id, kind, px) = need_in(s, id, u.id, "send")?;
+    crate::moderation::check_post(s, u, id, space_id, &body, &px, false)?;
     if !r.files.is_empty() && !px.can_in(u.id, id, "attach") {
         return Err(ApiErr(StatusCode::FORBIDDEN, "you can't attach files here".into()));
     }
@@ -1094,9 +1185,12 @@ struct EditReq {
 async fn edit_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<EditReq>) -> R {
     let u = s.auth(&h)?;
     let (author, channel): (i64, i64) = s.db.lock().unwrap().query_row("SELECT author_id, channel_id FROM messages WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
-    let (_, kind, px) = need_in(&s, channel, u.id, "view")?;
+    let (space_id, kind, px) = need_in(&s, channel, u.id, "view")?;
     if author != u.id {
         return Err(forbidden());
+    }
+    if let Some(b) = &r.body {
+        crate::moderation::check_post(&s, &u, channel, space_id, b, &px, true)?;
     }
     let msg = {
         let c = s.db.lock().unwrap();
@@ -1133,6 +1227,11 @@ async fn delete_message(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
         return Err(forbidden());
     }
     let members = px.viewers(channel);
+    if author != u.id {
+        let c = s.db.lock().unwrap();
+        let body: String = c.query_row("SELECT body FROM messages WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+        crate::moderation::log_with(&c, px.space, u.id, "delete_message", Some(author), &body.chars().take(200).collect::<String>());
+    }
     s.db.lock().unwrap().execute("DELETE FROM messages WHERE id=?1", [id]).map_err(dberr)?;
     s.push(&members, &json!({"t": "message_deleted", "id": id, "channel_id": channel, "thread_root": root}));
     if let Some(root) = root {
@@ -1759,6 +1858,9 @@ async fn create_conv(State(s): S, h: HeaderMap, Json(r): Json<ConvReq>) -> R {
         return Err(bad("a conversation has 2 to 50 people"));
     }
     members.sort();
+    if crate::social::dm_refused(&s, &s.db.lock().unwrap(), &members, &me) {
+        return Err(ApiErr(StatusCode::FORBIDDEN, "this person isn't taking messages from you".into()));
+    }
     let title: String = r.title.unwrap_or_default().trim().chars().take(60).collect();
     let (conv, locals) = {
         let c = s.db.lock().unwrap();
@@ -1856,7 +1958,11 @@ async fn post_dm(State(s): S, h: HeaderMap, Path(conv): Path<String>, Json(r): J
             return Err(not_found());
         }
         let (t, m): (String, String) = c.query_row("SELECT title, members FROM convs WHERE id=?1", [&conv], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
-        (t, serde_json::from_str::<Vec<String>>(&m).unwrap_or_default())
+        let m = serde_json::from_str::<Vec<String>>(&m).unwrap_or_default();
+        if crate::social::dm_refused(&s, &c, &m, &s.addr(&u.name)) {
+            return Err(ApiErr(StatusCode::FORBIDDEN, "this person isn't taking messages from you".into()));
+        }
+        (t, m)
     };
     let me = s.addr(&u.name);
     let created = db::now();
@@ -1966,6 +2072,9 @@ async fn fed_inbox(State(s): S, body: String) -> R {
             }
         };
         if !members.contains(&sender) {
+            return Err(forbidden());
+        }
+        if crate::social::dm_refused(&s, &c, &members, &sender) {
             return Err(forbidden());
         }
         let mut ids = vec![];

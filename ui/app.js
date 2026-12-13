@@ -170,6 +170,8 @@ function saveAccounts() { store.set('accounts', accounts.map((a) => a.save())); 
 const view = store.get('view', { acc: 0, kind: 'home' });
 let adding = accounts.length === 0;
 function go(patch) {
+  // opening anything but the friends page leaves it
+  if (!('friends' in patch) && (patch.convId !== undefined || patch.kind === 'space')) view.friends = false;
   Object.assign(view, patch);
   if (patch.kind || patch.channelId !== undefined || patch.convId !== undefined) view.thread = null;
   store.set('view', { acc: view.acc, kind: view.kind, spaceId: view.spaceId, channelId: view.channelId, convId: view.convId, tab: view.tab, wikiSlug: view.wikiSlug });
@@ -181,6 +183,7 @@ const curAcc = () => accounts[view.acc] || accounts[0];
 // ---------- events from hosts ----------
 function onEvent(acc, ev) {
   const st = acc.state;
+  if (typeof socialEvent === 'function' && socialEvent(acc, ev)) return;
   switch (ev.t) {
     case 'hello': acc.conn = ev.conn; acc.offline = false; render(); break;
     case 'message': {
@@ -358,13 +361,15 @@ function renderSide() {
   const acc = curAcc();
   let h = '';
   if (view.kind === 'home') {
-    h += `<div class="side-head"><span class="title">Conversations</span><button class="icon" data-act="new-conv" title="New conversation">＋</button></div><div class="list">`;
+    const reqs = friendRequests(acc);
+    h += `<div class="side-head"><span class="title">Conversations</span><button class="icon" data-act="new-conv" title="New conversation">＋</button></div><div class="list">
+      <div class="ch ${view.friends ? 'on' : ''}" data-act="friends"><span class="ico">👥</span><span class="name">Friends</span>${reqs ? `<span class="badge sm" title="Friend requests">${reqs}</span>` : ''}</div>`;
     const all = [];
     accounts.forEach((a, i) => (a.state?.convs || []).forEach((c) => all.push({ a, i, c })));
     all.sort((x, y) => y.c.last_at - x.c.last_at);
     if (!all.length) h += `<div class="dim small" style="padding:12px">No conversations yet. Start one with ＋. Everything in conversations is end-to-end encrypted.</div>`;
     for (const { a, i, c } of all) {
-      const on = view.acc === i && view.convId === c.id;
+      const on = !view.friends && view.acc === i && view.convId === c.id;
       const title = convTitle(a, c);
       const live = a.state.voice['conv:' + c.id];
       const cm = isMuted(a, 'conv:' + c.id);
@@ -468,6 +473,7 @@ function renderMainInner() {
     h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic">Calls go straight between you (end-to-end encrypted)</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}<div class="stage ${Watch.state ? 'small' : ''}"></div>${callBar()}`;
     main.innerHTML = h; renderWatch(); renderStage(); $('#right').innerHTML = ''; return;
   }
+  if (view.kind === 'home' && view.friends) { renderFriends(main, acc); return; }
   if (view.kind === 'home') {
     const c = acc.conv(view.convId);
     if (!c) { main.innerHTML = `<div class="empty"><h2>Private conversations</h2><p>Messages, files and calls here are end-to-end encrypted: only the people in the conversation can read them, not the host. You can talk to people on other hosts too, by their address (like <span class="mono">name@host</span>).</p><button class="primary" data-act="new-conv">Start a conversation</button></div>`; $('#right').innerHTML = ''; return; }
@@ -488,8 +494,8 @@ function renderMainInner() {
       main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
     }
     if (ch.kind === 'forum') { renderForum(main, acc, sp, ch); return; }
-    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
-      <div class="messages" id="msgs"></div><div class="typing"></div>${can(sp, 'send', ch) ? composer('main', 'Message #' + ch.name) : '<div class="readonly">🔒 You can read this channel but not write in it.</div>'}`;
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span>${slowNote(ch)}<span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+      <div class="messages" id="msgs"></div><div class="typing"></div>${myQuiet(acc, sp) ? quietNote(acc, sp) : can(sp, 'send', ch) ? composer('main', 'Message #' + ch.name) : '<div class="readonly">🔒 You can read this channel but not write in it.</div>'}`;
   }
   main.innerHTML = h;
   for (const [k, d] of Object.entries(drafts)) { const t = $(`textarea[data-draft="${k}"]`); if (t) { t.value = d.v; autoGrow(t); if (d.f) { t.focus(); t.selectionStart = t.selectionEnd = d.s; } } }
@@ -548,6 +554,7 @@ function drawMessages(acc, list, opts) {
   for (const m of list) {
     const day = fmtDay(m.created);
     if (!prev || fmtDay(prev.created) !== day) html += `<div class="day">${day}</div>`;
+    if (!m.error && isBlocked(acc, m)) { html += blockedLine(m); prev = null; continue; }
     const follow = prev && prev.author.id === m.author.id && m.created - prev.created < 5 * 60000 && fmtDay(prev.created) === day && !opts.thread && !m.reply;
     const mine = opts.e2e ? m.sender === acc.addr : m.author.id === me;
     const mid = esc(m.id);
@@ -560,11 +567,12 @@ function drawMessages(acc, list, opts) {
     if (mod && !opts.thread && !m.error) tools.push(`<button class="icon" data-act="pin" data-id="${mid}" title="${m.pinned_at ? 'Unpin' : 'Pin to the top'}">${m.pinned_at ? '📍' : '📌'}</button>`);
     if (mine || (!opts.e2e && cleaner)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
     tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
+    if (!opts.e2e && !mine && !m.error && sp) tools.push(`<button class="icon" data-act="report-msg" data-id="${mid}" title="Report to the moderators">🚩</button>`);
     const editing = view.editing === String(m.id);
     const reply = m.reply ? (m.reply.gone ? '<div class="reply gone">↩ <i>The original message was deleted</i></div>' : `<div class="reply" data-act="jump" data-id="${esc(m.reply.id)}" title="Show the original message">↩ <b>${esc(m.reply.author)}</b> ${esc((m.reply.body || (m.reply.files ? '📎 a file' : '')).slice(0, 120))}</div>`) : '';
     const reacts = (m.reactions || []).length ? `<div class="reacts">${m.reactions.map((r) => `<button class="react ${r.users.includes(me) ? 'mine' : ''}" data-act="react" data-id="${mid}" data-emoji="${esc(r.emoji)}" title="${esc(r.emoji + ' · ' + reactNames(acc, r.users, opts.e2e))}">${reactEmoji(r.emoji)} <b>${r.users.length}</b></button>`).join('')}<button class="react add" data-act="react-pick" data-id="${mid}" title="Add a reaction">＋</button></div>` : '';
     html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.as_name || m.author.display)}<div class="grow">
-      ${reply}${m.title && !m.thread_root ? `<div class="post-title">${esc(m.title)}</div>${(m.tags || []).length ? `<div class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}` : ''}${follow ? '' : `<div class="head"><span class="author" ${roleColor(sp, m.author.id)}>${esc(m.as_name || m.author.display)}</span>${m.bot === 'bot' ? '<span class="botag" title="A bot: a program, not a person">BOT</span>' : m.bot === 'hook' ? `<span class="botag hook" title="Posted by a webhook${m.as_name ? ' (' + esc(m.author.display) + ')' : ''}">HOOK</span>` : ''}<span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
+      ${reply}${m.title && !m.thread_root ? `<div class="post-title">${esc(m.title)}</div>${(m.tags || []).length ? `<div class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}` : ''}${follow ? '' : `<div class="head"><span class="author" ${roleColor(sp, m.author.id)} ${!opts.e2e && !m.as_name ? `data-act="profile" data-uid="${m.author.id}"` : ''}>${esc(m.as_name || m.author.display)}</span>${m.bot === 'bot' ? '<span class="botag" title="A bot: a program, not a person">BOT</span>' : m.bot === 'hook' ? `<span class="botag hook" title="Posted by a webhook${m.as_name ? ' (' + esc(m.author.display) + ')' : ''}">HOOK</span>` : ''}<span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
         : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.poll ? pollCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
@@ -1898,20 +1906,24 @@ async function safetyDialog() {
 async function channelDialog(acc, sp, ch, parentId) {
   const parents = [['', '(top level)'], ...sp.channels.filter((c) => !ch || c.id !== ch.id).map((c) => [String(c.id), (c.kind === 'category' ? '▸ ' : c.kind === 'voice' ? '🔊 ' : '# ') + c.name])];
   const m = modal(`<h3>${ch ? 'Edit channel' : 'New channel'}</h3>
-    ${ch ? '' : `<label>Type</label><select id="cd-kind"><option value="text"># Text</option><option value="voice">🔊 Voice</option><option value="forum">🗂 Forum (posts with titles and tags)</option><option value="category">▸ Category (a heading that holds channels)</option></select>`}
+    ${ch ? '' : `<label>Type</label><select id="cd-kind"><option value="text"># Text</option><option value="voice">🔊 Voice</option><option value="stage">🎙 Podium (a few speak, everyone else listens)</option><option value="forum">🗂 Forum (posts with titles and tags)</option><option value="category">▸ Category (a heading that holds channels)</option></select>`}
     <label>Name</label><input id="cd-name" value="${esc(ch ? ch.name : '')}"><label>Topic</label><input id="cd-topic" value="${esc(ch ? ch.topic : '')}">
     <div id="cd-tags-box" ${ch && ch.kind === 'forum' ? '' : 'hidden'}><label>Tags people can put on posts <span class="faint">(comma between them)</span></label><input id="cd-tags" value="${esc(ch ? (ch.tags || []).join(', ') : '')}" placeholder="Question, Help, Showcase, Bug"></div>
+    <div class="grid2"><div id="cd-slow-box" ${ch && ch.kind !== 'text' && ch.kind !== 'forum' ? 'hidden' : ''}><label>Slow mode <span class="faint">(wait between messages)</span></label><select id="cd-slow">${[[0, 'Off'], [5, '5 seconds'], [10, '10 seconds'], [30, '30 seconds'], [60, '1 minute'], [300, '5 minutes'], [900, '15 minutes'], [3600, '1 hour']].map(([v, l]) => `<option value="${v}" ${(ch ? ch.slow || 0 : 0) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div id="cd-lim-box" ${ch && ch.kind === 'voice' || ch && ch.kind === 'stage' ? '' : 'hidden'}><label>Most people <span class="faint">(0 = no limit)</span></label><input type="number" id="cd-lim" min="0" max="99" value="${ch ? ch.user_limit || 0 : 0}"></div></div>
     ${ch ? '' : `<label class="check"><input type="checkbox" id="cd-private"> Private: only admins see it until you allow roles or people in Permissions</label>`}
     <label>Inside (channels can nest inside any channel)</label><select id="cd-parent">${parents.map((p) => `<option value="${p[0]}" ${String((ch ? ch.parent_id : parentId) || '') === p[0] ? 'selected' : ''}>${esc(p[1])}</option>`).join('')}</select>
     <div class="err" id="cd-err"></div><div class="actions">${ch ? '<button class="danger" data-x="del">Delete</button>' : ''}${ch && can(sp, 'manage_roles') ? '<button data-x="perm">🛡 Permissions</button>' : ''}<span class="grow"></span><button data-x="c">Cancel</button><button class="primary" data-x="ok">${ch ? 'Save' : 'Create'}</button></div>`);
   m.querySelector('[data-x=c]').onclick = closeModal;
-  const kindSel = $('#cd-kind'); if (kindSel) kindSel.onchange = () => { $('#cd-tags-box').hidden = kindSel.value !== 'forum'; };
+  const kindSel = $('#cd-kind'); if (kindSel) kindSel.onchange = () => { const k = kindSel.value; $('#cd-tags-box').hidden = k !== 'forum'; $('#cd-slow-box').hidden = k !== 'text' && k !== 'forum'; $('#cd-lim-box').hidden = k !== 'voice' && k !== 'stage'; };
   const permB = m.querySelector('[data-x=perm]'); if (permB) permB.onclick = () => overridesDialog(acc, sp, ch);
   if (ch) m.querySelector('[data-x=del]').onclick = async () => { if (!confirm(`Delete "${ch.name}" and everything in it (messages and channels inside)?`)) return; try { await acc.api('DELETE', '/api/channels/' + ch.id); closeModal(); } catch (e) { $('#cd-err').textContent = e.message; } };
   m.querySelector('[data-x=ok]').onclick = async () => {
     const parent = $('#cd-parent').value;
     const body = { name: $('#cd-name').value, topic: $('#cd-topic').value };
     if (!$('#cd-tags-box').hidden) body.tags = $('#cd-tags').value.split(',').map((t) => t.trim()).filter(Boolean);
+    if (!$('#cd-slow-box').hidden) body.slow = +$('#cd-slow').value;
+    if (!$('#cd-lim-box').hidden) body.user_limit = Math.max(0, Math.min(99, +$('#cd-lim').value || 0));
     try {
       if (ch) { if (parent) body.parent_id = +parent; else body.top_level = true; await acc.api('PATCH', '/api/channels/' + ch.id, body); }
       else {
@@ -1943,6 +1955,7 @@ function spaceMenu(x, y) {
   if (admin) items.push({ label: '✎ Rename space', fn: async () => { const v = await ask('Rename space', [{ id: 'n', label: 'Name', value: sp.name }], 'Save'); if (v) acc.api('PATCH', '/api/spaces/' + sp.id, { name: v.n }).catch((e) => toast(e.message, true)); } });
   if (sp.role === 'owner') items.push({ label: '🗑 Delete space', danger: true, fn: async () => { if (confirm(`Delete "${sp.name}" for everyone? This cannot be undone.`)) acc.api('DELETE', '/api/spaces/' + sp.id).catch((e) => toast(e.message, true)); } });
   else items.push({ label: '⎋ Leave space', danger: true, fn: async () => { if (confirm(`Leave "${sp.name}"?`)) acc.api('POST', `/api/spaces/${sp.id}/leave`).catch((e) => toast(e.message, true)); } });
+  socialSpaceItems(acc, sp, items);
   menu(x, y, items);
 }
 
@@ -1959,6 +1972,7 @@ function memberMenu(x, y, uid) {
   const items = [];
   if (uid !== acc.state.user.id) items.push({ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } });
   items.push({ label: '@ Mention', fn: () => insertText('main', '@' + m.name + ' ') });
+  socialMemberItems(acc, sp, m, items);
   const mine = rank(sp.role), theirs = rank(m.role);
   if (can(sp, 'manage_roles') && (sp.roles || []).some((r) => !r.base)) items.push({ label: '🛡 Roles…', fn: () => memberRolesDialog(acc, sp, m) });
   if (uid !== acc.state.user.id && theirs < mine) {
@@ -1986,7 +2000,7 @@ async function bansDialog(acc, sp) {
 let micTest = null;
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['chat', 'Chat'], ['bots', 'Bots'], ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['profile', 'Profile'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['chat', 'Chat'], ['bots', 'Bots'], ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -2074,6 +2088,8 @@ async function settingsDialog(section = 'account') {
     $('#s-a').onchange = (e) => AudioPrefs.set({ shareAudio: e.target.checked });
   } else if (section === 'look') {
     Theme.editor(sec);
+  } else if (section === 'profile') {
+    profileSettings(sec);
   } else if (section === 'chat') {
     chatSettings(sec);
   } else if (section === 'bots') {

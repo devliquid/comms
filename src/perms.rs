@@ -21,20 +21,30 @@ pub const ALL: &[(&str, &str, bool)] = &[
     ("connect", "Join voice channels", true),
     ("mention_everyone", "Mention @everyone", true),
     ("pin", "Pin messages", true),
-    ("manage_messages", "Delete other people's messages and close polls", true),
+    ("manage_messages", "Delete other people's messages, close polls, and write in slow mode without waiting", true),
+    ("soundboard", "Play sounds from the sound pad in calls", true),
+    ("stage", "Bring people up to speak in a stage channel", true),
     ("invite", "Invite people", false),
     ("manage_channels", "Make, change and delete channels", false),
     ("manage_wiki", "Write and change wiki pages", false),
     ("manage_servers", "Add game servers and use their console", false),
-    ("manage_emojis", "Add and remove the space's emojis", false),
+    ("manage_emojis", "Add and remove the space's emojis, stickers and sounds", false),
     ("manage_integrations", "Webhooks and bots", false),
     ("kick", "Remove people from the space", false),
     ("ban", "Ban people", false),
+    ("timeout", "Give people a time-out (they can read but not write or talk)", false),
+    ("manage_nicks", "Change other people's nicknames", false),
+    ("view_audit", "See the activity log", false),
+    ("handle_reports", "See and handle reported messages", false),
+    ("manage_filters", "Change the automatic filters", false),
     ("manage_roles", "Make roles and give them to people", false),
 ];
 
-pub const MEMBER_DEFAULT: &[&str] = &["view", "send", "attach", "react", "connect", "mention_everyone"];
-pub const MODERATOR_DEFAULT: &[&str] = &["pin", "manage_messages", "kick", "ban"];
+pub const MEMBER_DEFAULT: &[&str] = &["view", "send", "attach", "react", "connect", "mention_everyone", "soundboard"];
+pub const MODERATOR_DEFAULT: &[&str] = &["pin", "manage_messages", "kick", "ban", "timeout", "manage_nicks", "view_audit", "handle_reports", "stage"];
+
+/// What a time-out takes away: the person can still read.
+pub const QUIET_LOSES: &[&str] = &["send", "attach", "react", "connect", "soundboard", "mention_everyone"];
 
 pub fn known(p: &str) -> bool {
     ALL.iter().any(|(k, _, _)| *k == p)
@@ -96,6 +106,8 @@ pub struct Ctx {
     parents: HashMap<i64, Option<i64>>,
     /// channel -> target ("member", "moderator", "role:<id>") -> override
     overrides: HashMap<i64, HashMap<String, Override>>,
+    /// people in a time-out right now
+    pub quiet: HashSet<i64>,
 }
 
 impl Ctx {
@@ -110,9 +122,14 @@ impl Ctx {
             }
         }
         let mut members: HashMap<i64, (String, Vec<i64>)> = HashMap::new();
-        if let Ok(mut st) = c.prepare("SELECT user_id, role FROM members WHERE space_id=?1") {
-            if let Ok(rows) = st.query_map([space], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))) {
-                for (u, role) in rows.flatten() {
+        let mut quiet = HashSet::new();
+        let now = crate::db::now();
+        if let Ok(mut st) = c.prepare("SELECT user_id, role, quiet_until FROM members WHERE space_id=?1") {
+            if let Ok(rows) = st.query_map([space], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?))) {
+                for (u, role, q) in rows.flatten() {
+                    if q.map(|t| t > now).unwrap_or(false) && role != "owner" && role != "admin" {
+                        quiet.insert(u);
+                    }
                     members.insert(u, (role, vec![]));
                 }
             }
@@ -140,7 +157,7 @@ impl Ctx {
                 }
             }
         }
-        Ctx { space, roles, members, parents, overrides }
+        Ctx { space, roles, members, parents, overrides, quiet }
     }
 
     pub fn base(&self, user: i64) -> Option<&str> {
@@ -173,7 +190,16 @@ impl Ctx {
                 set.extend(r.perms.iter().cloned());
             }
         }
+        self.strip_quiet(user, &mut set);
         set
+    }
+
+    fn strip_quiet(&self, user: i64, set: &mut HashSet<String>) {
+        if self.quiet.contains(&user) {
+            for p in QUIET_LOSES {
+                set.remove(*p);
+            }
+        }
     }
 
     /// The nearest override of each target for a channel, from itself or a channel it sits in.
@@ -230,6 +256,7 @@ impl Ctx {
         for o in &mine {
             set.extend(o.allow.iter().cloned());
         }
+        self.strip_quiet(user, &mut set);
         set
     }
 

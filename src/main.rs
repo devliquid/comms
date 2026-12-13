@@ -8,6 +8,8 @@ mod app;
 mod db;
 mod features;
 mod games;
+mod moderation;
+mod social;
 mod perms;
 mod shortcut;
 mod dictate;
