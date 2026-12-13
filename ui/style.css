@@ -477,3 +477,18 @@ pre.howto { background: var(--bg0); padding: 10px; border-radius: 8px; overflow-
 .v3d-plate { position: absolute; top: 8px; left: 8px; display: flex; align-items: center; gap: 6px; background: rgba(0,0,0,.55); color: #fff; border-radius: 8px; padding: 3px 6px; font-size: 12px; }
 .v3d-plate button { background: transparent; border: 0; color: #fff; padding: 2px 6px; cursor: pointer; font-size: 12px; }
 .v3d-plate button:disabled { opacity: .35; cursor: default; }
+
+/* sound files and the name under a video */
+.media-wrap { margin-top: 6px; max-width: min(520px, 100%); }
+.media-wrap .media { margin-top: 0; cursor: default; }
+.media-name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-card { margin-top: 6px; max-width: 420px; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
+.audio-card > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px; }
+.audio-card audio { width: 100%; display: block; height: 36px; }
+
+/* the text file viewer */
+.text-view .tv-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.text-view .tv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-view .tv-body .codeblock { margin: 0; }
+.text-view .tv-body pre { max-height: 66vh; overflow: auto; }
+.file button + button { margin-left: 6px; }

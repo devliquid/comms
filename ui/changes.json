@@ -4,6 +4,16 @@
     "date": null,
     "groups": [
       {
+        "title": "Videos, sound and text files",
+        "items": [
+          "Videos and sound files dropped into the desktop app play in the chat. Before, they could come through as a plain download",
+          "Sound files have a player in encrypted private chats too",
+          "Text files (.txt, .xml, .json, logs, code and more) have a View button as well as Download",
+          "Files whose names have accents or curly quotes open and download. Before, they failed to load",
+          "Videos the app can't play, such as AVI, say so and offer the download"
+        ]
+      },
+      {
         "title": "3D models",
         "items": [
           "3MF files from slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Elegoo) open in the 3D viewer. Before, most of them said they had no triangles",

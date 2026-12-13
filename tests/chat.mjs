@@ -381,6 +381,25 @@ try {
   await A.eval(`closeModal(); go({ channelId: ${news} }); return 1`);
   ok(await A.until(`return !!document.querySelector('textarea[data-draft=main]')`), 'the owner can still write in a read-only channel');
 
+  // files: players for video and sound even when the app sent no type, a View window for text,
+  // and names with letters a header can't hold as they are
+  await A.eval(`closeModal(); go({ channelId: view.channelId }); return 1`);
+  const mediaCh = await A.eval(`return view.channelId`);
+  const put = async (name, body) => (await fetch(HOST + '/api/files?name=' + encodeURIComponent(name), { method: 'POST', headers: { Authorization: 'Bearer ' + ann.token }, body })).json();
+  const odd = await put('Bob’s café tune.mp3', Buffer.from('ID3'));
+  const dl = await fetch(odd.url.startsWith('http') ? odd.url : HOST + odd.url);
+  ok(dl.status === 200 && /filename\*=UTF-8''Bob%E2%80%99s%20caf%C3%A9/.test(dl.headers.get('content-disposition') || ''), 'a file whose name has a curly quote and an accent downloads (' + dl.status + ')');
+  await dl.body?.cancel();
+  const xml = await put('printer.xml', Buffer.from('<?xml version="1.0"?>\n<printer name="Ender">\n  <bed x="220"/>\n</printer>\n'));
+  await api(ann, 'POST', `/api/channels/${mediaCh}/messages`, { body: 'files without types', files: [{ url: odd.url, name: 'Bob’s café tune.mp3', size: 3, type: '' }, { url: xml.url, name: 'printer.xml', size: xml.size, type: '' }, { url: odd.url, name: 'clip.mp4', size: 3, type: 'application/octet-stream' }] });
+  const back = await last(ann, mediaCh);
+  ok(back.files[0].type === 'audio/mpeg' && back.files[2].type === 'video/mp4', 'the host fills in a missing type from the name (' + back.files.map((f) => f.type).join(', ') + ')');
+  ok(await A.until(`const m = [...document.querySelectorAll('#msgs .msg')].find((m) => m.textContent.includes('files without types')); return m && m.querySelector('audio, .audio-card') && m.querySelector('[data-act=view-text]') && (m.querySelector('video') || m.querySelector('.file'))`), 'a sound file gets a player and a text file a View button');
+  ok(await A.eval(`return fileHtml({ url: '/x', name: 'a.MP4', size: 9, type: '' }, false).includes('<video') && fileHtml({ url: '/x', name: 'a.flac', size: 9 }, true).includes('<audio') && !fileHtml({ url: '/x', name: 'a.zip', size: 9 }, false).includes('view-text')`), 'video and sound by their names, sound in encrypted chats too; a zip gets no View');
+  await A.eval(`[...document.querySelectorAll('#msgs .msg')].find((m) => m.textContent.includes('files without types')).querySelector('[data-act=view-text]').click(); return 1`);
+  ok(await A.until(`const b = document.querySelector('.text-view .codeblock'); return b && b.dataset.lang === 'xml' && b.textContent.includes('printer name')`, 10000), 'View shows the XML file, coloured as XML');
+  await A.eval(`closeModal(); return 1`);
+
   ok(A.errors.length === 0, 'no script errors' + (A.errors.length ? ' — ' + A.errors.join(' | ') : ''));
 } catch (e) {
   console.error(e); failed++;

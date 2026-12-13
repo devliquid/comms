@@ -576,15 +576,66 @@ function drawMessages(acc, list, opts) {
   return html;
 }
 
+// A file's type, from what the app said or else from its name. Files dropped into the desktop app
+// arrive with no type, and without one a video or a song showed only as a download.
+const TYPE_BY_EXT = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', mov: 'video/quicktime', ogv: 'video/ogg', avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', flv: 'video/x-flv', '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', weba: 'audio/webm', wma: 'audio/x-ms-wma', aif: 'audio/aiff', aiff: 'audio/aiff', mid: 'audio/midi',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp' };
+function fileType(f) {
+  const t = f.type || '';
+  if (t && t !== 'application/octet-stream') return t;
+  return TYPE_BY_EXT[String(f.name || '').split('.').pop().toLowerCase()] || t;
+}
+// Files that are text: they get a View button that shows them in comms, as well as Download.
+const TEXT_EXT = new Set('txt text md markdown log csv tsv json jsonl xml xsd xsl svg html htm css js mjs cjs ts tsx jsx py rs c h cpp cc hpp cs java kt kts go rb php pl lua sh bash zsh ps1 psm1 bat cmd sql yml yaml toml ini cfg conf config properties env gitignore dockerfile makefile cmake gradle srt vtt nfo rtf tex diff patch gcode nc scad'.split(' '));
+const LANG_OF_EXT = { mjs: 'js', cjs: 'js', jsx: 'js', tsx: 'ts', h: 'c', hpp: 'cpp', cc: 'cpp', kts: 'kt', bash: 'sh', zsh: 'sh', ps1: 'ps', psm1: 'ps', bat: 'text', yml: 'yaml', htm: 'html', svg: 'xml', xsd: 'xml', xsl: 'xml', config: 'xml', jsonl: 'json', patch: 'diff' };
+function isText(f) {
+  const n = String(f.name || '').toLowerCase(), ext = n.includes('.') ? n.split('.').pop() : n;
+  const t = fileType(f);
+  return TEXT_EXT.has(ext) || t.startsWith('text/') || /\b(json|xml|javascript|x-sh|yaml|toml)\b/.test(t);
+}
+const TEXT_VIEW_MAX = 2 * 1048576;
+async function viewText(el) {
+  const name = el.dataset.name, size = +el.dataset.size || 0;
+  const w = modal(`<div class="tv-head"><b class="grow tv-name">${esc(name)}</b><span class="small faint">${fmtSize(size)}</span></div><div class="tv-body"><div class="small dim">Opening…</div></div><div class="actions"><button data-x="d">Download</button><button data-x="c" class="primary">Close</button></div>`, 'wide text-view');
+  w.querySelector('[data-x=c]').onclick = closeModal;
+  w.querySelector('[data-x=d]').onclick = () => { const b = document.querySelector(`.file [data-act=download][data-url="${CSS.escape(el.dataset.url)}"]`); if (b) b.click(); };
+  try {
+    let buf;
+    if (el.dataset.key) buf = await (await fetch(await decryptedBlob(el.dataset.url, el.dataset.key, el.dataset.iv, 'text/plain'))).arrayBuffer();
+    else {
+      const r = await fetch(el.dataset.url, { headers: { Range: `bytes=0-${TEXT_VIEW_MAX - 1}` } });
+      if (!r.ok) throw new Error('Could not open the file (' + r.status + ')');
+      buf = await r.arrayBuffer();
+    }
+    const cut = buf.byteLength > TEXT_VIEW_MAX || size > TEXT_VIEW_MAX;
+    let text = new TextDecoder('utf-8').decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, TEXT_VIEW_MAX)));
+    if (cut) text = text.replace(/[^\n]*$/, '');
+    if (/\u0000/.test(text.slice(0, 4000))) throw new Error('This file is not text, so it can only be downloaded.');
+    const ext = name.toLowerCase().split('.').pop();
+    const lang = text.length > 400000 ? 'text' : (LANG_OF_EXT[ext] || (Code.langOf(ext) ? ext : ['md', 'txt', 'log', 'csv', 'tsv', 'text', 'nfo', 'srt', 'vtt', 'gcode', 'nc'].includes(ext) ? 'text' : ''));
+    const body = w.querySelector('.tv-body');
+    body.innerHTML = Code.block(text, lang || 'text') + (cut ? `<div class="small faint" style="margin-top:6px">Showing the first ${fmtSize(TEXT_VIEW_MAX)} of ${fmtSize(size)}. Download it to see the rest.</div>` : '');
+  } catch (err) {
+    w.querySelector('.tv-body').innerHTML = `<div class="small" style="color:var(--danger, #e66)">${esc(err.message)}</div>`;
+  }
+}
+function fileCard(f, e2e, note) {
+  const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
+  const type = fileType(f);
+  return `<div class="file"><span class="fi">📄</span><div class="grow"><div style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div><div class="small faint">${fmtSize(f.size)}${e2e ? ' · encrypted' : ''}${note ? ' · ' + esc(note) : ''}</div></div>${isText(f) && (!e2e || f.size < 20 * 1048576) ? `<button data-act="view-text" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-size="${f.size}" ${enc}>View</button>` : ''}<button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(type)}" ${enc}>Download</button></div>`;
+}
 function fileHtml(f, e2e, mid, i) {
-  const type = f.type || '';
+  const type = fileType(f);
   const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
   const src = e2e ? '' : `src="${esc(f.url)}"`;
+  // what to show if the player can't play it (AVI, WMV, or a codec this device lacks)
+  const back = `data-card="${esc(JSON.stringify({ url: f.url, name: f.name, size: f.size, type: f.type || '', key: f.key, iv: f.iv }))}" data-e2e="${e2e ? 1 : ''}"`;
   if (View3D.can(f.name)) return View3D.card(f, enc);
   if (type.startsWith('image/') && f.size < 30 * 1048576) return `<img class="media" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}" data-name="${esc(f.name)}" alt="${esc(f.name)}" data-act="open-media">`;
-  if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<video class="media" controls preload="metadata" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}"></video>`;
-  if (type.startsWith('audio/') && !e2e) return `<audio controls preload="none" src="${esc(f.url)}" style="margin-top:6px;display:block"></audio>`;
-  return `<div class="file"><span class="fi">📄</span><div class="grow"><div style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</div><div class="small faint">${fmtSize(f.size)}${e2e ? ' · encrypted' : ''}</div></div><button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(type)}" ${enc}>Download</button></div>`;
+  if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<div class="media-wrap"><video class="media" controls preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}"></video><div class="media-name small faint">🎬 ${esc(f.name)} · ${fmtSize(f.size)}</div></div>`;
+  if (type.startsWith('audio/') && (!e2e || f.size < 200 * 1048576)) return `<div class="audio-card"><div class="small"><span class="fi">🎵</span> ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span></div><audio controls preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}"></audio></div>`;
+  return fileCard(f, e2e);
 }
 
 // Android: plain files go to the phone's download manager; decrypted ones are written in parts.
@@ -759,7 +810,7 @@ async function send(cid) {
       for (const f of files) {
         const e = await CX.encryptFile(await f.arrayBuffer());
         const r = await upload(acc, new Blob([e.data]), f.name + '.enc', up);
-        sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: f.type, key: e.key, iv: e.iv });
+        sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: fileType(f), key: e.key, iv: e.iv });
       }
       const id = CX.newId();
       const content = { text, files: sealedFiles };
@@ -769,7 +820,7 @@ async function send(cid) {
       await acc.api('POST', `/api/convs/${c.id}/messages`, { id, envelope });
     } else {
       const done = [];
-      for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: f.type }); }
+      for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: fileType(f) }); }
       await acc.api('POST', `/api/channels/${view.channelId}/messages`, { body: text, thread_root: cid === 'thread' ? view.thread : null, files: done, reply_to: replying[cid] ? replying[cid].id : null });
     }
     delete replying[cid];
@@ -2324,6 +2375,7 @@ document.addEventListener('click', async (e) => {
     case 'dictate': toggleDictation(el.dataset.c); break;
     case 'attach': { const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.onchange = () => addFiles(el.dataset.c, inp.files); inp.click(); break; }
     case 'unattach': pending[el.dataset.c].splice(+el.dataset.i, 1); renderMain(); break;
+    case 'view-text': viewText(el); break;
     case 'download': {
       if (Android) { androidSave(el); break; }
       try {
@@ -2403,6 +2455,14 @@ document.addEventListener('paste', (e) => {
   if (lang) { e.preventDefault(); const at = t.selectionStart; const block = (at && t.value[at - 1] !== '\n' ? '\n' : '') + '```' + lang + '\n' + text.replace(/\n+$/, '') + '\n```\n'; t.setRangeText(block, at, t.selectionEnd, 'end'); autoGrow(t); toast('Put the pasted code in a ' + Code.LANGS[lang].name + ' code block', false, [['Undo', () => { t.value = t.value.replace(block, text); autoGrow(t); }]]); }
 });
 document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('.main, .panel')) e.preventDefault(); });
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLMediaElement) || !el.dataset.card || !el.error) return;
+  let f; try { f = JSON.parse(el.dataset.card); } catch (err) { return; }
+  const ext = String(f.name || '').split('.').pop().toUpperCase();
+  const holder = el.closest('.media-wrap, .audio-card') || el;
+  holder.outerHTML = fileCard(f, !!el.dataset.e2e, `can't be played here${ext.length <= 4 ? ' (' + ext + ')' : ''}; download it to play`);
+}, true);
 document.addEventListener('drop', (e) => {
   const zone = e.target.closest && e.target.closest('.main, .panel'); if (!zone || !e.dataTransfer.files.length) return;
   e.preventDefault(); addFiles(zone.classList.contains('panel') ? 'thread' : 'main', e.dataTransfer.files);

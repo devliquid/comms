@@ -1041,7 +1041,26 @@ pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_nam
             Some(rid) => c.query_row("SELECT id FROM messages WHERE id=?1 AND channel_id=?2", params![rid, id], |r| r.get::<_, i64>(0)).optional().map_err(dberr)?,
             None => None,
         };
-        let files = serde_json::to_string(&r.files.iter().take(10).collect::<Vec<_>>()).unwrap();
+        // A file's type tells the app to show a player or a picture. Some apps send none (files dropped
+        // into the desktop app arrive without one), so the host fills it in from the name.
+        let files: Vec<Value> = r
+            .files
+            .iter()
+            .take(10)
+            .map(|f| {
+                let mut f = f.clone();
+                let blank = f["type"].as_str().map(|t| t.is_empty() || t == "application/octet-stream").unwrap_or(true);
+                if blank && f.is_object() {
+                    if let Some(name) = f["name"].as_str() {
+                        if let Some(m) = mime_guess::from_path(name).first() {
+                            f["type"] = json!(m.essence_str());
+                        }
+                    }
+                }
+                f
+            })
+            .collect();
+        let files = serde_json::to_string(&files).unwrap();
         let as_name: String = as_name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
         c.execute(
             "INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to, title, tags, as_name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -2028,6 +2047,25 @@ fn urlencode(s: &str) -> String {
 
 /// Files are reached by their unguessable 128-bit link (and end-to-end encrypted ones are
 /// useless without the key in the sealed message). Supports byte ranges for video seeking.
+/// The Content-Disposition for a file. A header holds only plain ASCII, so a name with other letters
+/// (an accent, a curly quote, an emoji) goes in the filename* form, with a plain fallback; putting it in
+/// as it was made the response fail and the connection drop, so such files never opened.
+fn content_disposition(name: &str) -> String {
+    let plain: String = name.chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' || c == ' ' { c } else { '_' }).collect();
+    if plain == name {
+        return format!("inline; filename=\"{plain}\"");
+    }
+    let mut enc = String::new();
+    for b in name.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            enc.push(b as char);
+        } else {
+            enc.push_str(&format!("%{b:02X}"));
+        }
+    }
+    format!("inline; filename=\"{plain}\"; filename*=UTF-8''{enc}")
+}
+
 async fn download(State(s): S, Path((id, _name)): Path<(String, String)>, h: HeaderMap) -> Result<Response, ApiErr> {
     if id.len() != 32 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(not_found());
@@ -2038,7 +2076,7 @@ async fn download(State(s): S, Path((id, _name)): Path<(String, String)>, h: Hea
     if store == "s3" {
         // Straight from the bucket, through a link that works for an hour.
         let s3 = s.cfg.storage.s3().ok_or(ApiErr(StatusCode::GONE, "this file is in a bucket the host no longer uses".into()))?;
-        let link = s3.presign_get(&format!("comms/{id}"), 3600, db::now() / 1000, &[("response-content-type", mime.clone()), ("response-content-disposition", format!("inline; filename=\"{}\"", name.replace('"', "")))]);
+        let link = s3.presign_get(&format!("comms/{id}"), 3600, db::now() / 1000, &[("response-content-type", mime.clone()), ("response-content-disposition", content_disposition(&name))]);
         return Ok(Response::builder().status(StatusCode::FOUND).header(header::LOCATION, link).header("Cache-Control", "private, max-age=3000").body(Body::empty()).unwrap());
     }
     // Files from before a folder change stay where they were.
@@ -2054,7 +2092,7 @@ async fn download(State(s): S, Path((id, _name)): Path<(String, String)>, h: Hea
         let end: u64 = if b.is_empty() { size.saturating_sub(1) } else { b.parse().ok()? };
         (start <= end && end < size).then_some((start, end))
     });
-    let disp = format!("inline; filename=\"{}\"", name.replace('"', ""));
+    let disp = content_disposition(&name);
     if let Some((start, end)) = range {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
         file.seek(std::io::SeekFrom::Start(start)).await.map_err(|_| not_found())?;
