@@ -73,6 +73,7 @@ open_port() { # $1 = port, $2 = tcp|udp
   fi
 }
 open_port 3478 udp
+open_port 3479 udp
 if [ -n "${NO_CADDY:-}" ]; then
   open_port 8740 tcp
 else
@@ -101,7 +102,7 @@ if curl -fs http://127.0.0.1:8740/api/info >/dev/null; then
   echo
   if [ -n "${NO_CADDY:-}" ]; then echo "comms is running: http://$HOSTADDR"; else echo "comms is running: https://$DOMAIN"; fi
   echo "In the app, sign in with host: $HOSTADDR"
-  echo "Oracle Cloud: also allow TCP 80, 443 and UDP 3478 in the VM's subnet security list."
+  echo "Oracle Cloud: also allow TCP 80, 443 and UDP 3478-3479 in the VM's subnet security list."
 else
   echo "comms did not start; see: journalctl -u comms -n 50"; exit 1
 fi

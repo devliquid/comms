@@ -261,11 +261,13 @@ function onEvent(acc, ev) {
     case 'voice':
       st.voice[ev.room] = ev.users;
       if (!ev.users.length) delete st.voice[ev.room];
-      if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRoom(ev.users);
+      if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRoom(ev.users, ev.relay);
       renderSide(); renderStage();
       break;
     case 'watch': onWatch(acc, ev); break;
-    case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers); break;
+    case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers, ev.relay); break;
+    case 'relay_answer': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRelayAnswer(ev.sdp); break;
+    case 'relay_error': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) { console.warn('relay', ev.error); Voice.call.relayFailed(); } break;
     case 'voice_full': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) { leaveCall(); toast(ev.error, true); } break;
     case 'sound': playPadSound(acc, ev); break;
     case 'rtc': if (Voice.call && Voice.call.acc === acc) Voice.call.onSignal(ev.from, ev.from_conn, ev.data); break;
@@ -480,7 +482,7 @@ function renderMainInner() {
   if (!acc.state) { main.innerHTML = `<div class="empty"><h2>${acc.offline ? 'Cannot reach ' + esc(acc.host) : 'Loading…'}</h2><p class="dim">${esc(acc.error || '')}</p></div>`; return; }
   let h = '';
   if (view.stage && Voice.call) {
-    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic">Calls go straight between you (end-to-end encrypted)</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}<div class="stage ${Watch.state ? 'small' : ''}"></div>${callBar()}`;
+    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic call-topic">${callTopic()}</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}<div class="stage ${Watch.state ? 'small' : ''}"></div>${callBar()}`;
     main.innerHTML = h; renderWatch(); renderStage(); $('#right').innerHTML = ''; return;
   }
   if (view.kind === 'home' && view.friends) { renderFriends(main, acc); return; }
@@ -1747,9 +1749,15 @@ function videoFor(key, stream, muted) {
   return v;
 }
 
+function callTopic() {
+  return Voice.call && Voice.call.relayed
+    ? '<span title="With this many people, the call goes through the host, which passes everyone\'s sound and video on. It is encrypted on the way, but the host can read it.">📡 Through the host\'s relay (encrypted on the way, not end to end)</span>'
+    : 'Calls go straight between you (end-to-end encrypted)';
+}
 function renderStage() {
   const stage = $('.stage'); const c = Voice.call;
   if (!stage || !c) return;
+  const tp = $('.call-topic'); if (tp && tp.dataset.relay !== String(c.relayed)) { tp.dataset.relay = String(c.relayed); tp.innerHTML = callTopic(); }
   const acc = c.acc;
   const users = c.users || acc.state.voice[c.room] || [];
   const tiles = [];
@@ -2133,7 +2141,7 @@ async function settingsDialog(section = 'account') {
     phoneAlertsSettings(sec);
   } else if (section === 'host') {
     const i = (await localInfo()).hosting;
-    sec.innerHTML = `<p>Run a comms host on this computer for your friends. People on your network can use it right away; for the internet, forward TCP port <b>${i.port}</b> (and UDP 3478 for calls) on your router, or run the host on an always-on server instead (see the README).</p>
+    sec.innerHTML = `<p>Run a comms host on this computer for your friends. People on your network can use it right away; for the internet, forward TCP port <b>${i.port}</b> (and UDP 3478 and 3479 for calls) on your router, or run the host on an always-on server instead (see the README).</p>
       <label class="check"><input type="checkbox" id="h-on" ${i.on ? 'checked' : ''}> Host a server on this computer</label>
       <label>Name</label><input id="h-name" value="${esc(i.name || '')}" placeholder="comms">
       <label>Port</label><input id="h-port" type="number" value="${i.port}">

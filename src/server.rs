@@ -44,6 +44,12 @@ pub struct Config {
     pub storage: crate::storage::Storage,
     /// Allow game servers on private network addresses.
     pub private_game_servers: bool,
+    /// UDP port of the relay for bigger calls (None: no relay; calls stay a mesh).
+    pub relay_port: Option<u16>,
+    /// The address people outside this network reach the relay at, if not this computer's own.
+    pub relay_ip: Option<String>,
+    /// From how many people in a call it goes through the relay.
+    pub relay_from: usize,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -78,6 +84,11 @@ pub(crate) struct AppState {
     pub(crate) alert_wake: Mutex<HashMap<i64, Arc<tokio::sync::Notify>>>,
     /// When each person last played a sound on a sound pad.
     pub(crate) sound_last: Mutex<HashMap<i64, i64>>,
+    /// The relay for bigger calls, the rooms using it, and until when it rests after it
+    /// couldn't be reached.
+    pub(crate) relay: Option<crate::relay::Relay>,
+    pub(crate) relay_rooms: Mutex<std::collections::HashSet<String>>,
+    pub(crate) relay_rest: Mutex<i64>,
 }
 
 pub(crate) type S = State<Arc<AppState>>;
@@ -182,6 +193,28 @@ impl AppState {
         }
         false
     }
+    /// Whether a call goes through the relay: from relay_from people on, and it stays there
+    /// until the call ends (switching back and forth would cut people off each time).
+    pub(crate) fn relay_room(&self, room: &str, people: usize) -> bool {
+        let mut rooms = self.relay_rooms.lock().unwrap();
+        if people == 0 {
+            rooms.remove(room);
+            return false;
+        }
+        if rooms.contains(room) {
+            return true;
+        }
+        if self.relay.is_some() && people >= self.cfg.relay_from && db::now() > *self.relay_rest.lock().unwrap() {
+            rooms.insert(room.to_string());
+            return true;
+        }
+        false
+    }
+    fn relay_leave(&self, user: i64, conn: u64) {
+        if let Some(r) = &self.relay {
+            r.send(crate::relay::Cmd::Leave { key: (user, conn) });
+        }
+    }
     /// Takes someone out of these call rooms on every device (a time-out, a kick or a ban).
     pub(crate) fn drop_from_rooms(&self, user: i64, rooms: &[String]) {
         let mut left = vec![];
@@ -190,6 +223,11 @@ impl AppState {
             for room in rooms {
                 if let Some(list) = v.get_mut(room) {
                     let before = list.len();
+                    for u in list.iter().filter(|u| u.user_id == user) {
+                        if let Some(r) = &self.relay {
+                            r.send(crate::relay::Cmd::Leave { key: (u.user_id, u.conn) });
+                        }
+                    }
                     list.retain(|u| u.user_id != user);
                     if list.len() != before {
                         left.push(room.clone());
@@ -204,10 +242,17 @@ impl AppState {
     }
     pub(crate) fn broadcast_room(&self, room: &str) {
         let users = self.voice.lock().unwrap().get(room).cloned().unwrap_or_default();
+        let relayed = self.relay_room(room, users.len());
+        if relayed {
+            if let Some(r) = &self.relay {
+                r.send(crate::relay::Cmd::Quiet { room: room.to_string(), quiet: users.iter().filter(|u| !u.speaker).map(|u| (u.user_id, u.conn)).collect() });
+            }
+        }
         let audience = self.room_audience(room);
-        self.push(&audience, &json!({"t": "voice", "room": room, "users": users}));
+        self.push(&audience, &json!({"t": "voice", "room": room, "users": users, "relay": relayed}));
     }
     fn leave_voice(&self, user: i64, conn: u64) {
+        self.relay_leave(user, conn);
         let mut left = vec![];
         {
             let mut v = self.voice.lock().unwrap();
@@ -267,6 +312,24 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         next_conn: AtomicU64::new(1),
         alert_wake: Mutex::new(HashMap::new()),
         sound_last: Mutex::new(HashMap::new()),
+        relay: cfg.relay_port.and_then(|p| {
+            let public = cfg.relay_ip.as_deref().and_then(|h| {
+                use std::net::ToSocketAddrs;
+                h.parse::<std::net::IpAddr>().ok().or_else(|| (h, 0).to_socket_addrs().ok()?.find(|a| a.is_ipv4()).map(|a| a.ip()))
+            });
+            match crate::relay::Relay::start(p, public) {
+                Ok(r) => {
+                    eprintln!("call relay on UDP {} (calls of {} or more people)", r.addr, cfg.relay_from);
+                    Some(r)
+                }
+                Err(e) => {
+                    eprintln!("{e}; calls stay direct between people");
+                    None
+                }
+            }
+        }),
+        relay_rooms: Mutex::new(std::collections::HashSet::new()),
+        relay_rest: Mutex::new(0),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
         cfg,
     });
@@ -2398,7 +2461,8 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 hand: false,
             });
             // The newcomer calls everyone already there.
-            s.push_conn(user.id, conn, &json!({"t": "voice_joined", "room": room, "peers": others}));
+            let relayed = s.relay_room(&room, others.len() + 1);
+            s.push_conn(user.id, conn, &json!({"t": "voice_joined", "room": room, "peers": others, "relay": relayed}));
             if let Some(w) = s.watch.lock().unwrap().get(&room).cloned() {
                 s.push_conn(user.id, conn, &json!({"t": "watch", "room": room, "state": w, "now": db::now()}));
             }
@@ -2417,6 +2481,31 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             }
         }
         "voice_leave" => s.leave_voice(user.id, conn),
+        // A relayed call: the app's offer to the relay (the answer comes back on this socket).
+        "relay_offer" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let here = s.voice.lock().unwrap().get(&room).map(|l| l.iter().any(|u| u.user_id == user.id && u.conn == conn)).unwrap_or(false);
+            let to = s.clients.lock().unwrap().get(&user.id).and_then(|l| l.iter().find(|(c, _)| *c == conn).map(|(_, tx)| tx.clone()));
+            let sdp = v["sdp"].as_str().unwrap_or("");
+            if let (true, Some(r), Some(to)) = (here && s.relay_rooms.lock().unwrap().contains(&room) && sdp.len() < 100_000, &s.relay, to) {
+                r.send(crate::relay::Cmd::Join { key: (user.id, conn), room, sdp: sdp.to_string(), kinds: crate::relay::kinds_from(&v["kinds"]), to });
+            }
+        }
+        // The app couldn't reach the relay: the call goes back to direct connections, and the
+        // relay rests for ten minutes (it may not be reachable from outside this network).
+        "relay_failed" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let here = s.voice.lock().unwrap().get(&room).map(|l| l.iter().any(|u| u.user_id == user.id && u.conn == conn)).unwrap_or(false);
+            if here && s.relay_rooms.lock().unwrap().remove(&room) {
+                *s.relay_rest.lock().unwrap() = db::now() + 10 * 60 * 1000;
+                eprintln!("call relay: {} couldn't reach it; calls stay direct for ten minutes", user.name);
+                let keys: Vec<(i64, u64)> = s.voice.lock().unwrap().get(&room).map(|l| l.iter().map(|u| (u.user_id, u.conn)).collect()).unwrap_or_default();
+                for (u, c) in keys {
+                    s.relay_leave(u, c);
+                }
+                s.broadcast_room(&room);
+            }
+        }
         "stage_hand" => {
             let room = v["room"].as_str().unwrap_or("");
             if crate::extras::stage_hand(s, user.id, conn, room, v["up"].as_bool().unwrap_or(false)) {

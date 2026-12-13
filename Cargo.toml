@@ -25,6 +25,8 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 mime_guess = "2"
 dirs = "6"
+# The relay for bigger calls (WebRTC on the host, all in Rust).
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 
 # Voice typing: Whisper runs on the computer, so speech never leaves it. Off for builds
 # that only host (Docker) and for ARM, where it isn't built.

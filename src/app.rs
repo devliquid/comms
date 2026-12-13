@@ -73,6 +73,9 @@ fn host_cfg(l: &Local) -> crate::server::Config {
         storage: s.host_storage.clone(),
         // a host on this computer is on a home network, where game servers usually are too
         private_game_servers: true,
+        relay_port: Some(3479),
+        relay_ip: s.host_address.clone().filter(|a| !a.is_empty()).map(|a| a.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map(|(h, _)| h.to_string()).unwrap_or(a)),
+        relay_from: 5,
     }
 }
 

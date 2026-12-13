@@ -51,6 +51,9 @@ comms serve --host chat.example.com --name "Our place"
 | `--no-registration` | `COMMS_NO_REGISTRATION=1` | open |
 | `--stun-port` (UDP, built-in STUN; 0 = off) | `COMMS_STUN_PORT` | 3478 |
 | `--ice` (extra ICE/TURN servers, JSON) | `COMMS_ICE` | none |
+| `--relay-port` (UDP, the relay for bigger calls; 0 = off) | `COMMS_RELAY_PORT` | 3479 (off on Render) |
+| `--relay-ip` (the public address of the relay, if the host is behind a router) | `COMMS_RELAY_IP` | the address in `--host` |
+| `--relay-from` (calls of this many people go through the relay) | `COMMS_RELAY_FROM` | 5 |
 | `--files-dir` (where uploads go: another drive, a NAS share) | `COMMS_FILES_DIR` | `<data>/files` |
 | S3-compatible bucket for uploads (AWS, Cloudflare R2, Backblaze B2, MinIO...) | `COMMS_S3_ENDPOINT`, `COMMS_S3_BUCKET`, `COMMS_S3_REGION`, `COMMS_S3_KEY`, `COMMS_S3_SECRET`, `COMMS_S3_PUBLIC_URL`, `COMMS_S3_VIRTUAL_HOST=1` | off |
 | `--allow-private-game-servers` (game server status for 192.168.x.x and other private addresses) | `COMMS_PRIVATE_GAME_SERVERS=1` | off |
@@ -61,12 +64,14 @@ Browsers only allow the microphone and camera on HTTPS pages, and hosts talk to 
 
 Every host also serves the web client at `/`.
 
+**The relay for bigger calls.** Small calls go straight between the people in them, end-to-end encrypted. With five or more people that gets heavy (each person sends a copy to everyone), so the call moves to the host's relay: each person sends one copy to the host, which passes it on. Relayed sound and video are encrypted on the way, but the host can read them, and the call says so. The relay needs UDP 3479 open, like STUN on 3478. If someone can't reach it, the call goes back to direct connections and the relay rests for ten minutes. On a Podium the relay also drops the sound of listeners.
+
 ### Free places to run it
 
-* **Oracle Cloud Always Free (recommended for keeps).** A real Linux VM that is always on, with its disk kept and UDP open for calls. On the VM: `curl -fsSLO <raw url of scripts/install-host.sh> && sudo sh install-host.sh`. It installs the service and Caddy for HTTPS, and uses `<ip>.sslip.io` when you have no domain. In the Oracle console, also allow TCP 80/443 and UDP 3478 in the subnet's security list.
-* **Render free (testing).** `render.yaml` is a blueprint for it. The data is wiped on every restart and deploy, the service sleeps after 15 minutes idle, and there is no UDP, so calls use Cloudflare's public STUN to find each other.
-* **Your own PC.** In the app: Settings → Host a server. On another network, forward TCP 8740 and UDP 3478 on your router.
-* **Docker.** `docker build -t comms .` then `docker run -p 8740:8740 -p 3478:3478/udp -v comms:/data -e COMMS_HOST=... comms`.
+* **Oracle Cloud Always Free (recommended for keeps).** A real Linux VM that is always on, with its disk kept and UDP open for calls. On the VM: `curl -fsSLO <raw url of scripts/install-host.sh> && sudo sh install-host.sh`. It installs the service and Caddy for HTTPS, and uses `<ip>.sslip.io` when you have no domain. In the Oracle console, also allow TCP 80/443 and UDP 3478-3479 in the subnet's security list.
+* **Render free (testing).** `render.yaml` is a blueprint for it. The data is wiped on every restart and deploy, the service sleeps after 15 minutes idle, and there is no UDP, so calls use Cloudflare's public STUN to find each other and there is no relay for bigger calls.
+* **Your own PC.** In the app: Settings → Host a server. On another network, forward TCP 8740 and UDP 3478-3479 on your router.
+* **Docker.** `docker build -t comms .` then `docker run -p 8740:8740 -p 3478-3479:3478-3479/udp -v comms:/data -e COMMS_HOST=... comms`.
 
 ## The app
 
@@ -103,10 +108,11 @@ That release key must never be lost: Android only accepts updates signed with th
 cargo test
 node tests/e2e.mjs target/debug/comms(.exe) <scratch folder>      # two hosts: accounts, channels, threads, wiki, files, E2EE across hosts, calls, STUN
 node tests/ui.mjs  target/debug/comms(.exe) <scratch folder>      # the real client in two headless Chrome windows: chat, wiki, E2EE, a live call, 1080p60 screen share
-node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing
+node tests/android.mjs target/debug/comms(.exe) <scratch folder>  # a debug build on an emulator (adb) with Chrome: chat, back key, E2EE, a call in the background, voice typing, phone alerts while comms is in the background
 node tests/signin.mjs target/release/comms(.exe) <scratch folder>  # the app keeps its local address, your sign-in and settings across restarts; the sign-in box remembers host, name and (if ticked) password
 node tests/social.mjs target/debug/comms(.exe) <scratch folder>  # reactions, replies, edits, mentions and unread counts, mute, roles and bans, pins, search, status, sounds (also in E2EE conversations)
-node tests/people.mjs target/debug/comms(.exe) <scratch folder>  # profiles, nicknames, friends, blocking, time-outs, slow mode, filters, invite codes, reports, activity log, two-step sign-in, link previews
+node tests/people.mjs target/debug/comms(.exe) <scratch folder>  # profiles, nicknames, friends, blocking, time-outs, slow mode, filters, invite codes, reports, activity log, two-step sign-in, link previews, phone alerts, voice messages, forwarding, stickers, sound pad, Podium, people limits
+node tests/relay.mjs target/debug/comms(.exe) <scratch folder>   # three headless Chrome windows: a call moving to the relay, sound, screen and camera through it, a Podium listener held back, falling back to direct
 node tests/look.mjs target/debug/comms(.exe) <scratch folder>    # appearance, 3D models, event cards across time zones, watch together, version and What's new
 node tests/storage.mjs target/debug/comms(.exe) <scratch folder> # uploads to another folder and to a stand-in S3 bucket that checks signatures; fallback when it fails
 node tests/games.mjs target/debug/comms(.exe) <scratch folder>   # stand-in Minecraft, Steam-query, RCON and telnet servers: status, console, permissions, private addresses, typed games, other servers
@@ -117,7 +123,7 @@ node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav
 
 ## Known limits (v0.1)
 
-* Calls are a mesh, so they suit about 8 people. Bigger calls need a relay (SFU), which isn't built yet.
+* Calls of five or more people need the host's relay (UDP 3479). Without it (on Render, or with the port closed) calls stay a mesh, which suits about 8 people.
 * Calls in conversations reach only the people on the same host. Messages already cross hosts; calls don't yet.
 * There is no TURN server built in. On very strict networks (some mobile carriers), add one with `--ice`.
 * Federation delivery retries for about 5 minutes. A host that is down longer misses those messages.

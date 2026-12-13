@@ -15,6 +15,7 @@ mod social;
 mod twostep;
 mod perms;
 mod preview;
+mod relay;
 mod shortcut;
 mod dictate;
 mod server;
@@ -74,6 +75,17 @@ enum Cmd {
         /// Extra ICE servers as JSON, e.g. '[{"urls":"turn:turn.example.com","username":"u","credential":"p"}]'.
         #[arg(long)]
         ice: Option<String>,
+        /// UDP port of the relay for bigger calls (default 3479; 0 turns it off, as it is on Render,
+        /// which has no UDP). Like the STUN port, it must be reachable from outside.
+        #[arg(long)]
+        relay_port: Option<u16>,
+        /// The public address of this host for the relay, if it is behind a router (default: the
+        /// address in --host).
+        #[arg(long)]
+        relay_ip: Option<String>,
+        /// Calls of this many people or more go through the relay (default 5).
+        #[arg(long)]
+        relay_from: Option<usize>,
     },
     /// Delete an account from a host (it can be running). Its sessions and space memberships go
     /// with it; spaces it owns must be deleted or handed over first.
@@ -112,7 +124,7 @@ pub fn home() -> PathBuf {
 fn main() {
     let cli = Cli::parse();
     match cli.cmd {
-        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, files_dir, allow_private_game_servers, stun_port, ice }) => {
+        Some(Cmd::Serve { port, data, host, name, max_upload_mb, upload_note, no_registration, files_dir, allow_private_game_servers, stun_port, ice, relay_port, relay_ip, relay_from }) => {
             let port = port.or_else(|| env("PORT").and_then(|p| p.parse().ok())).unwrap_or(8740);
             let host = host
                 .or_else(|| env("COMMS_HOST"))
@@ -135,6 +147,13 @@ fn main() {
                 extra_ice: ice.unwrap_or_default(),
                 storage: storage::Storage::from_env(files_dir),
                 private_game_servers: allow_private_game_servers || env("COMMS_PRIVATE_GAME_SERVERS").is_some(),
+                relay_port: {
+                    let default = if env("RENDER").is_some() { 0 } else { 3479 };
+                    let p = relay_port.or_else(|| env("COMMS_RELAY_PORT").and_then(|p| p.parse().ok())).unwrap_or(default);
+                    (p != 0).then_some(p)
+                },
+                relay_ip: relay_ip.or_else(|| env("COMMS_RELAY_IP")).or_else(|| Some(host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map(|(h, _)| h.to_string()).unwrap_or(host.clone()))),
+                relay_from: relay_from.or_else(|| env("COMMS_RELAY_FROM").and_then(|p| p.parse().ok())).unwrap_or(5).max(2),
             };
             let rt = tokio::runtime::Runtime::new().expect("tokio");
             if let Err(e) = rt.block_on(server::serve(cfg)) {
