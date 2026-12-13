@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.1.19",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Fixed",
+        "items": [
+          "After reinstalling, the sign-in screen could still offer the old test host (comms-host.onrender.com). comms now offers comms.kb3dprints.com instead; a host of your own stays as it is"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.18",
     "date": "2026-12-13",
     "groups": [
