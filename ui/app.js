@@ -511,7 +511,7 @@ function composer(id, placeholder) {
   const files = pending[id] || [];
   const rp = replying[id];
   return `<div class="composer" data-composer="${id}">${rp ? `<div class="replying">↩ Replying to <b>${esc(rp.author)}</b> <span class="faint">${esc(rp.text.slice(0, 80))}</span><button class="icon" data-act="cancel-reply" data-c="${id}" title="Cancel the reply">✕</button></div>` : ''}${files.length ? `<div class="pending">${files.map((f, i) => `<span class="chip">📎 ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span><button class="icon" data-act="unattach" data-c="${id}" data-i="${i}">✕</button></span>`).join('')}</div>` : ''}
-    <div class="box">${id === 'main' && view.kind === 'space' ? '<button class="icon" data-act="new-event" title="Plan an event (game night, raid, meetup)">📅</button>' : ''}${view.kind === 'space' ? `<button class="icon" data-act="new-poll" data-c="${id}" title="Start a poll">📊</button>` : ''}<button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button><textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}${id === 'main' ? ' (type / for commands)' : ''}"></textarea>${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
+    <div class="box">${id === 'main' && view.kind === 'space' ? '<button class="icon" data-act="new-event" title="Plan an event (game night, raid, meetup)">📅</button>' : ''}${view.kind === 'space' ? `<button class="icon" data-act="new-poll" data-c="${id}" title="Start a poll">📊</button>` : ''}<button class="icon" data-act="attach" data-c="${id}" title="${esc(`Attach files (up to ${fmtSize(curAcc().info.max_upload || 524288000)})` + (curAcc().info.upload_note ? '. ' + curAcc().info.upload_note : ''))}">📎</button>${stickerButton(id)}<textarea rows="1" data-draft="${id}" placeholder="${esc(placeholder)}${id === 'main' ? ' (type / for commands)' : ''}"></textarea>${voiceButton(id)}${canDictate() ? `<button class="icon dict ${Dict.cid === id ? Dict.state : ''}" data-act="dictate" data-c="${id}" title="${Dict.cid === id && Dict.state === 'rec' ? 'Stop and type what I said' : 'Voice typing: click, talk, click again'}">${Dict.cid === id && Dict.state === 'busy' ? '…' : '🎤'}</button>` : ''}<button class="icon" data-act="send" data-c="${id}" title="Send">➤</button></div><div class="upl"></div></div>`;
 }
 const pending = {};
 const replying = {}; // composer id -> the message being replied to
@@ -573,6 +573,7 @@ function drawMessages(acc, list, opts) {
     if (mod && !opts.thread && !m.error) tools.push(`<button class="icon" data-act="pin" data-id="${mid}" title="${m.pinned_at ? 'Unpin' : 'Pin to the top'}">${m.pinned_at ? '📍' : '📌'}</button>`);
     if (mine || (!opts.e2e && cleaner)) tools.push(`<button class="icon" data-act="del-msg" data-id="${mid}" title="Delete">🗑</button>`);
     tools.push(`<button class="icon" data-act="copy-msg" data-text="${esc(m.body)}" title="Copy text">⧉</button>`);
+    if (!m.error && !m.poll && !m.event) tools.push(`<button class="icon" data-act="forward-msg" data-id="${mid}" title="Forward to another channel or conversation">↪</button>`);
     if (!opts.e2e && !mine && !m.error && sp) tools.push(`<button class="icon" data-act="report-msg" data-id="${mid}" title="Report to the moderators">🚩</button>`);
     const editing = view.editing === String(m.id);
     const reply = m.reply ? (m.reply.gone ? '<div class="reply gone">↩ <i>The original message was deleted</i></div>' : `<div class="reply" data-act="jump" data-id="${esc(m.reply.id)}" title="Show the original message">↩ <b>${esc(m.reply.author)}</b> ${esc((m.reply.body || (m.reply.files ? '📎 a file' : '')).slice(0, 120))}</div>`) : '';
@@ -580,7 +581,8 @@ function drawMessages(acc, list, opts) {
     html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.as_name || m.author.display)}<div class="grow">
       ${reply}${m.title && !m.thread_root ? `<div class="post-title">${esc(m.title)}</div>${(m.tags || []).length ? `<div class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}` : ''}${follow ? '' : `<div class="head"><span class="author" ${roleColor(sp, m.author.id)} ${!opts.e2e && !m.as_name ? `data-act="profile" data-uid="${m.author.id}"` : ''}>${esc(m.as_name || m.author.display)}</span>${m.bot === 'bot' ? '<span class="botag" title="A bot: a program, not a person">BOT</span>' : m.bot === 'hook' ? `<span class="botag hook" title="Posted by a webhook${m.as_name ? ' (' + esc(m.author.display) + ')' : ''}">HOOK</span>` : ''}<span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
-        : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.poll ? pollCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
+        : m.error ? `<div class="body err">${esc(m.error)}</div>`
+        : m.fwd ? `${fwdLine(m.fwd)}${m.body ? `<div class="body fwd-body">${md(m.body)}</div>` : ''}` : m.event ? eventCard(acc, m) : m.poll ? pollCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
       ${editing || m.error ? '' : linkSlots(m, opts)}
       ${reacts}
@@ -646,6 +648,8 @@ function fileHtml(f, e2e, mid, i) {
   const src = e2e ? '' : `src="${esc(f.url)}"`;
   // what to show if the player can't play it (AVI, WMV, or a codec this device lacks)
   const back = `data-card="${esc(JSON.stringify({ url: f.url, name: f.name, size: f.size, type: f.type || '', key: f.key, iv: f.iv }))}" data-e2e="${e2e ? 1 : ''}"`;
+  if (f.voice) return voiceCard(f, src, enc, back, type);
+  if (f.sticker && !e2e) return stickerImg(f);
   if (View3D.can(f.name)) return View3D.card(f, enc);
   if (type.startsWith('image/') && f.size < 30 * 1048576) return `<img class="media" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}" data-name="${esc(f.name)}" alt="${esc(f.name)}" data-act="open-media">`;
   if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<div class="media-wrap"><video class="media" controls preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}"></video><div class="media-name small faint">🎬 ${esc(f.name)} · ${fmtSize(f.size)}</div></div>`;
@@ -825,7 +829,7 @@ async function send(cid) {
       for (const f of files) {
         const e = await CX.encryptFile(await f.arrayBuffer());
         const r = await upload(acc, new Blob([e.data]), f.name + '.enc', up);
-        sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: fileType(f), key: e.key, iv: e.iv });
+        sealedFiles.push({ url: r.url, name: f.name, size: f.size, type: fileType(f), key: e.key, iv: e.iv, ...voiceMeta(f) });
       }
       const id = CX.newId();
       const content = { text, files: sealedFiles };
@@ -835,7 +839,7 @@ async function send(cid) {
       await acc.api('POST', `/api/convs/${c.id}/messages`, { id, envelope });
     } else {
       const done = [];
-      for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: fileType(f) }); }
+      for (const f of files) { const r = await upload(acc, f, f.name, up); done.push({ url: r.url, name: r.name, size: r.size, type: fileType(f), ...voiceMeta(f) }); }
       await acc.api('POST', `/api/channels/${view.channelId}/messages`, { body: text, thread_root: cid === 'thread' ? view.thread : null, files: done, reply_to: replying[cid] ? replying[cid].id : null });
     }
     delete replying[cid];
@@ -1064,7 +1068,7 @@ async function dmView(acc, convId, list) {
       else if (p.kind === 'pin') t.pinned_at = p.pinned ? m.created : null;
       continue;
     }
-    const v = { id: m.id, created: m.created, author: { id: m.sender, display: nameOf(m.sender) }, body: p.text || '', files: p.files || [], error: p.error, e2e: true, sender: m.sender, reply_to: p.reply_to, rx: new Map() };
+    const v = { id: m.id, created: m.created, author: { id: m.sender, display: nameOf(m.sender) }, body: p.text || '', files: p.files || [], error: p.error, e2e: true, sender: m.sender, reply_to: p.reply_to, fwd: p.fwd && typeof p.fwd.from === 'string' ? p.fwd : null, rx: new Map() };
     byId.set(m.id, v); shown.push(v);
   }
   const out = shown.filter((v) => !v.deleted);

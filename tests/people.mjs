@@ -341,6 +341,28 @@ try {
   ok(got.alerts.some((a) => /Ann is calling you/.test(a.title) && a.tag === 'call:' + ringConv.id), 'a call alerts');
   ok(await status(() => api({}, 'GET', '/api/alerts')) === 401, 'alerts need signing in');
 
+  console.log('stickers, forwarding');
+  const upFile = async (u, name, buf, type) => { const r = await fetch(HOST + '/api/files?name=' + encodeURIComponent(name), { method: 'POST', headers: { Authorization: 'Bearer ' + u.token, 'Content-Type': type }, body: buf }); return r.json(); };
+  const pic = await upFile(ann, 'wave.png', PNG, 'image/png');
+  await api(ann, 'POST', `/api/spaces/${sp.id}/stickers`, { name: 'Wave', file: pic.id });
+  s = await api(cat, 'GET', '/api/spaces/' + sp.id);
+  ok(s.stickers.length === 1 && s.stickers[0].name === 'Wave' && s.stickers[0].url.startsWith('/files/'), 'a space has stickers');
+  ok(await status(() => api(cat, 'POST', `/api/spaces/${sp.id}/stickers`, { name: 'x', file: pic.id })) === 403, 'only people allowed can add stickers');
+  const stMsg = await api(cat, 'POST', `/api/channels/${lobby.id}/messages`, { sticker: s.stickers[0].id });
+  ok(stMsg.files.length === 1 && stMsg.files[0].sticker === s.stickers[0].id && stMsg.files[0].type === 'image/png', 'a sticker is sent as a message of its own');
+  const other = await api(dan, 'POST', '/api/spaces', { name: 'Other' });
+  const otherCh = other.channels.find((c) => c.kind === 'text');
+  ok(await status(() => api(dan, 'POST', `/api/channels/${otherCh.id}/messages`, { sticker: s.stickers[0].id })) === 400, 'a sticker only works in its own space');
+  const fw = await api(cat, 'POST', `/api/channels/${otherCh.id}/messages`, { body: 'x', fwd: { from: 'Ann' } }).catch((e) => e.status);
+  ok(fw === 403 || fw === 404, 'forwarding needs the right to write there');
+  const fwd = await api(dan, 'POST', `/api/channels/${otherCh.id}/messages`, { body: 'ahoy', fwd: { from: 'Captain Cat', where: '#lobby · Club', created: 5, extra: 'x'.repeat(5000) } });
+  ok(fwd.fwd && fwd.fwd.from === 'Captain Cat' && fwd.fwd.where === '#lobby · Club' && fwd.fwd.created === 5 && !fwd.fwd.extra, 'a forwarded message says where it came from (and nothing else)');
+  const snd = await upFile(ann, 'horn.mp3', Buffer.alloc(2000, 1), 'audio/mpeg');
+  await api(ann, 'POST', `/api/spaces/${sp.id}/sounds`, { name: 'Horn', emoji: '📯', file: snd.id, volume: 0.5 });
+  s = await api(cat, 'GET', '/api/spaces/' + sp.id);
+  ok(s.sounds.length === 1 && s.sounds[0].emoji === '📯' && s.sounds[0].volume === 0.5, 'a space has a sound pad');
+  ok(await status(() => api(ann, 'POST', `/api/spaces/${sp.id}/sounds`, { name: 'Pic', file: pic.id })) === 400, 'a sound must be a sound file');
+
   // ---------- the app ----------
   if (!browser) { console.log('  (no Chrome or Edge found: skipping the app checks)'); }
   else {
@@ -413,6 +435,51 @@ try {
     if (process.env.DEBUG) console.log(await P.eval(`return [...document.querySelectorAll('.lp')].map((e) => e.dataset.lp + ' => ' + e.innerHTML.slice(0, 300)).join('\\n') + ' | ' + JSON.stringify([...(curAcc().previews || new Map())])`));
     await P.eval(`document.querySelector('.lp-card')?.scrollIntoView(); return true;`);
     await P.shot('preview.png');
+    // voice messages (the browser's fake microphone plays a tone)
+    await P.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return true;`);
+    await P.until(`return !!document.querySelector('[data-vrec=main]')`);
+    await P.eval(`document.querySelector('[data-vrec=main]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return true;`);
+    ok(await P.until(`return !!document.querySelector('.vrec-bar') && VoiceRec.rec && VoiceRec.rec.state === 'recording'`), 'holding 🎙️ records (with a level meter)');
+    await sleep(2200);
+    await P.eval(`document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return true;`);
+    ok(await P.until(`return !document.querySelector('.vrec-bar') && !!document.querySelector('.msg .voice-card')`, 15000), 'letting go sends a voice message');
+    const vm = (await api(ann, 'GET', `/api/channels/${lobby.id}/messages`)).messages.filter((m) => m.files.some((f) => f.voice)).pop();
+    const vf = vm && vm.files[0];
+    ok(vf && vf.voice && vf.dur >= 1.5 && vf.dur < 4 && vf.peaks.length === 48 && vf.peaks.some((p) => p > 0.5) && /^audio\//.test(vf.type), 'it carries its length and a waveform: ' + (vf && vf.dur + ' s, ' + vf.type));
+    await P.eval(`[...document.querySelectorAll('.voice-card')].pop().querySelector('[data-vplay]').click(); return true;`);
+    ok(await P.until(`const a = [...document.querySelectorAll('.voice-card audio')].pop(); return a.currentTime > 0.3 && [...document.querySelectorAll('.voice-card')].pop().querySelectorAll('.vwave i.on').length > 0`), 'it plays, and the waveform fills as it goes');
+    await P.shot('voice.png');
+    // tap to start, then Send
+    await P.eval(`document.querySelector('[data-vrec=main]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return true;`);
+    await sleep(1500);
+    ok(await P.eval(`return !!(VoiceRec.rec && document.querySelector('.vrec-bar'))`), 'a short tap keeps recording until Send');
+    await P.eval(`document.querySelector('[data-vstop=cancel]').click(); return true;`);
+    ok(await P.until(`return !VoiceRec.rec && !document.querySelector('.vrec-bar')`), 'and 🗑 throws it away');
+    // stickers
+    await P.until(`return !!document.querySelector('[data-act=sticker-pick]')`);
+    await P.eval(`document.querySelector('[data-act=sticker-pick]').click(); return true;`);
+    ok(await P.until(`return document.querySelectorAll('.sticker-grid [data-st]').length === 1`), 'the sticker button shows the space\'s stickers');
+    await P.eval(`document.querySelector('.sticker-grid [data-st]').click(); return true;`);
+    ok(await P.until(`return document.querySelectorAll('.msg img.sticker').length >= 2`), 'picking one sends it');
+    // forward a channel message into a private conversation
+    await P.eval(`[...document.querySelectorAll('.msg')].find((m) => m.textContent.includes('hello from cat')).querySelector('[data-act=forward-msg]').click(); return true;`);
+    ok(await P.until(`return document.querySelectorAll('.fw-t').length === 3 && document.querySelector('.fw-list').textContent.includes('# lobby')`), 'Forward lists channels and conversations');
+    await P.eval(`${set('#fw-q', 'Dan')} return true;`);
+    await P.eval(`document.querySelector('.fw-t').click(); return true;`);
+    await P.until(`return !document.querySelector('.fw-list')`, 15000);
+    await P.eval(`go({ kind: 'home', convId: ${JSON.stringify(conv.id)} }); return true;`);
+    ok(await P.until(`return [...document.querySelectorAll('.msg')].some((m) => m.querySelector('.fwd') && m.textContent.includes('hello from cat') && m.textContent.includes('Cat'))`, 15000), 'it arrives in the private conversation, marked as forwarded from Cat');
+    // forward a voice message: into the conversation (the file is encrypted on the way)
+    await P.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return true;`);
+    await P.until(`return !!document.querySelector('.msg .voice-card')`);
+    await P.eval(`[...document.querySelectorAll('.msg')].filter((m) => m.querySelector('.voice-card')).pop().querySelector('[data-act=forward-msg]').click(); return true;`);
+    await P.until(`return document.querySelectorAll('.fw-t').length === 3`);
+    await P.eval(`${set('#fw-q', 'Dan')} document.querySelector('.fw-t').click(); return true;`);
+    await P.until(`return !document.querySelector('.fw-list')`, 15000);
+    await P.eval(`go({ kind: 'home', convId: ${JSON.stringify(conv.id)} }); return true;`);
+    ok(await P.until(`const a = [...document.querySelectorAll('.msg .voice-card audio')].pop(); return a && a.src.startsWith('blob:')`, 15000), 'a forwarded voice message arrives encrypted and opens');
+    await P.shot('forwarded.png');
+
     // signing in with two-step sign-in on
     const dset = await api(dan, 'POST', '/api/me/two-step');
     await api(dan, 'POST', '/api/me/two-step/confirm', { code: totp(dset.secret) });

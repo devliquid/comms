@@ -325,6 +325,10 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/sdk/{name}", get(F::sdk_file))
         .route("/api/users/{id}/profile", get(crate::social::profile))
         .route("/api/preview", get(crate::preview::preview))
+        .route("/api/spaces/{id}/stickers", post(crate::extras::add_sticker))
+        .route("/api/stickers/{id}", delete(crate::extras::delete_sticker))
+        .route("/api/spaces/{id}/sounds", post(crate::extras::add_sound))
+        .route("/api/sounds/{id}", delete(crate::extras::delete_sound))
         .route("/api/alerts", get(crate::alerts::wait))
         .route("/api/preview/img/{key}", get(crate::preview::image))
         .route("/api/me/two-step", post(crate::twostep::start))
@@ -1073,6 +1077,20 @@ pub(crate) struct PostReq {
     /// A forum post's title and tags.
     pub title: Option<String>,
     pub tags: Option<Vec<String>>,
+    /// A forwarded message: where it came from ({"from": name, "where": "#channel · space", "created": ms}).
+    pub fwd: Option<Value>,
+    /// A sticker of the space, sent as a message of its own.
+    pub sticker: Option<i64>,
+}
+
+/// What a forwarded message says about where it came from: three short fields, nothing else.
+fn clean_fwd(v: &Value) -> Option<String> {
+    let t = |k: &str, n: usize| v[k].as_str().map(|x| x.chars().filter(|c| !c.is_control()).take(n).collect::<String>()).unwrap_or_default();
+    let from = t("from", 60);
+    if from.is_empty() {
+        return None;
+    }
+    Some(json!({"from": from, "where": t("where", 120), "created": v["created"].as_i64().unwrap_or(0)}).to_string())
 }
 
 async fn post_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<PostReq>) -> R {
@@ -1120,8 +1138,14 @@ pub(crate) fn roll(body: &str) -> Option<String> {
 
 /// Posts a message for a person, a bot or a webhook (as_name: the name a webhook posts under).
 pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_name: &str) -> Result<Value, ApiErr> {
+    // a sticker becomes the message's one picture
+    if let Some(st) = r.sticker {
+        let (space_id, _, _) = need_in(s, id, u.id, "send")?;
+        let f = crate::extras::sticker_file(s, space_id, st)?;
+        return create_message(s, u, id, PostReq { files: vec![f], sticker: None, ..r }, as_name);
+    }
     let mut body: String = r.body.chars().take(8000).collect();
-    if body.trim().is_empty() && r.files.is_empty() {
+    if body.trim().is_empty() && r.files.is_empty() && r.sticker.is_none() {
         return Err(bad("empty message"));
     }
     if let Some(rolled) = roll(body.trim()) {
@@ -1183,9 +1207,10 @@ pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_nam
             .collect();
         let files = serde_json::to_string(&files).unwrap();
         let as_name: String = as_name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+        let fwd = r.fwd.as_ref().and_then(clean_fwd).unwrap_or_default();
         c.execute(
-            "INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to, title, tags, as_name) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![id, r.thread_root, u.id, body, files, db::now(), reply_to, title, serde_json::to_string(&tags).unwrap(), as_name],
+            "INSERT INTO messages(channel_id, thread_root, author_id, body, files, created, reply_to, title, tags, as_name, fwd) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![id, r.thread_root, u.id, body, files, db::now(), reply_to, title, serde_json::to_string(&tags).unwrap(), as_name, fwd],
         )
         .map_err(dberr)?;
         let mid = c.last_insert_rowid();
@@ -2366,6 +2391,8 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 files: v["files"].as_array().cloned().unwrap_or_default(),
                 title: v["title"].as_str().map(String::from),
                 tags: v["tags"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()),
+                fwd: None,
+                sticker: v["sticker"].as_i64(),
             };
             let ev = match create_message(s, user, v["channel"].as_i64().unwrap_or(0), r, "") {
                 Ok(m) => json!({"t": "sent", "nonce": nonce, "message": m}),

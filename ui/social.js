@@ -448,3 +448,243 @@ function takeAlertOpen() {
   const attempt = () => { if (!window.commsOpen(o.tag, o.account) && ++tries < 20) setTimeout(attempt, 500); };
   setTimeout(attempt, 200);
 }
+
+// ---------- voice messages ----------
+// Hold the 🎙 button to record and let go to send; a short tap starts a recording you stop or
+// cancel with buttons. Sent as an Opus sound file with its length and a small waveform.
+const VoiceRec = { cid: null, rec: null, stream: null, chunks: [], peaks: [], t0: 0, timer: null, held: false, an: null, ctx: null };
+function voiceMeta(f) { return f._voice ? { voice: true, dur: f._voice.dur, peaks: f._voice.peaks } : {}; }
+function canRecord() { return !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+function voiceButton(cid) {
+  if (!canRecord()) return '';
+  return `<button class="icon vrec ${VoiceRec.cid === cid ? 'on' : ''}" data-vrec="${cid}" title="Voice message: hold to record, let go to send (or tap to start)">🎙️</button>`;
+}
+function fmtDur(s) { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+async function voiceStart(cid) {
+  if (VoiceRec.rec) return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+  catch (e) { toast('comms needs the microphone for voice messages', true); return false; }
+  const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 48000 } : {});
+  Object.assign(VoiceRec, { cid, rec, stream, chunks: [], peaks: [], t0: Date.now() });
+  rec.ondataavailable = (e) => { if (e.data.size) VoiceRec.chunks.push(e.data); };
+  rec.start(250);
+  // a level meter for the waveform
+  try {
+    VoiceRec.ctx = new AudioContext();
+    const an = VoiceRec.ctx.createAnalyser(); an.fftSize = 1024;
+    VoiceRec.ctx.createMediaStreamSource(stream).connect(an);
+    VoiceRec.an = an;
+  } catch (e) {}
+  const buf = new Float32Array(1024);
+  VoiceRec.timer = setInterval(() => {
+    if (VoiceRec.an) { VoiceRec.an.getFloatTimeDomainData(buf); let s = 0; for (const x of buf) s += x * x; VoiceRec.peaks.push(Math.sqrt(s / buf.length)); }
+    const secs = (Date.now() - VoiceRec.t0) / 1000;
+    const bar = document.querySelector(`.vrec-bar[data-c="${cid}"]`);
+    if (bar) { bar.querySelector('.vt').textContent = fmtDur(secs); const lv = VoiceRec.peaks[VoiceRec.peaks.length - 1] || 0; bar.querySelector('.vlevel').style.transform = `scaleX(${Math.min(1, lv * 6)})`; }
+    if (secs >= 300) voiceStop(true); // five minutes at most
+  }, 100);
+  const comp = document.querySelector(`.composer[data-composer="${cid}"]`);
+  if (comp) {
+    comp.insertAdjacentHTML('afterbegin', `<div class="vrec-bar" data-c="${cid}"><span class="vdot"></span><span class="vt">0:00</span><div class="vmeter"><div class="vlevel"></div></div><span class="small faint vhint">${VoiceRec.held ? 'Let go to send' : ''}</span><button class="icon" data-vstop="cancel" title="Throw it away">🗑</button><button class="primary" data-vstop="send">Send</button></div>`);
+    comp.querySelector('.vrec')?.classList.add('on');
+  }
+  return true;
+}
+async function voiceStop(sendIt) {
+  const R = VoiceRec; if (!R.rec) return;
+  const cid = R.cid, dur = (Date.now() - R.t0) / 1000;
+  clearInterval(R.timer);
+  const done = new Promise((r) => (R.rec.onstop = r));
+  try { R.rec.stop(); } catch (e) {}
+  await done;
+  R.stream.getTracks().forEach((t) => t.stop());
+  try { R.ctx && R.ctx.close(); } catch (e) {}
+  const blob = new Blob(R.chunks, { type: (R.rec.mimeType || 'audio/webm').split(';')[0] });
+  const peaks = R.peaks.slice();
+  Object.assign(VoiceRec, { cid: null, rec: null, stream: null, chunks: [], peaks: [], an: null, ctx: null, held: false });
+  document.querySelectorAll('.vrec-bar').forEach((b) => b.remove());
+  document.querySelectorAll('.vrec.on').forEach((b) => b.classList.remove('on'));
+  if (!sendIt) return;
+  if (dur < 0.7 || blob.size < 500) { toast('Too short: hold the button while you talk'); return; }
+  // 48 bars, the loudest at full height
+  const bars = [], n = 48, max = Math.max(...peaks, 0.01);
+  for (let i = 0; i < n; i++) { const a = Math.floor((i * peaks.length) / n), b = Math.max(a + 1, Math.floor(((i + 1) * peaks.length) / n)); bars.push(Math.round((Math.max(...peaks.slice(a, b), 0) / max) * 100) / 100); }
+  const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.');
+  const f = new File([blob], `Voice message ${stamp}.${ext}`, { type: blob.type });
+  f._voice = { dur: Math.round(dur * 10) / 10, peaks: bars };
+  pending[cid] = [...(pending[cid] || []), f];
+  const ta = $(`textarea[data-draft="${cid}"]`);
+  const keep = ta ? ta.value : '';
+  if (ta) ta.value = '';
+  await send(cid);
+  const ta2 = $(`textarea[data-draft="${cid}"]`); if (ta2 && keep) { ta2.value = keep; autoGrow(ta2); }
+}
+document.addEventListener('pointerdown', async (e) => {
+  const b = e.target.closest('[data-vrec]'); if (!b) return;
+  e.preventDefault();
+  if (VoiceRec.rec) { voiceStop(true); return; } // a second tap sends
+  const down = Date.now();
+  VoiceRec.held = true;
+  const up = () => {
+    document.removeEventListener('pointerup', up);
+    if (!VoiceRec.rec) { VoiceRec.held = false; return; }
+    if (Date.now() - down >= 450) voiceStop(true); // held: let go to send
+    else { VoiceRec.held = false; const h = document.querySelector('.vhint'); if (h) h.textContent = 'Recording… tap Send when you\'re done'; }
+  };
+  document.addEventListener('pointerup', up);
+  if (!(await voiceStart(b.dataset.vrec))) document.removeEventListener('pointerup', up);
+});
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-vstop]'); if (b) voiceStop(b.dataset.vstop === 'send'); });
+
+function voiceCard(f, src, enc, back, type) {
+  const peaks = Array.isArray(f.peaks) && f.peaks.length ? f.peaks.slice(0, 64) : Array(32).fill(0.4);
+  const bars = peaks.map((p) => `<i style="height:${Math.max(12, Math.min(100, Math.round(+p * 100) || 0))}%"></i>`).join('');
+  return `<div class="voice-card"><button class="vplay" data-vplay title="Play">▶</button><div class="vwave" data-vseek>${bars}</div><span class="vdur small">${fmtDur(+f.dur || 0)}</span><button class="vspeed small" data-vspeed title="Speed">1×</button>
+    <audio preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}" data-dur="${+f.dur || 0}"></audio></div>`;
+}
+function voiceUi(card) {
+  const a = card.querySelector('audio'), dur = a.duration && isFinite(a.duration) ? a.duration : +a.dataset.dur || 0;
+  const frac = dur ? a.currentTime / dur : 0, bars = card.querySelectorAll('.vwave i');
+  bars.forEach((b, i) => b.classList.toggle('on', i / bars.length < frac));
+  card.querySelector('.vplay').textContent = a.paused ? '▶' : '❚❚';
+  card.querySelector('.vdur').textContent = fmtDur(a.paused && !a.currentTime ? dur : dur - a.currentTime);
+}
+document.addEventListener('click', (e) => {
+  const card = e.target.closest('.voice-card'); if (!card) return;
+  const a = card.querySelector('audio');
+  if (!a.dataset.wired) {
+    a.dataset.wired = 1;
+    for (const ev of ['timeupdate', 'play', 'pause', 'ended']) a.addEventListener(ev, () => voiceUi(card));
+    a.addEventListener('ended', () => { a.currentTime = 0; voiceUi(card); });
+  }
+  if (e.target.closest('[data-vplay]')) {
+    if (a.paused) { document.querySelectorAll('.voice-card audio').forEach((x) => x !== a && x.pause()); a.play().catch((err) => toast('Could not play it: ' + err.message, true)); } else a.pause();
+  } else if (e.target.closest('[data-vseek]')) {
+    const r = e.target.closest('[data-vseek]').getBoundingClientRect(), dur = a.duration && isFinite(a.duration) ? a.duration : +a.dataset.dur;
+    if (dur) { a.currentTime = ((e.clientX - r.left) / r.width) * dur; if (a.paused) a.play().catch(() => {}); }
+  } else if (e.target.closest('[data-vspeed]')) {
+    const next = { 1: 1.5, 1.5: 2, 2: 1 }[a.playbackRate] || 1;
+    a.playbackRate = next; e.target.closest('[data-vspeed]').textContent = next + '×';
+  }
+});
+
+// ---------- stickers ----------
+function stickerImg(f) {
+  const acc = curAcc();
+  const url = /^\/files\//.test(f.url || '') ? acc.url + f.url : f.url;
+  return `<img class="sticker" src="${esc(url)}" alt="${esc(f.name)}" title="${esc(f.name)}" loading="lazy">`;
+}
+function stickerButton(cid) {
+  if (view.kind !== 'space') return '';
+  const sp = curAcc().space(view.spaceId);
+  return sp && (sp.stickers || []).length ? `<button class="icon" data-act="sticker-pick" data-c="${cid}" title="Send a sticker">🖼️</button>` : '';
+}
+function stickerPicker(el) {
+  const acc = curAcc(), sp = acc.space(view.spaceId); if (!sp) return;
+  const r = el.getBoundingClientRect();
+  menu(r.left, r.top - 300, [{ html: `<div class="sticker-grid">${sp.stickers.map((s) => `<button data-st="${s.id}" title="${esc(s.name)}"><img src="${esc(acc.url + s.url)}" alt="${esc(s.name)}"></button>`).join('')}</div>`,
+    bind: (d) => d.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
+      closeMenu();
+      try { await acc.api('POST', `/api/channels/${view.channelId}/messages`, { sticker: +b.dataset.st, thread_root: el.dataset.c === 'thread' ? view.thread : null }); } catch (e) { toast(e.message, true); }
+    })) }]);
+}
+function stickersDialog(acc, sp) {
+  const draw = () => `<div class="row"><h3 class="grow" style="margin:0">🖼️ Stickers of ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
+    <p class="small dim">Everyone here can send them with 🖼️ next to the message box. Square pictures look best (PNG, GIF, WebP or JPEG, up to 1 MB; moving GIFs move).</p>
+    <div class="sticker-grid big">${(sp.stickers || []).map((s) => `<div class="st-item"><img src="${esc(acc.url + s.url)}" alt=""><div class="small">${esc(s.name)}</div><button class="icon" data-del="${s.id}" title="Delete">🗑</button></div>`).join('') || '<p class="faint">None yet.</p>'}</div>
+    <div class="row" style="gap:8px;margin-top:10px"><input id="st-name" placeholder="Name (shown when you point at it)" maxlength="30" class="grow"><button id="st-pick">Choose a picture…</button></div><div class="err" id="st-err"></div>`;
+  const m = modal(draw(), 'wide');
+  const wire = () => {
+    m.querySelector('[data-x=c]').onclick = closeModal;
+    m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { try { await acc.api('DELETE', '/api/stickers/' + b.dataset.del); sp = await freshSpace(acc, sp); m.innerHTML = draw(); wire(); } catch (e) { toast(e.message, true); } }));
+    $('#st-pick').onclick = () => {
+      const name = $('#st-name').value.trim();
+      if (!name) { $('#st-err').textContent = 'First give it a name.'; return; }
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/gif,image/webp,image/jpeg';
+      inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        if (f.size > 1024 * 1024) { $('#st-err').textContent = 'That picture is ' + fmtSize(f.size) + '; a sticker can be up to 1 MB.'; return; }
+        try { const up = await upload(acc, f, f.name); await acc.api('POST', `/api/spaces/${sp.id}/stickers`, { name, file: up.id }); sp = await freshSpace(acc, sp); m.innerHTML = draw(); wire(); toast('Added ' + name); } catch (e) { $('#st-err').textContent = e.message; }
+      };
+      inp.click();
+    };
+  };
+  wire();
+}
+
+// ---------- forwarding ----------
+function fwdLine(f) {
+  return `<div class="fwd"><span class="fwd-mark">↪ Forwarded</span> from <b>${esc(f.from)}</b>${f.where ? ` · ${esc(f.where)}` : ''}${f.created ? ` · <span class="faint">${new Date(f.created).toLocaleString()}</span>` : ''}</div>`;
+}
+async function forwardDialog(acc, id) {
+  const m = findMsg(acc, id); if (!m) return;
+  const fromDm = view.kind === 'home';
+  let where = '';
+  if (fromDm) where = 'a private conversation';
+  else { const sp = acc.space(view.spaceId), ch = sp && sp.channels.find((c) => c.id === view.channelId); where = (ch ? '#' + ch.name : '') + (sp ? ' · ' + sp.name : ''); }
+  const fwd = { from: m.as_name || (m.author && m.author.display) || '?', where, created: m.created };
+  const targets = [];
+  for (const sp of acc.state.spaces) for (const c of sp.channels) if (c.kind === 'text' && can(sp, 'send', c)) targets.push({ kind: 'ch', id: c.id, label: '# ' + c.name, sub: sp.name, sp });
+  for (const c of acc.state.convs) targets.push({ kind: 'conv', id: c.id, label: '🔒 ' + convTitle(acc, c), sub: 'private conversation' });
+  const preview = (m.body || '').slice(0, 200) || (m.files || []).map((f) => (f.voice ? '🎙 voice message' : '📎 ' + f.name)).join(', ');
+  const d = modal(`<div class="row"><h3 class="grow" style="margin:0">↪ Forward</h3><button class="icon" data-x="c">✕</button></div>
+    <div class="fwd-preview">${fwdLine(fwd)}<div class="small">${esc(preview)}</div></div>
+    <input id="fw-q" placeholder="Find a channel or conversation" autocomplete="off">
+    <div class="fw-list" id="fw-list"></div>
+    ${fromDm ? '<p class="small dim">From a private conversation into a channel, the message (and its files) can be read by everyone in that channel and by the host.</p>' : ''}`);
+  d.querySelector('[data-x=c]').onclick = closeModal;
+  const draw = () => {
+    const q = $('#fw-q').value.trim().toLowerCase();
+    $('#fw-list').innerHTML = targets.filter((t) => !q || (t.label + ' ' + t.sub).toLowerCase().includes(q)).slice(0, 60).map((t, i) => `<button class="fw-t" data-i="${targets.indexOf(t)}"><span class="grow">${esc(t.label)}</span><span class="faint small">${esc(t.sub)}</span></button>`).join('') || '<p class="faint small">Nothing matches.</p>';
+    $('#fw-list').querySelectorAll('[data-i]').forEach((b) => (b.onclick = async () => {
+      const t = targets[+b.dataset.i];
+      b.disabled = true; b.querySelector('.grow').textContent = 'Forwarding…';
+      try { await forwardTo(acc, m, fromDm, t, fwd); closeModal(); toast('Forwarded to ' + t.label); }
+      catch (e) { toast('Not forwarded: ' + e.message, true); b.disabled = false; draw(); }
+    }));
+  };
+  $('#fw-q').oninput = draw; draw(); $('#fw-q').focus();
+}
+// A file as it can be read here: plain files are fetched, encrypted ones opened.
+async function fileBlob(f, e2e) {
+  const url = e2e ? await decryptedBlob(f.url, f.key, f.iv, f.type) : (/^\//.test(f.url) ? curAcc().url + f.url : f.url);
+  const r = await fetch(url); if (!r.ok) throw new Error('could not fetch ' + f.name);
+  return r.blob();
+}
+async function forwardTo(acc, m, fromDm, t, fwd) {
+  const files = m.files || [];
+  if (t.kind === 'ch') {
+    let out = files;
+    if (fromDm) { // encrypted files are opened and sent again, plain
+      out = [];
+      for (const f of files) { const b = await fileBlob(f, true); const r = await upload(acc, b, f.name); out.push({ url: r.url, name: r.name, size: r.size, type: f.type || fileType(f), ...(f.voice ? { voice: true, dur: f.dur, peaks: f.peaks } : {}) }); }
+    } else out = files.map((f) => { const { url, name, size, type, voice, dur, peaks, sticker } = f; return { url, name, size, type, voice, dur, peaks, sticker }; });
+    await acc.api('POST', `/api/channels/${t.id}/messages`, { body: m.body || '', files: out, fwd });
+    return;
+  }
+  // into a private conversation: sealed for its members
+  const c = acc.conv(t.id);
+  const sealed = [];
+  for (const f of files) {
+    if (fromDm && f.key) { sealed.push(f); continue; } // already encrypted: the key travels inside the sealed message
+    const b = await fileBlob(f, false);
+    const e = await CX.encryptFile(await b.arrayBuffer());
+    const r = await upload(acc, new Blob([e.data]), f.name + '.enc');
+    sealed.push({ url: r.url, name: f.name, size: f.size, type: f.type || fileType(f), key: e.key, iv: e.iv, ...(f.voice ? { voice: true, dur: f.dur, peaks: f.peaks } : {}) });
+  }
+  const recipients = [];
+  for (const a of c.members) recipients.push({ addr: a, pub: await acc.pubOf(a) });
+  const msgId = CX.newId();
+  const content = { text: m.body || '', files: sealed, fwd };
+  const envelope = await CX.seal(content, { msgId, sender: acc.addr, myPriv: acc.priv, recipients });
+  acc.plain.set(msgId, content);
+  await acc.api('POST', `/api/convs/${c.id}/messages`, { id: msgId, envelope });
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  if (el.dataset.act === 'forward-msg') forwardDialog(curAcc(), el.dataset.id);
+  else if (el.dataset.act === 'sticker-pick') stickerPicker(el);
+});

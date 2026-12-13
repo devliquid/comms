@@ -7,6 +7,7 @@
 mod alerts;
 mod app;
 mod db;
+mod extras;
 mod features;
 mod games;
 mod moderation;
