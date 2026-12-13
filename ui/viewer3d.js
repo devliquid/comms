@@ -248,24 +248,30 @@ const View3D = (() => {
       viewer.frames++;
     }
     const ask = () => { if (!raf && !dead) raf = requestAnimationFrame(draw); };
+    // tells opts.onCam when this person turns, moves or zooms the view (3D together follows it)
+    const moved = () => { if (opts.onCam) opts.onCam(viewer.getCam()); };
     const ptrs = new Map(); let pinch = 0;
-    canvas.addEventListener('pointerdown', (e) => { spin = false; canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
+    canvas.addEventListener('pointerdown', (e) => { spin = false; try { canvas.setPointerCapture(e.pointerId); } catch (err) {} ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
     canvas.addEventListener('pointermove', (e) => {
       const p = ptrs.get(e.pointerId); if (!p) return;
       const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
       if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) cam.dist = Math.min(radius * 20, Math.max(radius * 0.3, cam.dist * pinch / d)); pinch = d; const k = cam.dist / canvas.clientHeight; cam.pan[0] += dx * k / 2; cam.pan[1] -= dy * k / 2; }
       else if (p.b === 2 || e.shiftKey) { const k = cam.dist / canvas.clientHeight; cam.pan[0] += dx * k; cam.pan[1] -= dy * k; }
       else { cam.yaw += dx * 0.01; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.01)); }
-      ask();
+      ask(); moved();
     });
     const up = (e) => { ptrs.delete(e.pointerId); pinch = 0; };
     canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener('wheel', (e) => { e.preventDefault(); spin = false; cam.dist = Math.min(radius * 20, Math.max(radius * 0.3, cam.dist * Math.exp(e.deltaY * 0.0012))); ask(); }, { passive: false });
-    canvas.addEventListener('dblclick', () => { Object.assign(cam, start, { pan: [0, 0] }); ask(); });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); spin = false; cam.dist = Math.min(radius * 20, Math.max(radius * 0.3, cam.dist * Math.exp(e.deltaY * 0.0012))); ask(); moved(); }, { passive: false });
+    canvas.addEventListener('dblclick', () => { Object.assign(cam, start, { pan: [0, 0] }); ask(); moved(); });
     const ro = new ResizeObserver(ask); ro.observe(canvas);
     const size = model.zUp ? [max[0] - min[0], max[2] - min[2], max[1] - min[1]] : [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-    const viewer = { canvas, triangles: n / 3, size, frames: 0, redraw: ask, destroy() { dead = true; ro.disconnect(); cancelAnimationFrame(raf); const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); canvas.remove(); } };
+    const viewer = { canvas, triangles: n / 3, size, frames: 0, redraw: ask,
+      // the view, in sizes of the model (so it means the same on every screen)
+      getCam: () => ({ yaw: +cam.yaw.toFixed(4), pitch: +cam.pitch.toFixed(4), dist: +(cam.dist / radius).toFixed(4), pan: [+(cam.pan[0] / radius).toFixed(4), +(cam.pan[1] / radius).toFixed(4)] }),
+      setCam(c) { if (!c) return; spin = false; cam.yaw = +c.yaw || 0; cam.pitch = Math.max(-1.55, Math.min(1.55, +c.pitch || 0)); cam.dist = Math.min(radius * 20, Math.max(radius * 0.3, (+c.dist || 2.6) * radius)); cam.pan = [(+(c.pan || [])[0] || 0) * radius, (+(c.pan || [])[1] || 0) * radius]; ask(); },
+      destroy() { dead = true; ro.disconnect(); cancelAnimationFrame(raf); const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); canvas.remove(); } };
     ask();
     return viewer;
   }
@@ -375,7 +381,7 @@ const View3D = (() => {
     run().catch((err) => toast(err.message, true));
   }
   // The big player: the whole model in `host`, with plates; returns a function that frees it.
-  async function show(host, f, infoEl, alive = () => true) {
+  async function show(host, f, infoEl, alive = () => true, opts = {}) {
     const el = { dataset: { url: f.url, key: f.key || '', iv: f.iv || '' } };
     if (!f.key) delete el.dataset.key;
     const bytes = await bytesOf(el);
@@ -384,7 +390,7 @@ const View3D = (() => {
     const put = () => {
       if (viewer) viewer.destroy();
       host.innerHTML = '';
-      viewer = mount(host, model, { spin: false });
+      viewer = mount(host, model, { spin: false, ...opts });
       if (!viewer.canvas.isConnected) host.prepend(viewer.canvas);
       host._viewer = viewer; host._model = model;
       const s = viewer.size;

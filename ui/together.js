@@ -1,0 +1,257 @@
+// comms: things the people in a call do together: a whiteboard, looking at a 3D model, party games,
+// instant replay of a shared screen, and live captions. Everything goes through the host's "together"
+// messages, which reach only the people in the call; what a latecomer needs is kept by the host.
+
+const Together = {
+  room: '', acc: null,
+  act: null,         // what the call is doing on its big area: { kind: 'board' | 'model' | 'game', ... }
+  hidden: false,     // this person closed it just for themselves
+  kept: {},          // app -> { state, list: [data] } as the host keeps it
+  handlers: {},      // app -> fn(data, ev)
+  draws: {},         // things that redraw when their app changes
+};
+window.commsTogether = Together;
+
+function tgSend(app, data, opts = {}) {
+  const c = Voice.call; if (!c) return;
+  c.acc.send({ t: 'together', room: c.room, app, data, ...(opts.keep ? { keep: opts.keep } : {}), ...(opts.to ? { to: opts.to } : {}) });
+  // what this person sends counts for them too (the host sends it only to the others)
+  tgApply(app, data, opts.keep || '', { from: c.acc.state.user.id, by: c.acc.state.user.display, mine: true });
+}
+function tgKept(app) { return Together.kept[app] || (Together.kept[app] = { state: null, list: [] }); }
+function tgApply(app, data, keep, ev) {
+  const k = tgKept(app);
+  if (keep === 'set') k.state = data;
+  else if (keep === 'add') k.list.push(data);
+  else if (keep === 'remove') k.list = k.list.filter((x) => !(x && data && x.id === data.id));
+  else if (keep === 'clear') { k.list = []; k.state = null; }
+  const h = Together.handlers[app];
+  if (h) h(data, { ...ev, keep });
+}
+// a new call (or none): forget what the last one did
+function tgCheckRoom() {
+  const c = Voice.call, room = c ? c.room : '';
+  if (room === Together.room) return;
+  Together.room = room; Together.acc = c ? c.acc : null;
+  Together.act = null; Together.hidden = false; Together.kept = {};
+  for (const f of Object.values(Together.draws)) if (f.reset) f.reset();
+}
+function onTogether(acc, ev) {
+  const c = Voice.call; if (!c || c.acc !== acc || c.room !== ev.room) return;
+  tgCheckRoom();
+  if (ev.t === 'together_sync') {
+    for (const [app, k] of Object.entries(ev.apps || {})) Together.kept[app] = { state: k.state, list: (k.list || []).map((x) => x.data) };
+    const a = tgKept('act').state;
+    Together.act = a && a.kind ? a : null;
+    for (const [app, k] of Object.entries(Together.kept)) { const h = Together.handlers[app]; if (h && h.sync) h.sync(k); }
+    tgRefresh();
+    return;
+  }
+  tgApply(ev.app, ev.data, ev.keep, ev);
+}
+// What the call's big area shows (for everyone); null closes it.
+function tgSetActivity(act) { tgSend('act', act ? { ...act, by: Voice.call.acc.state.user.display } : null, { keep: 'set' }); }
+Together.handlers.act = (data, ev) => {
+  const was = Together.act;
+  Together.act = data && data.kind ? data : null;
+  Together.hidden = false;
+  if (Together.act && !ev.mine && (!was || was.kind !== Together.act.kind)) toast(`${ev.by} opened ${ACT_NAMES[Together.act.kind] || 'something'} in the call`);
+  if (Together.act && !view.stage) view.stage = true;
+  renderMain();
+};
+const ACT_NAMES = { board: 'the whiteboard', model: 'a 3D model', game: 'a game' };
+function tgRefresh() { if (view.stage && Voice.call) renderMain(); }
+
+// The call's big area: drawn above the video tiles, like Watch together.
+function tgHostHtml() { tgCheckRoom(); return Together.act && !Together.hidden ? `<div class="together-host tg-${Together.act.kind}"></div>` : ''; }
+function tgRender() {
+  const host = $('.together-host'); if (!host || !Together.act) return;
+  const kind = Together.act.kind;
+  const f = Together.draws[kind];
+  if (f) f.render(host, Together.act);
+}
+function togetherButton(c) {
+  return `<button class="${Together.act ? 'on' : ''}" data-act="tg-menu" title="Do something together: whiteboard, party games, live captions, instant replay">✨ Together</button>`;
+}
+function tgMenu(el) {
+  const r = el.getBoundingClientRect(), c = Voice.call; if (!c) return;
+  const items = [
+    { label: '🖍 Whiteboard', fn: () => tgSetActivity({ kind: 'board' }) },
+    { label: '🎲 Party games…', fn: () => typeof gamesDialog === 'function' && gamesDialog() },
+    { label: Captions.on ? '💬 Hide live captions' : '💬 Live captions…', fn: () => captionsDialog() },
+  ];
+  if (typeof Replay !== 'undefined' && Replay.canSave()) items.push({ label: '⏺ Save the last 30 seconds', fn: () => Replay.save() });
+  if (Together.act) items.push({ label: Together.hidden ? '↩ Show ' + (ACT_NAMES[Together.act.kind] || 'it') + ' again' : '🙈 Hide it just for me', fn: () => { Together.hidden = !Together.hidden; renderMain(); } }, { label: '✕ Close it for everyone', danger: true, fn: () => tgSetActivity(null) });
+  menu(r.left, r.top - 8 - items.length * 38, items);
+}
+
+// ---------- the whiteboard ----------
+// Strokes are kept by the host in pieces with the same id, so others see them while they're drawn,
+// latecomers get the whole board, and ↶ takes one's own last stroke off.
+const BOARD_COLORS = ['#f5f5f5', '#ff5252', '#ffb300', '#4caf50', '#40c4ff', '#b388ff', '#111111'];
+const Board = { color: BOARD_COLORS[1], width: 4, n: 0, mine: [], canvas: null, app: 'board' };
+Together.draws.board = {
+  reset() { Board.mine = []; },
+  render(host) {
+    if (!host.querySelector('.board-wrap')) {
+      host.innerHTML = `<div class="board-tools row"><span class="small dim">🖍 Whiteboard <span class="faint">opened by ${esc(Together.act.by || '?')}</span></span><span class="grow"></span>
+        ${BOARD_COLORS.map((c) => `<button class="swatch" data-bc="${c}" style="background:${c}" title="Colour"></button>`).join('')}
+        ${[2, 4, 10].map((w) => `<button class="icon bw" data-bw="${w}" title="Pen size"><span style="width:${w + 2}px;height:${w + 2}px"></span></button>`).join('')}
+        <button data-bx="undo" title="Take your last line off">↶ Undo</button><button data-bx="clear" title="Clear the board for everyone">🗑 Clear</button><button data-bx="save" title="Put a picture of the board in the message box">📤 To chat</button></div>
+        <div class="board-wrap"><canvas class="board" width="1600" height="900"></canvas></div>`;
+      const cv = host.querySelector('canvas.board'); Board.canvas = cv;
+      boardWire(cv, Board.app);
+      host.querySelectorAll('[data-bc]').forEach((b) => (b.onclick = () => { Board.color = b.dataset.bc; boardTools(host); }));
+      host.querySelectorAll('[data-bw]').forEach((b) => (b.onclick = () => { Board.width = +b.dataset.bw; boardTools(host); }));
+      host.querySelector('[data-bx=undo]').onclick = () => { const id = Board.mine.pop(); if (id) tgSend(Board.app, { id }, { keep: 'remove' }); };
+      host.querySelector('[data-bx=clear]').onclick = () => { if (confirm('Clear the whiteboard for everyone?')) tgSend(Board.app, { clear: 1 }, { keep: 'clear' }); };
+      host.querySelector('[data-bx=save]').onclick = () => boardToChat(cv);
+    }
+    boardTools(host);
+    boardDraw(host.querySelector('canvas.board'), Board.app);
+  },
+};
+function boardTools(host) {
+  host.querySelectorAll('[data-bc]').forEach((b) => b.classList.toggle('on', b.dataset.bc === Board.color));
+  host.querySelectorAll('[data-bw]').forEach((b) => b.classList.toggle('on', +b.dataset.bw === Board.width));
+}
+Together.handlers.board = (data, ev) => { const cv = $('.together-host canvas.board'); if (!cv) return; if (ev.keep === 'add' && !ev.mine) boardStroke(cv.getContext('2d'), data); else if (ev.keep !== 'add') boardDraw(cv, 'board'); };
+Together.handlers.board.sync = () => { const cv = $('.together-host canvas.board'); if (cv) boardDraw(cv, 'board'); };
+function boardStroke(g, s) {
+  if (!s || !s.p || s.p.length < 2) return;
+  const W = g.canvas.width, H = g.canvas.height;
+  g.strokeStyle = s.c; g.lineWidth = s.w * (W / 1600); g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(s.p[0] * W, s.p[1] * H);
+  if (s.p.length === 2) g.lineTo(s.p[0] * W + 0.1, s.p[1] * H);
+  for (let i = 2; i < s.p.length; i += 2) g.lineTo(s.p[i] * W, s.p[i + 1] * H);
+  g.stroke();
+}
+function boardDraw(cv, app) {
+  if (!cv) return;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#1b1f27'; g.fillRect(0, 0, cv.width, cv.height);
+  for (const s of tgKept(app).list) boardStroke(g, s);
+}
+// drawing with mouse, pen or finger; sent in short pieces (each starts where the last ended)
+function boardWire(cv, app, may = () => true) {
+  let cur = null, last = null, timer = 0;
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [+((e.clientX - r.left) / r.width).toFixed(4), +((e.clientY - r.top) / r.height).toFixed(4)]; };
+  const flush = () => { if (!cur || cur.p.length < 2) return; const piece = { id: cur.id, c: cur.c, w: cur.w, p: cur.p }; tgSend(app, piece, { keep: 'add' }); const n = cur.p.length; cur.p = cur.p.slice(n - 2); };
+  cv.addEventListener('pointerdown', (e) => {
+    if (!may()) return;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    const id = (Voice.call ? Voice.call.acc.state.user.id : 0) + '-' + Date.now().toString(36) + '-' + (++Board.n);
+    cur = { id, c: Board.color, w: Board.width, p: at(e) }; last = cur.p.slice();
+    if (app === Board.app) Board.mine.push(id);
+    timer = setInterval(flush, 90);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!cur) return;
+    const p = at(e), g = cv.getContext('2d');
+    boardStroke(g, { c: cur.c, w: cur.w, p: [...last, ...p] }); last = p;
+    cur.p.push(...p);
+  });
+  const end = () => { if (!cur) return; clearInterval(timer); flush(); cur = null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+}
+function boardToChat(cv) {
+  cv.toBlob((b) => {
+    const file = new File([b], 'whiteboard.png', { type: 'image/png' });
+    const room = Voice.call.room;
+    view.stage = false;
+    if (room.startsWith('conv:')) go({ kind: 'home', convId: room.slice(5) });
+    pending.main = [...(pending.main || []), file];
+    renderMain();
+    toast('The whiteboard is in the message box: press Enter to send it');
+  }, 'image/png');
+}
+
+// ---------- 3D together ----------
+// Everyone sees the same model. Whoever turns it leads: the others follow their view, unless they
+// choose to look around on their own. 📍 shows a pointer to the others; 📌 pins a note to a view.
+const Look = { viewer: null, key: '', follow: true, leader: '', sendT: 0, pointer: false, stop: null };
+async function lookFile(src) {
+  // the same file the chat has: a channel's is on the host, a conversation's is decrypted here
+  const c = Voice.call, acc = c.acc;
+  if (c.room.startsWith('conv:')) {
+    const m = (acc.dmShown.get(c.room.slice(5)) || []).find((x) => String(x.id) === String(src.mid));
+    return m && m.files[src.i];
+  }
+  for (const list of acc.msgs.values()) { const m = list.find((x) => String(x.id) === String(src.mid)); if (m && m.files[src.i]) return m.files[src.i]; }
+  try { const m = await acc.api('GET', '/api/messages/' + src.mid); return m.files && m.files[src.i]; } catch (e) { return null; }
+}
+function lookTogether(it) { tgSetActivity({ kind: 'model', src: { mid: it.mid, i: it.i, name: it.f.name } }); }
+Together.draws.model = {
+  reset() { if (Look.stop) Look.stop(); Object.assign(Look, { viewer: null, key: '', follow: true, leader: '', stop: null }); },
+  async render(host, act) {
+    const key = JSON.stringify(act.src);
+    if (Look.key === key && host.querySelector('.look-view canvas')) { lookNotes(host); return; }
+    if (Look.stop) Look.stop();
+    Look.key = key; Look.viewer = null;
+    host.innerHTML = `<div class="board-tools row"><span class="small dim">🧊 <b>${esc(act.src.name || 'Model')}</b> <span class="faint">opened by ${esc(act.by || '?')} · whoever turns it leads</span></span><span class="grow"></span>
+      <label class="check small"><input type="checkbox" class="lk-follow" ${Look.follow ? 'checked' : ''}> Follow the leader</label><button class="lk-ptr" title="Show the others where you mean">📍 Pointer</button><button class="lk-note" title="Pin a note to this view">📌 Note</button></div>
+      <div class="look-view"><div class="v3d-msg">Opening…</div><div class="look-ptrs"></div></div><div class="look-notes"></div>`;
+    host.querySelector('.lk-follow').onchange = (e) => { Look.follow = e.target.checked; const st = tgKept('look').state; if (Look.follow && st && Look.viewer) Look.viewer.setCam(st.cam); };
+    host.querySelector('.lk-ptr').onclick = (e) => { Look.pointer = !Look.pointer; e.target.classList.toggle('on', Look.pointer); };
+    host.querySelector('.lk-note').onclick = () => {
+      if (!Look.viewer) return;
+      const text = prompt('A note for this view (everyone sees it):'); if (!text || !text.trim()) return;
+      tgSend('look_note', { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: text.trim().slice(0, 200), cam: Look.viewer.getCam(), by: Voice.call.acc.state.user.display }, { keep: 'add' });
+    };
+    const view3 = host.querySelector('.look-view');
+    const f = await lookFile(act.src);
+    if (Look.key !== key || !view3.isConnected) return;
+    if (!f) { view3.querySelector('.v3d-msg').textContent = 'This model can\'t be opened here.'; return; }
+    try {
+      const body = document.createElement('div'); body.className = 'look-3d'; view3.prepend(body);
+      Look.stop = await View3D.show(body, f, null, () => Look.key === key && body.isConnected, {
+        onCam(cam) {
+          // this person moved it: they lead now. At most every 70 ms, and the last view always.
+          const send = () => { Look.sendT = Date.now(); Look.camT = 0; if (Voice.call) tgSend('look', { cam: Look.viewer ? Look.viewer.getCam() : cam, by: Voice.call.acc.state.user.display }, { keep: 'set' }); };
+          if (Date.now() - Look.sendT >= 70) send();
+          else if (!Look.camT) Look.camT = setTimeout(send, 70 - (Date.now() - Look.sendT));
+        },
+      });
+      view3.querySelector('.v3d-msg')?.remove();
+      Look.viewer = body._viewer;
+      const st = tgKept('look').state; if (st && st.cam) Look.viewer.setCam(st.cam);
+      // the pointer: where this person points, as a share of the view
+      body.addEventListener('pointermove', (e) => {
+        if (!Look.pointer) return;
+        const now = Date.now(); if (now - (Look.ptrT || 0) < 60) return; Look.ptrT = now;
+        const r = body.getBoundingClientRect();
+        tgSend('look_ptr', { x: +((e.clientX - r.left) / r.width).toFixed(3), y: +((e.clientY - r.top) / r.height).toFixed(3), by: Voice.call.acc.state.user.display });
+      });
+    } catch (err) { const m = view3.querySelector('.v3d-msg'); if (m) m.textContent = err.message || 'Could not show this model'; }
+    lookNotes(host);
+  },
+};
+Together.handlers.look = (data, ev) => {
+  if (ev.mine) return;
+  Look.leader = data.by;
+  if (Look.follow && Look.viewer) Look.viewer.setCam(data.cam);
+  const t = $('.together-host .look-lead'); if (t) t.textContent = data.by + ' leads';
+};
+Together.handlers.look_ptr = (data, ev) => {
+  if (ev.mine) return;
+  const box = $('.together-host .look-ptrs'); if (!box) return;
+  let dot = box.querySelector(`[data-u="${ev.from}"]`);
+  if (!dot) { dot = document.createElement('div'); dot.className = 'look-ptr'; dot.dataset.u = ev.from; dot.innerHTML = `<span></span><b>${esc(data.by)}</b>`; box.appendChild(dot); }
+  dot.style.left = data.x * 100 + '%'; dot.style.top = data.y * 100 + '%';
+  clearTimeout(dot._t); dot._t = setTimeout(() => dot.remove(), 2500);
+};
+Together.handlers.look_note = () => { const host = $('.together-host'); if (host) lookNotes(host); };
+function lookNotes(host) {
+  const box = host.querySelector('.look-notes'); if (!box) return;
+  const notes = tgKept('look_note').list;
+  box.innerHTML = notes.map((n) => `<span class="look-note" data-id="${esc(n.id)}" title="Click to see this view">📌 ${esc(n.text)} <span class="faint small">${esc(n.by)}</span><button class="icon" data-ln="${esc(n.id)}" title="Take it off">✕</button></span>`).join('');
+  box.querySelectorAll('.look-note').forEach((el) => (el.onclick = (e) => {
+    const n = notes.find((x) => x.id === el.dataset.id); if (!n) return;
+    if (e.target.closest('[data-ln]')) { tgSend('look_note', { id: n.id }, { keep: 'remove' }); return; }
+    if (Look.viewer) { Look.viewer.setCam(n.cam); tgSend('look', { cam: n.cam, by: Voice.call.acc.state.user.display }, { keep: 'set' }); }
+  }));
+}
+
+// ---------- live captions (filled in below) ----------
+const Captions = { on: false };
+function captionsDialog() { toast('Live captions are coming'); }

@@ -266,6 +266,7 @@ function onEvent(acc, ev) {
       renderSide(); renderStage();
       break;
     case 'watch': onWatch(acc, ev); break;
+    case 'together': case 'together_sync': onTogether(acc, ev); break;
     case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers, ev.relay); break;
     case 'relay_answer': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onRelayAnswer(ev.sdp); break;
     case 'relay_error': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) { console.warn('relay', ev.error); Voice.call.relayFailed(); } break;
@@ -483,8 +484,8 @@ function renderMainInner() {
   if (!acc.state) { main.innerHTML = `<div class="empty"><h2>${acc.offline ? 'Cannot reach ' + esc(acc.host) : 'Loading…'}</h2><p class="dim">${esc(acc.error || '')}</p></div>`; return; }
   let h = '';
   if (view.stage && Voice.call) {
-    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic call-topic">${callTopic()}</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}<div class="stage ${Watch.state ? 'small' : ''}"></div>${callBar()}`;
-    main.innerHTML = h; renderWatch(); renderStage(); $('#right').innerHTML = ''; return;
+    h = `<div class="main-head"><span class="title">🔊 ${esc(Voice.call.label)}</span><span class="topic call-topic">${callTopic()}</span><button class="ghost" data-act="hide-stage">Back to chat</button></div>${Watch.state ? '<div class="watch-host"></div>' : ''}${tgHostHtml()}<div class="stage ${Watch.state || (Together.act && !Together.hidden) ? 'small' : ''}"></div>${typeof captionsHtml === 'function' ? captionsHtml() : ''}${callBar()}`;
+    main.innerHTML = h; renderWatch(); renderStage(); tgRender(); $('#right').innerHTML = ''; return;
   }
   if (view.kind === 'home' && view.friends) { renderFriends(main, acc); return; }
   if (view.kind === 'home') {
@@ -1863,7 +1864,7 @@ function callBar() {
   if (podium && !podium.speaker) return `<div class="callbar"><span class="small dim">🎤 You're listening</span><button class="${podium.hand ? 'on' : ''}" data-act="stage-hand" title="Ask to speak">${podium.hand ? '✋ Lower hand' : '✋ Raise hand'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
   const pad = soundPadButton(c);
   return `<div class="callbar">${ptt ? `<button class="ptt ${c.pttDown ? 'on' : ''}" id="ptt-btn" title="Hold to talk, or hold ${esc(AudioPrefs.get().ptt.label)}">${c.pttDown ? '🎙 Talking' : '🎙 Hold to talk'} <span class="faint">${esc(AudioPrefs.get().ptt.label)}</span></button>` : ''}<button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
-    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="${Watch.state ? 'on' : ''}" data-act="watch-start" title="Watch a video together, in step">🎬 Watch together</button>${pad}${podium ? '<button data-act="stage-down" title="Go back to listening">⬇ Step down</button>' : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
+    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="${Watch.state ? 'on' : ''}" data-act="watch-start" title="Watch a video together, in step">🎬 Watch together</button>${pad}${togetherButton(c)}${podium ? '<button data-act="stage-down" title="Go back to listening">⬇ Step down</button>' : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
 }
 
 // ---------- menus & modals ----------
@@ -2469,6 +2470,7 @@ document.addEventListener('click', async (e) => {
     case 'server-jump': { showMain(true); const c = $(`.gsrv[data-gid="${el.dataset.gid}"]`); if (c) flash(c); break; }
     case 'watch-start': watchStartDialog(); break;
     case 'queue-add': watchStartDialog('queue'); break;
+    case 'tg-menu': tgMenu(el); break;
     case 'queue-skip': if (Watch.state) queueSend({ op: 'next', n: Watch.state.n }); break;
     case 'queue-del': queueSend({ op: 'remove', k: +el.dataset.k }); break;
     case 'queue-up': queueSend({ op: 'move', k: +el.dataset.k, to: +el.dataset.k - 1 }); break;

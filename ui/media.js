@@ -36,6 +36,11 @@ function mayWatchTogether(it) {
   if (!c || !it.mid || (it.kind !== 'video' && it.kind !== 'audio')) return false;
   return !it.e2e || (view.kind === 'home' && c.room === 'conv:' + view.convId);
 }
+function mayLookTogether(it) {
+  const c = Voice.call;
+  if (!c || !it.mid || it.kind !== '3d') return false;
+  return !it.e2e || (view.kind === 'home' && c.room === 'conv:' + view.convId);
+}
 async function mediaSrc(it) { return it.e2e ? decryptedBlob(it.f.url, it.f.key, it.f.iv, it.f.type) : it.f.url; }
 
 function openItems(items, at, reuse) {
@@ -85,7 +90,7 @@ async function playerShow(k, reuse) {
   m.querySelector('.pl-hint').textContent = it.kind === '3d' ? 'Drag to turn · right-drag to move · scroll to zoom · double-click to reset' : it.kind === 'image' ? 'Scroll or double-click to zoom · drag to move around' : '';
   const enc = it.e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
   const extra = m.querySelector('.pl-extra');
-  extra.innerHTML = `${mayWatchTogether(it) ? '<button data-x="w" title="Everyone in the call sees it at the same moment">🎬 Watch together</button>' : ''}${mayWatchTogether(it) && Watch.state && typeof queueAdd === 'function' ? '<button data-x="q" title="Play it after what\'s on now">＋ Up next</button>' : ''}${it.kind === 'video' || it.kind === 'audio' ? '<button class="icon" data-x="mini" title="Mini player: keep it going while you chat">⧉</button>' : ''}<button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(f.type || '')}" ${enc}>Download</button>`;
+  extra.innerHTML = `${mayWatchTogether(it) ? '<button data-x="w" title="Everyone in the call sees it at the same moment">🎬 Watch together</button>' : ''}${mayWatchTogether(it) && Watch.state && typeof queueAdd === 'function' ? '<button data-x="q" title="Play it after what\'s on now">＋ Up next</button>' : ''}${mayLookTogether(it) ? '<button data-x="look" title="Everyone in the call sees the model, and follows whoever turns it">🧊 Look together</button>' : ''}${it.kind === 'video' || it.kind === 'audio' ? '<button class="icon" data-x="mini" title="Mini player: keep it going while you chat">⧉</button>' : ''}<button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(f.type || '')}" ${enc}>Download</button>`;
   const w = extra.querySelector('[data-x=w]');
   if (w) w.onclick = () => {
     watchSend({ src: { kind: 'msg', mid: it.mid, i: it.i, name: f.name, url: it.e2e ? '' : f.url }, playing: true, pos: Player.media ? Player.media.currentTime : 0, rate: 1 });
@@ -93,6 +98,8 @@ async function playerShow(k, reuse) {
   };
   const q = extra.querySelector('[data-x=q]');
   if (q) q.onclick = () => { queueAdd({ kind: 'msg', mid: it.mid, i: it.i, name: f.name, url: it.e2e ? '' : f.url }); q.disabled = true; q.textContent = '✓ Up next'; };
+  const look = extra.querySelector('[data-x=look]');
+  if (look) look.onclick = () => { lookTogether(it); closeModal(); view.stage = true; renderMain(); };
   const mini = extra.querySelector('[data-x=mini]');
   if (mini) mini.onclick = () => miniOpen();
   const body = m.querySelector('.player-body');
@@ -141,7 +148,7 @@ function zoomable(body, src, name) {
   body.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY); }, { passive: false });
   body.addEventListener('dblclick', (e) => zoomAt(z > 1 ? 1 : 2.5, e.clientX, e.clientY));
   const ptrs = new Map(); let start = null, pinch = 0;
-  body.addEventListener('pointerdown', (e) => { body.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = { x: e.clientX, y: e.clientY, ox: x, oy: y, t: Date.now() }; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
+  body.addEventListener('pointerdown', (e) => { try { body.setPointerCapture(e.pointerId); } catch (err) {} ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); start = { x: e.clientX, y: e.clientY, ox: x, oy: y, t: Date.now() }; if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); } });
   body.addEventListener('pointermove', (e) => {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });

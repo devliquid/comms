@@ -261,6 +261,71 @@ try {
   await A.eval(`document.querySelector('.event [data-op=stop]').click(); return 1`);
   ok(await B.until(`return !document.querySelector('.event .ev-ready') && !!document.querySelector('.event [data-op=start]')`), '✕ ends it for everyone');
 
+  console.log('the whiteboard');
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 2`, 15000);
+  for (const p of [A, B]) await p.eval(`view.stage = true; renderMain(); return 1`);
+  await A.eval(click('[data-act=tg-menu]'));
+  ok(await A.until(`return [...document.querySelectorAll('#menu button')].map(b => b.textContent).join('|').includes('Whiteboard')`), '✨ Together opens a menu with the whiteboard, games and captions');
+  await A.eval(`[...document.querySelectorAll('#menu button')].find(b => b.textContent.includes('Whiteboard')).click(); return 1`);
+  ok(await B.until(`return !!document.querySelector('.together-host canvas.board')`), 'Bob sees the whiteboard open');
+  await A.until(`return !!document.querySelector('.together-host canvas.board')`);
+  // Ann draws a red line across the middle
+  const drawLine = (p, y) => p.eval(`const c = document.querySelector('canvas.board'); const r = c.getBoundingClientRect(); const ev = (t, x) => c.dispatchEvent(new PointerEvent(t, { clientX: r.left + r.width * x, clientY: r.top + r.height * ${y}, pointerId: 7, bubbles: true })); ev('pointerdown', 0.2); for (let x = 0.22; x <= 0.8; x += 0.02) ev('pointermove', x); ev('pointerup', 0.8); return 1`);
+  await drawLine(A, 0.5);
+  ok(await B.until(`const c = document.querySelector('canvas.board'); const d = c.getContext('2d').getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.5), 1, 1).data; return d[0] > 200 && d[1] < 120`, 6000), 'Ann draws a red line and Bob sees it');
+  await B.eval(`document.querySelector('[data-bc="#40c4ff"]').click(); return 1`);
+  await drawLine(B, 0.3);
+  ok(await A.until(`const c = document.querySelector('canvas.board'); const d = c.getContext('2d').getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.3), 1, 1).data; return d[2] > 200 && d[0] < 120`, 6000), 'Bob draws in blue and Ann sees it');
+  await A.shot('whiteboard.png');
+  await A.eval(`document.querySelector('[data-bx=undo]').click(); return 1`);
+  ok(await B.until(`const c = document.querySelector('canvas.board'); const d = c.getContext('2d').getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.5), 1, 1).data; return d[0] < 100`, 6000), '↶ Undo takes Ann\'s line off for Bob too, and leaves Bob\'s');
+  ok(await B.eval(`return commsTogether.kept.board.list.length > 0 && commsTogether.kept.board.list.every(s => s.c === '#40c4ff')`), 'only Bob\'s line is left');
+  // Bob leaves and comes back: he gets the board as it is
+  await B.eval(`leaveCall(); return 1`);
+  await sleep(500);
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  ok(await B.until(`const c = document.querySelector('.together-host canvas.board'); if (!c) return false; const d = c.getContext('2d').getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.3), 1, 1).data; return d[2] > 200`, 10000), 'coming back to the call, Bob gets the board as it was');
+  await A.eval(`document.querySelector('[data-bx=save]').click(); return 1`);
+  ok(await A.until(`return (pending.main || []).some(f => f.name === 'whiteboard.png' && f.size > 1000) && !view.stage`), '📤 To chat puts a picture of the board in the message box');
+  await A.eval(`pending.main = []; view.stage = true; renderMain(); return 1`);
+  await A.until(`return !!document.querySelector('[data-bx=clear]')`);
+  await A.eval(`document.querySelector('[data-bx=clear]').click(); return 1`);
+  ok(await B.until(`return commsTogether.kept.board.list.length === 0`), '🗑 Clear empties it for everyone');
+
+  console.log('3D together');
+  await A.eval(`view.stage = false; renderMain(); return 1`);
+  await A.until(`return !!document.querySelector('#msgs .play-file[data-kind="3d"]')`, 10000);
+  await A.eval(`document.querySelector('#msgs .play-file[data-kind="3d"] [data-act=play-file]').click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('.player-modal [data-x=look]')`, 10000), 'in a call, the big player offers 🧊 Look together for a model');
+  await A.eval(`document.querySelector('.player-modal [data-x=look]').click(); return 1`);
+  ok(await B.until(`const v = document.querySelector('.together-host .look-3d'); return v && v._viewer && v._viewer.frames > 0`, 15000), 'Bob sees the model in the call');
+  await A.until(`const v = document.querySelector('.together-host .look-3d'); return v && v._viewer && v._viewer.frames > 0`, 15000);
+  await A.eval(`const c = document.querySelector('.together-host .look-3d canvas'); const r = c.getBoundingClientRect(); const ev = (t, x) => c.dispatchEvent(new PointerEvent(t, { clientX: r.left + x, clientY: r.top + 100, pointerId: 3, bubbles: true })); ev('pointerdown', 100); for (let x = 110; x <= 300; x += 10) ev('pointermove', x); ev('pointerup', 300); return 1`);
+  const camA = await A.eval(`return document.querySelector('.together-host .look-3d')._viewer.getCam()`);
+  ok(await B.until(`const c = document.querySelector('.together-host .look-3d')._viewer.getCam(); return Math.abs(c.yaw - (${camA.yaw})) < 0.15`, 6000), 'Ann turns it and Bob\'s view follows');
+  await B.eval(`document.querySelector('.lk-follow').click(); return 1`);
+  await A.eval(`const v = document.querySelector('.together-host .look-3d')._viewer; v.setCam({ yaw: 2, pitch: 0.2, dist: 3, pan: [0, 0] }); tgSend('look', { cam: v.getCam(), by: 'Ann' }, { keep: 'set' }); return 1`);
+  await sleep(600);
+  ok(await B.eval(`return Math.abs(document.querySelector('.together-host .look-3d')._viewer.getCam().yaw - 2) > 0.3`), 'with Follow the leader off, Bob looks on his own');
+  await B.eval(`document.querySelector('.lk-follow').click(); return 1`);
+  ok(await B.until(`return Math.abs(document.querySelector('.together-host .look-3d')._viewer.getCam().yaw - 2) < 0.05`), 'turning it back on jumps to Ann\'s view');
+  await A.eval(`document.querySelector('.lk-ptr').click(); const c = document.querySelector('.together-host .look-3d'); const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * 0.25, clientY: r.top + r.height * 0.75, pointerId: 9, bubbles: true })); return 1`);
+  ok(await B.until(`const d = document.querySelector('.look-ptr'); return d && d.textContent.includes('Ann') && Math.abs(parseFloat(d.style.left) - 25) < 2`), '📍 Bob sees Ann\'s pointer where she points');
+  await A.eval(`window.prompt = () => 'This wall is too thin'; document.querySelector('.lk-note').click(); return 1`);
+  ok(await B.until(`return [...document.querySelectorAll('.look-note')].some(n => n.textContent.includes('too thin'))`), '📌 Ann pins a note and Bob sees it');
+  await A.shot('look-together.png');
+  await A.eval(`const v = document.querySelector('.together-host .look-3d')._viewer; v.setCam({ yaw: -1, pitch: 0.5, dist: 4, pan: [0, 0] }); tgSend('look', { cam: v.getCam(), by: 'Ann' }, { keep: 'set' }); return 1`);
+  await B.until(`return Math.abs(document.querySelector('.together-host .look-3d')._viewer.getCam().yaw + 1) < 0.05`);
+  await B.eval(`document.querySelector('.look-note').click(); return 1`);
+  ok(await A.until(`return Math.abs(document.querySelector('.together-host .look-3d')._viewer.getCam().yaw - 2) < 0.05`), 'clicking the note brings everyone back to that view');
+  await B.eval(click('[data-act=tg-menu]'));
+  await B.eval(`[...document.querySelectorAll('#menu button')].find(b => b.textContent.includes('Close it for everyone')).click(); return 1`);
+  ok(await A.until(`return !document.querySelector('.together-host')`), '✕ Close it for everyone');
+  for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
   //@@MORE@@
 
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));

@@ -75,6 +75,9 @@ pub(crate) struct AppState {
     pub(crate) voice: Mutex<HashMap<String, Vec<VoiceUser>>>,
     /// room -> what the call is watching together (the shared player's state)
     pub(crate) watch: Mutex<HashMap<String, Value>>,
+    /// Things a call does together (whiteboard, 3D model, games, captions): what each keeps for
+    /// people who join later, by room and then by name.
+    pub(crate) together: Mutex<HashMap<String, HashMap<String, Kept>>>,
     /// game server id -> (when, status), so many people looking don't flood the server
     pub(crate) game_status: Mutex<HashMap<i64, (std::time::Instant, Value)>>,
     pub(crate) fails: Mutex<HashMap<String, (u32, i64)>>,
@@ -235,6 +238,8 @@ impl AppState {
                 }
             }
             v.retain(|_, l| !l.is_empty());
+            self.watch.lock().unwrap().retain(|room, _| v.contains_key(room));
+            self.together.lock().unwrap().retain(|room, _| v.contains_key(room));
         }
         for room in left {
             self.broadcast_room(&room);
@@ -264,8 +269,9 @@ impl AppState {
                 }
             }
             v.retain(|_, l| !l.is_empty());
-            // The shared player ends with the call.
+            // The shared player, the whiteboard and the rest end with the call.
             self.watch.lock().unwrap().retain(|room, _| v.contains_key(room));
+            self.together.lock().unwrap().retain(|room, _| v.contains_key(room));
         }
         for room in left {
             self.broadcast_room(&room);
@@ -307,6 +313,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         clients: Mutex::new(HashMap::new()),
         voice: Mutex::new(HashMap::new()),
         watch: Mutex::new(HashMap::new()),
+        together: Mutex::new(HashMap::new()),
         game_status: Mutex::new(HashMap::new()),
         fails: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
@@ -345,6 +352,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/more.js", get(crate::ui::more_js))
         .route("/social.js", get(crate::ui::social_js))
         .route("/media.js", get(crate::ui::media_js))
+        .route("/together.js", get(crate::ui::together_js))
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
@@ -2557,6 +2565,10 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             if let Some(w) = s.watch.lock().unwrap().get(&room).cloned() {
                 s.push_conn(user.id, conn, &json!({"t": "watch", "room": room, "state": w, "now": db::now()}));
             }
+            if let Some(t) = s.together.lock().unwrap().get(&room) {
+                let apps: serde_json::Map<String, Value> = t.iter().map(|(k, x)| (k.clone(), json!({"state": x.state, "list": x.list}))).collect();
+                s.push_conn(user.id, conn, &json!({"t": "together_sync", "room": room, "apps": apps}));
+            }
             s.broadcast_room(&room);
             if let Some(conv) = room.strip_prefix("conv:") {
                 if others.is_empty() {
@@ -2664,6 +2676,61 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 }))
             };
             watch_publish(&s, &room, state, &audience);
+        }
+        // Something the people in a call do together: passed on to the others in the call (or to one
+        // of them with "to"), and with "keep" also kept for people who join later: "set" replaces
+        // what's kept, "add" adds to its list, "remove" takes list items with the same id off, and
+        // "clear" empties it.
+        "together" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let Some(audience) = watch_audience(&s, &room, user.id, conn) else { return };
+            let app = v["app"].as_str().unwrap_or("");
+            if app.is_empty() || app.len() > 20 || !app.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+                return;
+            }
+            let data = v["data"].clone();
+            let size = data.to_string().len();
+            if size > 256 * 1024 {
+                return;
+            }
+            let keep = v["keep"].as_str().unwrap_or("");
+            if !keep.is_empty() {
+                let mut all = s.together.lock().unwrap();
+                let k = all.entry(room.clone()).or_default().entry(app.to_string()).or_default();
+                match keep {
+                    "set" => k.state = data.clone(),
+                    "add" => {
+                        k.bytes += size;
+                        k.list.push(json!({"data": data, "from": user.id, "by": user.display}));
+                        // at most about 8 MB a room: the oldest go first
+                        while k.bytes > 8 * 1024 * 1024 || k.list.len() > 6000 {
+                            let x = k.list.remove(0);
+                            k.bytes = k.bytes.saturating_sub(x["data"].to_string().len());
+                        }
+                    }
+                    "remove" => {
+                        let id = &data["id"];
+                        if !id.is_null() {
+                            k.list.retain(|x| &x["data"]["id"] != id);
+                            k.bytes = k.list.iter().map(|x| x["data"].to_string().len()).sum();
+                        }
+                    }
+                    "clear" => {
+                        k.list.clear();
+                        k.state = Value::Null;
+                        k.bytes = 0;
+                    }
+                    _ => return,
+                }
+            }
+            let out = json!({"t": "together", "room": room, "app": app, "data": data, "keep": keep, "from": user.id, "by": user.display});
+            let to = v["to"].as_i64();
+            for u in audience {
+                if (u.user_id == user.id && u.conn == conn) || to.is_some_and(|t| t != u.user_id) {
+                    continue;
+                }
+                s.push_conn(u.user_id, u.conn, &out);
+            }
         }
         // The Up next list: add, remove, or go on to the next one. "next" with the number of what's
         // playing only goes on if that's still playing, so when every player reaches the end at
@@ -2817,4 +2884,12 @@ fn watch_publish(s: &AppState, room: &str, state: Option<Value>, audience: &[Voi
     for u in audience {
         s.push_conn(u.user_id, u.conn, &json!({"t": "watch", "room": room, "state": state, "now": db::now()}));
     }
+}
+
+/// What a call keeps of one thing it does together.
+#[derive(Default)]
+pub(crate) struct Kept {
+    state: Value,
+    list: Vec<Value>,
+    bytes: usize,
 }

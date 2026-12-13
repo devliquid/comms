@@ -692,3 +692,24 @@ body.pip #mini-player .mini-media { width: 100%; height: 100%; aspect-ratio: aut
 .ev-ready-list .rd.no { border-color: var(--danger); opacity: .8; }
 .ev-ready .ev-acts { margin-top: 6px; }
 .ghost.small { padding: 2px 8px; font-size: 12px; }
+
+/* together in a call: the big area above the tiles */
+.together-host { flex: none; padding: 10px 14px 0; background: var(--bg0); display: flex; flex-direction: column; gap: 6px; }
+.board-tools { gap: 6px; flex-wrap: wrap; }
+.board-tools .swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--line); }
+.board-tools .swatch.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.board-tools .bw span { display: inline-block; border-radius: 50%; background: currentColor; }
+.board-tools .bw.on, .board-tools button.on { background: var(--accent); color: var(--on-accent, #04140f); }
+.board-wrap { display: grid; place-items: center; }
+canvas.board { width: min(100%, calc(52vh * 16 / 9)); aspect-ratio: 16 / 9; border-radius: var(--radius); touch-action: none; cursor: crosshair; background: #1b1f27; display: block; }
+.look-view { position: relative; height: 52vh; border-radius: var(--radius); overflow: hidden; background: var(--bg1); }
+.look-view .look-3d { position: absolute; inset: 0; }
+.look-view .look-3d canvas { width: 100%; height: 100%; display: block; }
+.look-ptrs { position: absolute; inset: 0; pointer-events: none; }
+.look-ptr { position: absolute; transform: translate(-50%, -50%); transition: left .06s linear, top .06s linear; }
+.look-ptr span { display: block; width: 16px; height: 16px; border-radius: 50%; background: #ff5252; box-shadow: 0 0 0 4px #ff525255, 0 0 12px #ff5252; }
+.look-ptr b { position: absolute; left: 18px; top: -4px; font-size: 11px; background: #000a; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.look-notes { display: flex; flex-wrap: wrap; gap: 6px; }
+.look-notes:empty { display: none; }
+.look-note { background: var(--bg1); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; cursor: pointer; font-size: 13px; }
+.look-note:hover { border-color: var(--accent); }
