@@ -650,3 +650,26 @@ body.pip > :not(#mini-player) { display: none !important; }
 body.pip #mini-player { inset: 0 !important; width: 100% !important; height: 100% !important; border: 0; border-radius: 0; }
 body.pip #mini-player .mini-bar { display: none; }
 body.pip #mini-player .mini-media { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+
+/* the Shelf */
+.shelf { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.shelf-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.shelf-bar .chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.shelf-bar .chip { border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.shelf-bar .chip.on { background: var(--accent); color: var(--on-accent, #04140f); }
+.shelf-bar .chip.on .faint { color: inherit; opacity: .75; }
+.shelf-find { width: 220px; margin: 0; }
+.shelf-grid { flex: 1; overflow-y: auto; padding: 14px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start; }
+.shelf-grid > .v3d-msg { grid-column: 1 / -1; padding: 40px 20px; text-align: center; color: var(--dim, #8693a0); }
+.shelf-tile { position: relative; background: var(--bg1); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; cursor: pointer; transition: transform .08s, border-color .08s; }
+.shelf-tile:hover { transform: translateY(-2px); border-color: var(--accent); }
+.st-thumb { position: relative; aspect-ratio: 4 / 3; background: #0004; display: grid; place-items: center; overflow: hidden; }
+.st-thumb .st-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.st-thumb .st-ico { font-size: 42px; }
+.st-thumb .st-badge { position: absolute; right: 8px; bottom: 8px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent, #04140f); display: grid; place-items: center; font-size: 12px; }
+.st-name { padding: 6px 10px 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-meta { padding: 0 10px 8px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-tile .st-go { position: absolute; top: 6px; right: 6px; opacity: 0; background: var(--bg2); }
+.shelf-tile:hover .st-go { opacity: 1; }
+.shelf-foot .older { padding: 8px; text-align: center; }
+@media (max-width: 760px) { .shelf-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; padding: 10px; } .shelf-find { width: 100%; } .shelf-tile .st-go { opacity: 1; } }

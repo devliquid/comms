@@ -173,7 +173,7 @@ function go(patch) {
   // opening anything but the friends page leaves it
   if (!('friends' in patch) && (patch.convId !== undefined || patch.kind === 'space')) view.friends = false;
   Object.assign(view, patch);
-  if (patch.kind || patch.channelId !== undefined || patch.convId !== undefined) view.thread = null;
+  if (patch.kind || patch.channelId !== undefined || patch.convId !== undefined) { view.thread = null; if (!('shelf' in patch)) view.shelf = false; }
   store.set('view', { acc: view.acc, kind: view.kind, spaceId: view.spaceId, channelId: view.channelId, convId: view.convId, tab: view.tab, wikiSlug: view.wikiSlug });
   render();
   afterNavigate();
@@ -492,7 +492,7 @@ function renderMainInner() {
     const title = convTitle(acc, c);
     const live = acc.state.voice['conv:' + c.id];
     h = `<div class="main-head">${avatar(title, 'sm')}<span class="title">${esc(title)}</span><span class="lock" data-act="safety" title="Check the safety numbers">🔒 End-to-end encrypted</span><span class="grow"></span>
-      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search this conversation">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
+      <button class="icon" data-act="call-conv" title="${live ? 'Join the call' : 'Start a call'}">${live ? '🔊 Join' : '📞'}</button><button class="icon ${view.shelf ? 'on' : ''}" data-act="shelf" title="Shelf: every picture, video, sound and file here">🗂</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search this conversation">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon" data-act="conv-menu" title="More">⋯</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${composer('main', 'Message ' + title)}`;
   } else {
     const sp = acc.space(view.spaceId);
@@ -506,10 +506,11 @@ function renderMainInner() {
       main.innerHTML = `<div class="empty"><h2>${esc(sp.name)}</h2><p>No text channels yet.</p></div>`; return;
     }
     if (ch.kind === 'forum') { renderForum(main, acc, sp, ch); return; }
-    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span>${slowNote(ch)}<span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
+    h = `<div class="main-head"><span class="title"># ${esc(ch.name)}</span>${slowNote(ch)}<span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.shelf ? 'on' : ''}" data-act="shelf" title="Shelf: every picture, video, sound and file here">🗂</button><button class="icon ${view.panel === 'pins' ? 'on' : ''}" data-act="pins" title="Pinned messages">📌</button><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this channel' : 'Mute this channel'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button><button class="icon ${store.get('members', !isPhone()) && !view.panel ? 'on' : ''}" data-act="toggle-members" title="Members">👥</button></div>
       <div class="messages" id="msgs"></div><div class="typing"></div>${myQuiet(acc, sp) ? quietNote(acc, sp) : can(sp, 'send', ch) ? composer('main', 'Message #' + ch.name) : '<div class="readonly">🔒 You can read this channel but not write in it.</div>'}`;
   }
   main.innerHTML = h;
+  if (view.shelf && typeof renderShelf === 'function') { renderShelf(main, acc); renderRight(); return; }
   for (const [k, d] of Object.entries(drafts)) { const t = $(`textarea[data-draft="${k}"]`); if (t) { t.value = d.v; autoGrow(t); if (d.f) { t.focus(); t.selectionStart = t.selectionEnd = d.s; } } }
   renderMessages(); renderTyping(); renderRight();
 }
@@ -528,6 +529,7 @@ function refreshMain() { renderMessages(); renderRight(); }
 function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; }
 
 async function renderMessages() {
+  if (view.shelf && $('.shelf') && typeof shelfChanged === 'function') shelfChanged();
   const box = $('#msgs'); if (!box) return;
   const acc = curAcc();
   const stick = nearBottom(box) || !box.dataset.ready;
@@ -2437,6 +2439,7 @@ document.addEventListener('click', async (e) => {
     case 'cancel-reply': delete replying[el.dataset.c]; renderMain(); break;
     case 'jump': jumpTo(acc, id); break;
     case 'pin': togglePin(acc, id); break;
+    case 'shelf': view.shelf = !view.shelf; renderMain(); break;
     case 'pins': view.panel = view.panel === 'pins' ? null : 'pins'; view.thread = null; renderMain(); break;
     case 'search': view.panel = view.panel === 'search' ? null : 'search'; view.thread = null; renderMain(); setTimeout(() => { const i = $('#search-q'); if (i) i.focus(); }, 30); break;
     case 'close-panel': view.panel = null; renderMain(); break;

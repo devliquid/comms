@@ -159,6 +159,42 @@ try {
   await B.eval(`document.querySelector('#mini-player [data-m=x]').click(); return 1`);
   ok(await B.eval(`return !document.querySelector('#mini-player')`), '✕ closes the mini player');
 
+  console.log('the Shelf');
+  await A.eval(`pending.main = [new File(['just notes'], 'notes.txt', { type: 'text/plain' })]; await send('main'); return 1`);
+  await B.until(`return document.querySelectorAll('#msgs .file').length >= 6`, 10000);
+  await B.eval(click('[data-act=shelf]'));
+  ok(await B.until(`return document.querySelectorAll('.shelf-tile').length === 6 && !document.querySelector('#msgs')`, 10000), '🗂 shows the Shelf with all six files instead of the chat');
+  ok(await B.eval(`const t = [...document.querySelectorAll('.shelf-tile')]; return t[0].textContent.includes('notes.txt') && t[t.length - 1].textContent.includes('red.png')`), 'newest first');
+  ok(await B.until(`return [...document.querySelectorAll('.shelf-tile.st-image img')].every(i => i.naturalWidth > 0)`), 'pictures show as thumbnails');
+  await B.eval(`document.querySelector('[data-sf=audio]').click(); return 1`);
+  ok(await B.eval(`return document.querySelectorAll('.shelf-tile').length === 2 && [...document.querySelectorAll('.shelf-tile')].every(t => t.dataset.kind === 'audio')`), 'Sounds shows only the two sounds');
+  await B.eval(`document.querySelector('[data-sf=all]').click(); const i = document.querySelector('.shelf-find'); i.value = 'blue'; i.dispatchEvent(new Event('input')); return 1`);
+  ok(await B.eval(`return document.querySelectorAll('.shelf-tile').length === 1 && document.querySelector('.shelf-find') === document.activeElement`), 'finding by name narrows it down, and typing goes on');
+  await B.eval(`const i = document.querySelector('.shelf-find'); i.value = ''; i.dispatchEvent(new Event('input')); return 1`);
+  await B.shot('shelf.png');
+  await B.eval(`[...document.querySelectorAll('.shelf-tile')].find(t => t.textContent.includes('bracket.stl')).click(); return 1`);
+  ok(await B.until(`const b = document.querySelector('.player-modal .player-body'); return b && b._viewer && b._viewer.frames > 0`, 15000), 'a tile opens in the big player');
+  ok(await B.eval(`return document.querySelector('.player-modal .pl-count').textContent === '3 / 5'`), '◀ ▶ go through the Shelf (the text file is left out)');
+  await B.eval(`closeModal(); return 1`);
+  await A.eval(`pending.main = [${pngFile('green.png', '#1e8449')}]; await send('main'); return 1`);
+  ok(await B.until(`return document.querySelectorAll('.shelf-tile').length === 7 && document.querySelector('.shelf-tile').textContent.includes('green.png')`, 10000), 'something new shows up on an open Shelf');
+  await B.eval(`[...document.querySelectorAll('.shelf-tile')].find(t => t.textContent.includes('song two')).querySelector('[data-sg]').click(); return 1`);
+  ok(await B.until(`return !document.querySelector('.shelf') && !!document.querySelector('#msgs .flash')`, 10000), '↗ goes to the message in the chat');
+  // paging: more files than one page
+  const filesNow = await A.eval(`const r = await accounts[0].api('GET', '/api/channels/${ch}/messages?files=true&limit=3'); return { n: r.messages.length, more: r.more_before, first: r.messages[0].files[0].name }`);
+  ok(filesNow.n === 3 && filesNow.more && filesNow.first === 'green.png', 'the host gives the files page by page, newest first');
+  console.log('the Shelf of a private conversation');
+  const conv = await A.eval(`const c = await accounts[0].api('POST', '/api/convs', { members: ['bob'] }); if (!accounts[0].conv(c.id)) accounts[0].state.convs.push(c); go({ kind: 'home', convId: c.id }); return c.id`);
+  await A.until(`return !!document.querySelector('textarea[data-draft=main]')`);
+  await A.eval(`pending.main = [${pngFile('secret.png', '#7d3c98')}]; await send('main'); return 1`);
+  await B.until(`return !!accounts[0].conv('${conv}')`);
+  await B.eval(`go({ kind: 'home', convId: '${conv}' }); return 1`);
+  await B.until(`return !!document.querySelector('#msgs img.media')`, 10000);
+  await B.eval(click('[data-act=shelf]'));
+  ok(await B.until(`const t = document.querySelector('.shelf-tile.st-image img'); return t && t.naturalWidth > 0 && document.querySelectorAll('.shelf-tile').length === 1`, 10000), 'the encrypted picture is decrypted for its thumbnail');
+  await B.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  ok(await B.until(`return !!document.querySelector('#msgs') && !document.querySelector('.shelf')`), 'going to another place shows its chat again');
+
   //@@MORE@@
 
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));

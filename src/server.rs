@@ -1120,6 +1120,8 @@ struct ListQ {
     around: Option<i64>,
     thread: Option<i64>,
     limit: Option<i64>,
+    /// Only messages with files, threads included (the Shelf).
+    files: Option<bool>,
 }
 
 async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q): Query<ListQ>) -> R {
@@ -1140,6 +1142,13 @@ async fn list_messages(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q):
         before.extend(after);
         db::enrich(&c, &mut before);
         return Ok(Json(json!({"messages": before, "more_after": more_after, "more_before": more_before})));
+    }
+    if q.files == Some(true) {
+        let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND m.files != '[]' AND m.id < ?2 ORDER BY m.id DESC LIMIT ?3")).map_err(dberr)?;
+        let mut out: Vec<Value> = st.query_map(params![id, q.before.unwrap_or(i64::MAX), limit], db::row_message).map_err(dberr)?.flatten().collect();
+        let more_before = out.len() as i64 == limit;
+        db::enrich(&c, &mut out);
+        return Ok(Json(json!({"messages": out, "more_before": more_before})));
     }
     let mut out: Vec<Value> = if let Some(root) = q.thread {
         let mut st = c.prepare(&format!("{base} WHERE m.channel_id=?1 AND (m.id=?2 OR m.thread_root=?2) ORDER BY m.id")).map_err(dberr)?;
