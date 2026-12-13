@@ -492,3 +492,8 @@ pre.howto { background: var(--bg0); padding: 10px; border-radius: 8px; overflow-
 .text-view .tv-body .codeblock { margin: 0; }
 .text-view .tv-body pre { max-height: 66vh; overflow: auto; }
 .file button + button { margin-left: 6px; }
+
+/* shown while files are dragged over the window */
+#drop-hint { position: fixed; inset: 10px; z-index: 900; pointer-events: none; display: flex; align-items: center; justify-content: center; text-align: center; border: 3px dashed var(--accent, #2bb5a0); border-radius: 16px; background: color-mix(in srgb, var(--bg0, #000) 70%, transparent); color: var(--text, #fff); font-size: 20px; }
+#drop-hint.no { border-color: var(--danger, #e66); }
+#drop-hint .dh-big { font-size: 46px; margin-bottom: 8px; }

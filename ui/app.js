@@ -2454,7 +2454,6 @@ document.addEventListener('paste', (e) => {
   const lang = text && store.get('autoCode', true) && !/```/.test(t.value) ? Code.looksLikeCode(text) : '';
   if (lang) { e.preventDefault(); const at = t.selectionStart; const block = (at && t.value[at - 1] !== '\n' ? '\n' : '') + '```' + lang + '\n' + text.replace(/\n+$/, '') + '\n```\n'; t.setRangeText(block, at, t.selectionEnd, 'end'); autoGrow(t); toast('Put the pasted code in a ' + Code.LANGS[lang].name + ' code block', false, [['Undo', () => { t.value = t.value.replace(block, text); autoGrow(t); }]]); }
 });
-document.addEventListener('dragover', (e) => { if (e.target.closest && e.target.closest('.main, .panel')) e.preventDefault(); });
 document.addEventListener('error', (e) => {
   const el = e.target;
   if (!(el instanceof HTMLMediaElement) || !el.dataset.card || !el.error) return;
@@ -2463,9 +2462,34 @@ document.addEventListener('error', (e) => {
   const holder = el.closest('.media-wrap, .audio-card') || el;
   holder.outerHTML = fileCard(f, !!el.dataset.e2e, `can't be played here${ext.length <= 4 ? ' (' + ext + ')' : ''}; download it to play`);
 }, true);
+// Files dropped anywhere on the window are sent at once, to the thread when dropped on its panel and
+// otherwise to the open channel or chat. Before, a drop only added a small chip above the message box
+// (and missed entirely outside the message area), so it looked like nothing happened.
+function dropTarget(e) {
+  const panel = e.target.closest && e.target.closest('.panel');
+  if (panel && $('textarea[data-draft="thread"]')) return 'thread';
+  return $('textarea[data-draft="main"]') ? 'main' : '';
+}
+function dropHint(cid) {
+  let el = $('#drop-hint');
+  if (!cid && cid !== '') { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'drop-hint'; document.body.appendChild(el); }
+  const where = cid === 'thread' ? 'this thread' : view.kind === 'home' ? 'this chat' : '#' + ((curAcc() && curAcc().space(view.spaceId)?.channels.find((c) => c.id === view.channelId)?.name) || 'this channel');
+  el.innerHTML = cid ? `<div><div class="dh-big">⬆</div>Drop to send to <b>${esc(where)}</b></div>` : `<div><div class="dh-big">🚫</div>Open a text channel or a chat to send files</div>`;
+  el.classList.toggle('no', !cid);
+  clearTimeout(dropHint.t); dropHint.t = setTimeout(() => dropHint(null), 400);
+}
+const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+document.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); const cid = dropTarget(e); e.dataTransfer.dropEffect = cid ? 'copy' : 'none'; dropHint(cid); });
 document.addEventListener('drop', (e) => {
-  const zone = e.target.closest && e.target.closest('.main, .panel'); if (!zone || !e.dataTransfer.files.length) return;
-  e.preventDefault(); addFiles(zone.classList.contains('panel') ? 'thread' : 'main', e.dataTransfer.files);
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dropHint(null);
+  const cid = dropTarget(e);
+  if (!cid) { toast('Open a text channel or a chat to send files', true); return; }
+  if (!e.dataTransfer.files.length) return;
+  addFiles(cid, e.dataTransfer.files);
+  const ta = $(`textarea[data-draft="${cid}"]`);
+  if (ta && !ta.value.trim().startsWith('/')) send(cid);
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) afterNavigate(); });
 window.addEventListener('beforeunload', () => { if (Voice.call) Voice.call.leave(); });

@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.8",
+    "date": null,
+    "groups": [
+      {
+        "title": "Sending files",
+        "items": [
+          "Files dragged onto the window are sent at once. Before, they only waited above the message box until you pressed Enter, and a drop outside the message area did nothing",
+          "While you drag files over the window, it shows where they will go"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.7",
     "date": "2026-12-13",
     "groups": [

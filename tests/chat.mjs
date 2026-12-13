@@ -399,6 +399,13 @@ try {
   await A.eval(`[...document.querySelectorAll('#msgs .msg')].find((m) => m.textContent.includes('files without types')).querySelector('[data-act=view-text]').click(); return 1`);
   ok(await A.until(`const b = document.querySelector('.text-view .codeblock'); return b && b.dataset.lang === 'xml' && b.textContent.includes('printer name')`, 10000), 'View shows the XML file, coloured as XML');
   await A.eval(`closeModal(); return 1`);
+  // dropping a file on the window sends it at once, wherever it lands
+  const drop = (sel) => A.eval(`const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([1,2,3])], 'dropped.mp3', { type: '' }));
+    const el = document.querySelector('${sel}'); const r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 5, clientY: r.top + 5 };
+    el.dispatchEvent(new DragEvent('dragover', o)); const hint = document.querySelector('#drop-hint')?.textContent || ''; el.dispatchEvent(new DragEvent('drop', o)); return hint`);
+  const hint = await drop('.sidebar, .channels, #msgs');
+  ok(/Drop to send to/.test(hint), 'dragging files over the window says where they will go (' + hint + ')');
+  ok(await A.until(`return [...document.querySelectorAll('#msgs .msg')].some((m) => m.textContent.includes('dropped.mp3'))`, 15000), 'a dropped file is sent straight away');
 
   ok(A.errors.length === 0, 'no script errors' + (A.errors.length ? ' — ' + A.errors.join(' | ') : ''));
 } catch (e) {
