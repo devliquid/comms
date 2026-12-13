@@ -33,6 +33,8 @@ pub const ALL: &[(&str, &str, bool)] = &[
     ("kick", "Remove people from the space", false),
     ("ban", "Ban people", false),
     ("timeout", "Give people a time-out (they can read but not write or talk)", false),
+    ("mute_members", "Mute and deafen people in voice channels, for everyone", false),
+    ("move_members", "Move people to another voice channel, or take them out of a call", false),
     ("manage_nicks", "Change other people's nicknames", false),
     ("view_audit", "See the activity log", false),
     ("handle_reports", "See and handle reported messages", false),
@@ -41,7 +43,7 @@ pub const ALL: &[(&str, &str, bool)] = &[
 ];
 
 pub const MEMBER_DEFAULT: &[&str] = &["view", "send", "attach", "react", "connect", "mention_everyone", "soundboard"];
-pub const MODERATOR_DEFAULT: &[&str] = &["pin", "manage_messages", "kick", "ban", "timeout", "manage_nicks", "view_audit", "handle_reports", "stage"];
+pub const MODERATOR_DEFAULT: &[&str] = &["pin", "manage_messages", "kick", "ban", "timeout", "manage_nicks", "view_audit", "handle_reports", "stage", "mute_members", "move_members"];
 
 /// What a time-out takes away: the person can still read.
 pub const QUIET_LOSES: &[&str] = &["send", "attach", "react", "connect", "soundboard", "mention_everyone"];

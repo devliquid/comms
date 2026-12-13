@@ -425,7 +425,7 @@ function renderSide() {
             out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${call ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}${c.kind === 'stage' ? ' (Podium: speakers talk, everyone else listens)' : ''}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${count}${acts}</div>`;
             if (call) {
               const users = c.kind === 'stage' ? [...inCall].sort((a, b) => (b.speaker ? 1 : 0) - (a.speaker ? 1 : 0)) : inCall;
-              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu ${c.kind === 'stage' && !u.speaker ? 'listener' : ''}" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}">${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.hand ? '<span title="Hand raised">✋</span>' : ''}${c.kind === 'stage' && u.speaker ? '<span title="On the podium">🎤</span>' : ''}${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted && (c.kind !== 'stage' || u.speaker) ? '🎙̸' : ''}</div>`).join('')}</div>`;
+              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu ${c.kind === 'stage' && !u.speaker ? 'listener' : ''}" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}"${can(sp, 'move_members') ? ' draggable="true" title="Drag onto another voice channel to move them"' : ''}>${u.mod_muted || u.mod_deafened ? `<span class="held" title="${u.mod_deafened ? 'Deafened' : 'Muted'} by a moderator">${u.mod_deafened ? '🔕' : '🔇'}</span>` : ''}${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.hand ? '<span title="Hand raised">✋</span>' : ''}${c.kind === 'stage' && u.speaker ? '<span title="On the podium">🎤</span>' : ''}${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted && (c.kind !== 'stage' || u.speaker) ? '🎙̸' : ''}</div>`).join('')}</div>`;
             }
           }
           if (has && !isClosed) out += `<div class="${c.kind === 'category' ? '' : 'children'}">${draw(c.id, depth + 1)}</div>`;
@@ -441,8 +441,11 @@ function renderSide() {
       if (data && !data.list.length) h += '<div class="dim small" style="padding:10px">No servers yet.</div>';
     } else {
       const pages = acc.wiki.get(sp.id);
+      h += helpList();
       if (!pages) { h += '<div class="dim small" style="padding:10px">Loading…</div>'; loadWiki(acc, sp.id); }
       else {
+        h += `<div class="wiki-head small faint">${esc(sp.name)}</div>`;
+        if (!pages.length) h += '<div class="dim small" style="padding:4px 10px">No pages yet.</div>';
         for (const p of pages) h += `<div class="ch ${view.wikiSlug === p.slug ? 'on' : ''}" data-act="wiki-page" data-slug="${esc(p.slug)}"><span class="ico">📄</span><span class="name">${esc(p.title)}</span></div>`;
  if (wikiAdmin) h += `<div class="ch" data-act="wiki-new" style="margin-top:8px"><span class="ico">＋</span><span class="name">New page</span></div>`;
       }
@@ -793,7 +796,34 @@ async function loadWiki(acc, spaceId) {
   renderSide(); renderMain();
 }
 
+// ---------- "How to use comms": the manual, built into every space's wiki ----------
+const Help = { chapters: null, loading: null, open: localStorage.getItem('comms.helpOpen') === '1' };
+function loadHelp() {
+  if (Help.chapters || Help.loading) return Help.loading;
+  Help.loading = fetch('help.json').then((r) => r.json()).then((c) => { Help.chapters = c; renderSide(); if (view.wikiSlug && view.wikiSlug.startsWith('help:')) renderMain(); }).catch(() => { Help.chapters = []; }).finally(() => { Help.loading = null; });
+  return Help.loading;
+}
+function helpList() {
+  if (!Help.chapters) loadHelp();
+  const list = Help.chapters || [];
+  return `<details class="help-group" ${Help.open || (view.wikiSlug || '').startsWith('help:') ? 'open' : ''}><summary class="ch" data-act="help-toggle"><span class="ico">📘</span><span class="name">How to use comms</span></summary>${
+    list.map((c) => `<div class="ch sub ${view.wikiSlug === 'help:' + c.id ? 'on' : ''}" data-act="wiki-page" data-slug="help:${esc(c.id)}"><span class="name">${esc(c.title)}</span></div>`).join('') || '<div class="dim small" style="padding:4px 10px">Loading…</div>'}</details>`;
+}
+function toggleHelp(el) { const d = el.closest('.help-group'); Help.open = !d.open; localStorage.setItem('comms.helpOpen', Help.open ? '1' : '0'); d.open = Help.open; }
+function renderHelp(main, id) {
+  const list = Help.chapters;
+  if (!list) { main.innerHTML = '<div class="empty">Loading…</div>'; loadHelp(); return; }
+  const i = list.findIndex((c) => c.id === id); const c = list[i];
+  if (!c) { main.innerHTML = '<div class="empty">That help page isn\'t there any more.</div>'; return; }
+  const nav = (j, label) => list[j] ? `<button class="ghost" data-act="wiki-page" data-slug="help:${esc(list[j].id)}">${label.replace('%', esc(list[j].title))}</button>` : '<span></span>';
+  main.innerHTML = `<div class="main-head"><span class="title">📘 ${esc(c.title)}</span><span class="grow"></span><span class="small faint">How to use comms · ${i + 1} of ${list.length}</span></div>
+    <div class="wiki"><div class="page help-page"><div class="meta">Built into comms: the same in every space, and it updates with comms.</div><div class="body">${c.html}</div>
+    <div class="help-nav">${nav(i - 1, '← %')}${nav(i + 1, '% →')}</div></div></div>`;
+  main.querySelector('.wiki').scrollTop = 0;
+}
+
 function renderWiki(main, acc, sp) {
+  if (!view.wikiEdit && view.wikiSlug && view.wikiSlug.startsWith('help:')) { $('#right').innerHTML = ''; renderHelp(main, view.wikiSlug.slice(5)); return; }
   const pages = acc.wiki.get(sp.id);
   $('#right').innerHTML = '';
   if (!pages) { main.innerHTML = '<div class="empty">Loading…</div>'; return; }
@@ -805,7 +835,7 @@ function renderWiki(main, acc, sp) {
     return;
   }
   const p = pages.find((x) => x.slug === view.wikiSlug) || pages[0];
-  if (!p) { main.innerHTML = `<div class="empty"><h2>No wiki pages yet</h2><p>The wiki keeps rules, guides and FAQs where they will not get buried in chat.</p>${admin ? '<button class="primary" data-act="wiki-new">Write the first page</button>' : ''}</div>`; return; }
+  if (!p) { main.innerHTML = `<div class="empty"><h2>No wiki pages yet</h2><p>The wiki keeps rules, guides and FAQs where they will not get buried in chat.</p><p class="small dim">To learn comms itself, open <b>📘 How to use comms</b> on the left.</p>${admin ? '<button class="primary" data-act="wiki-new">Write the first page</button>' : ''}</div>`; return; }
   view.wikiSlug = p.slug;
   main.innerHTML = `<div class="main-head"><span class="title">📄 ${esc(p.title)}</span><span class="grow"></span>${admin ? '<button class="ghost" data-act="wiki-edit">Edit</button><button class="ghost" data-act="wiki-del">Delete</button>' : ''}</div>
     <div class="wiki"><div class="page"><div class="meta">Last changed ${new Date(p.updated).toLocaleString()}${p.updated_by ? ' by ' + esc(p.updated_by) : ''}</div><div class="body">${md(p.body, { wiki: true })}</div></div></div>`;
@@ -1921,10 +1951,12 @@ function menu(x, y, items) {
   closeMenu();
   const m = document.createElement('div'); m.className = 'menu'; m.id = 'menu';
   for (const it of items) {
+    if (it.sep) { if (m.lastChild && m.lastChild.tagName !== 'HR') m.appendChild(document.createElement('hr')); continue; }
     if (it.html) { const d = document.createElement('div'); d.innerHTML = it.html; m.appendChild(d); if (it.bind) it.bind(d); continue; }
     const b = document.createElement('button'); b.textContent = it.label; if (it.danger) b.style.color = 'var(--danger)';
     b.onclick = () => { closeMenu(); it.fn(); }; m.appendChild(b);
   }
+  if (m.lastChild && m.lastChild.tagName === 'HR') m.lastChild.remove();
   document.body.appendChild(m);
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; m.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
@@ -1934,19 +1966,21 @@ function menu(x, y, items) {
 function closeMenu() { const m = $('#menu'); if (m) m.remove(); }
 
 // Volume (to 400%), stream volume, noise filter and output device for one person in the call.
-async function userMenu(x, y, peerKey) {
-  const c = Voice.call; if (!c) return;
-  const p = c.peers.get(peerKey); if (!p) return;
+async function userMenu(x, y, peerKey) { const items = await callUserItems(peerKey); if (items.length) menu(x, y, items); }
+// The sliders and switches for one person in my call (empty when they aren't in it).
+async function callUserItems(peerKey, title = true) {
+  const c = Voice.call; if (!c) return [];
+  const p = c.peers.get(peerKey); if (!p) return [];
   const k = c.userKey(p); const u = AudioPrefs.user(k);
   let outs = [];
   try { outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput'); } catch (e) {}
-  menu(x, y, [
-    { html: `<div class="sl"><div style="font-weight:600">${esc(p.info.display || p.info.name || 'Someone')}</div></div>` },
+  return [
+    ...(title ? [{ html: `<div class="sl"><div style="font-weight:600">${esc(p.info.display || p.info.name || 'Someone')}</div></div>` }] : []),
     { html: `<div class="sl"><label>Voice volume <b id="vv">${Math.round(u.volume * 100)}%</b></label><input type="range" min="0" max="400" step="5" value="${Math.round(u.volume * 100)}" id="vol" style="width:100%"></div>`, bind: (d) => $('#vol', d).oninput = (e) => { AudioPrefs.setUser(k, { volume: e.target.value / 100 }); $('#vv', d).textContent = e.target.value + '%'; c.applyUser(p); } },
     { html: `<div class="sl"><label>Stream volume <b id="sv">${Math.round(u.streamVolume * 100)}%</b></label><input type="range" min="0" max="400" step="5" value="${Math.round(u.streamVolume * 100)}" id="svol" style="width:100%"></div>`, bind: (d) => $('#svol', d).oninput = (e) => { AudioPrefs.setUser(k, { streamVolume: e.target.value / 100 }); $('#sv', d).textContent = e.target.value + '%'; c.applyUser(p); } },
     { html: `<div class="sl"><label class="check"><input type="checkbox" id="nf" ${u.filter ? 'checked' : ''}> Filter noise from this person</label><label class="check"><input type="checkbox" id="um" ${u.muted ? 'checked' : ''}> Mute for me</label></div>`, bind: (d) => { $('#nf', d).onchange = (e) => { AudioPrefs.setUser(k, { filter: e.target.checked }); c.refilter(p); }; $('#um', d).onchange = (e) => { AudioPrefs.setUser(k, { muted: e.target.checked }); c.applyUser(p); }; } },
     { html: `<div class="sl"><label>Play this person on</label><select id="uo"><option value="">Same as everyone</option>${outs.map((o) => `<option value="${esc(o.deviceId)}" ${o.deviceId === u.output ? 'selected' : ''}>${esc(o.label || 'Output ' + o.deviceId.slice(0, 6))}</option>`).join('')}</select></div>`, bind: (d) => $('#uo', d).onchange = (e) => { AudioPrefs.setUser(k, { output: e.target.value }); c.applyUser(p); } },
-  ]);
+  ];
 }
 
 async function shareDialog() {
@@ -2087,25 +2121,80 @@ function inviteDialog(acc, sp) {
   m.querySelector('[data-x=new]').onclick = async () => { const v = await acc.api('POST', `/api/spaces/${sp.id}/invite`); sp.invite = v.invite; $('#inv').textContent = v.invite; };
 }
 
-function memberMenu(x, y, uid) {
-  const acc = curAcc(); const sp = acc.space(view.spaceId); const m = sp && sp.members.find((u) => u.id === uid); if (!m) return;
-  const items = [];
-  if (uid !== acc.state.user.id) items.push({ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } });
+// Where someone is in this space's voice channels: { room, ch, entry } or null.
+function voiceSpot(acc, sp, uid) {
+  for (const c of sp.channels) {
+    if (c.kind !== 'voice' && c.kind !== 'stage') continue;
+    const entry = (acc.state.voice['ch:' + c.id] || []).find((u) => u.user_id === uid);
+    if (entry) return { room: 'ch:' + c.id, ch: c, entry };
+  }
+  return null;
+}
+// May I mute, deafen or move this person? (moderators over people below them; the owner over everyone)
+function mayModerate(sp, m, perm) { return can(sp, perm) && (rank(sp.role) >= 3 || rank(m.role) < rank(sp.role) || m.id === undefined); }
+async function voiceAction(acc, sp, m, body, done) {
+  try { await acc.api('POST', `/api/spaces/${sp.id}/members/${m.id}/voice`, body); if (done) toast(done); } catch (e) { toast(e.message, true); }
+}
+function moveMenu(x, y, acc, sp, m) {
+  const spot = voiceSpot(acc, sp, m.id);
+  const chans = sp.channels.filter((c) => (c.kind === 'voice' || c.kind === 'stage') && (!spot || c.id !== spot.ch.id));
+  if (!chans.length) { toast('There is no other voice channel to move them to', true); return; }
+  menu(x, y, [{ html: `<div class="sl"><b>Move ${esc(m.display)} to</b></div>` }, ...chans.map((c) => ({ label: (c.kind === 'stage' ? '🎤 ' : '🔊 ') + c.name, fn: () => voiceAction(acc, sp, m, { move_to: c.id }, `Moved ${m.display} to ${c.name}`) }))]);
+}
+
+// Everything you can do with one person: right-click them in the member list, a voice channel or a message.
+async function memberMenu(x, y, uid, peerKey) {
+  const acc = curAcc(); const sp = acc.space(view.spaceId); const m = sp && sp.members.find((u) => u.id === uid);
+  if (!m) { if (peerKey) userMenu(x, y, peerKey); return; }
+  const me = acc.state.user.id, self = uid === me;
+  const items = [{ html: `<div class="sl"><div style="font-weight:600">${esc(m.display)}</div><div class="small faint">${esc(m.name)}@${esc(acc.host)}</div></div>` }];
+  // in my call: their volume, noise filter and "mute for me"
+  const key = peerKey || (Voice.call && Voice.call.acc === acc ? [...Voice.call.peers.keys()].find((k) => k.startsWith(uid + ':')) : null);
+  if (key && !self) { const vol = await callUserItems(key, false); if (vol.length) items.push({ sep: true }, ...vol); }
+  items.push({ sep: true });
+  if (!self) items.push({ label: '✉ Message privately', fn: async () => { try { const c = await acc.api('POST', '/api/convs', { members: [m.name] }); if (!acc.conv(c.id)) acc.state.convs.push(c); showMain(true); go({ kind: 'home', convId: c.id }); } catch (e) { toast(e.message, true); } } });
   items.push({ label: '@ Mention', fn: () => insertText('main', '@' + m.name + ' ') });
   socialMemberItems(acc, sp, m, items);
-  const mine = rank(sp.role), theirs = rank(m.role);
+  // Profile goes first under the name (socialMemberItems puts it at the very top)
+  if (/Profile/.test(items[0].label || '')) { const [pf] = items.splice(0, 1); items.splice(items.findIndex((i) => /Message privately|Mention/.test(i.label || '')), 0, pf); }
   if (can(sp, 'manage_roles') && (sp.roles || []).some((r) => !r.base)) items.push({ label: '🛡 Roles…', fn: () => memberRolesDialog(acc, sp, m) });
-  if (uid !== acc.state.user.id && theirs < mine) {
-    const roles = [['admin', 'Make admin'], ['moderator', 'Make moderator'], ['member', 'Make member']].filter(([r]) => rank(r) < mine && r !== m.role);
-    if (mine >= 2) for (const [r, label] of roles) items.push({ label, fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: r }).catch((e) => toast(e.message, true)) });
+  // voice: mute, deafen, move, disconnect (for everyone in the call)
+  const spot = voiceSpot(acc, sp, uid), voice = [];
+  if (spot && !self && mayModerate(sp, m, 'mute_members')) {
+    const e = spot.entry;
+    voice.push({ label: e.mod_muted ? '🎙 Unmute for everyone' : '🔇 Mute for everyone', fn: () => voiceAction(acc, sp, m, { mute: !e.mod_muted }, e.mod_muted ? `${m.display} can talk again` : `${m.display} is muted for everyone`) });
+    voice.push({ label: e.mod_deafened ? '🎧 Undeafen' : '🔕 Deafen (they hear nobody)', fn: () => voiceAction(acc, sp, m, { deafen: !e.mod_deafened }, e.mod_deafened ? `${m.display} can hear again` : `${m.display} is deafened`) });
   }
-  if (uid !== acc.state.user.id && (theirs < mine || mine < 2 && theirs === 0)) {
-    if (can(sp, 'kick') || can(sp, 'ban')) {
-      if (can(sp, 'kick')) items.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}? They can come back with an invite code.`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
-      if (can(sp, 'ban')) items.push({ label: 'Ban from space', danger: true, fn: async () => { const v = await ask(`Ban ${m.display}?`, [{ id: 'r', label: 'Reason (optional, only moderators see it)', value: '' }], 'Ban', `<p class="small dim">They leave ${esc(sp.name)} and can't come back with an invite code until someone unbans them.</p>`); if (v) acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: uid, reason: v.r }).then(() => toast(m.display + ' is banned')).catch((e) => toast(e.message, true)); } });
-    }
+  if (spot && (self || mayModerate(sp, m, 'move_members')) && can(sp, 'move_members')) {
+    voice.push({ label: '➜ Move to another voice channel…', fn: () => moveMenu(x, y, acc, sp, m) });
+    if (!self) voice.push({ label: '⏏ Disconnect from voice', fn: () => voiceAction(acc, sp, m, { disconnect: true }, `${m.display} left the call`) });
   }
+  if (voice.length) items.push({ sep: true }, ...voice);
+  const mine = rank(sp.role), theirs = rank(m.role), staff = [];
+  if (!self && theirs < mine && mine >= 2) {
+    for (const [r, label] of [['admin', 'Make admin'], ['moderator', 'Make moderator'], ['member', 'Make member']].filter(([r]) => rank(r) < mine && r !== m.role)) staff.push({ label, fn: () => acc.api('PATCH', `/api/spaces/${sp.id}/members/${uid}`, { role: r }).catch((e) => toast(e.message, true)) });
+  }
+  if (!self && (theirs < mine || mine < 2 && theirs === 0)) {
+    if (can(sp, 'kick')) staff.push({ label: 'Remove from space', danger: true, fn: () => { if (confirm(`Remove ${m.display}? They can come back with an invite code.`)) acc.api('DELETE', `/api/spaces/${sp.id}/members/${uid}`).catch((e) => toast(e.message, true)); } });
+    if (can(sp, 'ban')) staff.push(BAN_ITEM(acc, sp, m));
+  }
+  // move the time-out next to the other moderator items
+  const to = items.findIndex((i) => /Time-out/.test(i.label || ''));
+  if (to >= 0) staff.unshift(items.splice(to, 1)[0]);
+  if (staff.length) items.push({ sep: true }, ...staff);
+  items.push({ sep: true },
+    { label: '📋 Copy user ID', fn: () => copyText(m.name + '@' + acc.host, 'User ID copied: ' + m.name + '@' + acc.host + ' (paste it in Add friend)') },
+    { label: '📋 Copy name', fn: () => copyText(m.display, 'Name copied') });
   menu(x, y, items);
+}
+function BAN_ITEM(acc, sp, m) {
+  return { label: 'Ban from space', danger: true, fn: async () => { const v = await ask(`Ban ${m.display}?`, [{ id: 'r', label: 'Reason (optional, only moderators see it)', value: '' }], 'Ban', `<p class="small dim">They leave ${esc(sp.name)} and can't come back with an invite code until someone unbans them.</p>`); if (v) acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: m.id, reason: v.r }).then(() => toast(m.display + ' is banned')).catch((e) => toast(e.message, true)); } };
+}
+function copyText(text, done) {
+  const ok = () => toast(done || 'Copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, () => fallback());
+  else fallback();
+  function fallback() { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Could not copy', true); } t.remove(); }
 }
 
 async function bansDialog(acc, sp) {
@@ -2493,6 +2582,7 @@ document.addEventListener('click', async (e) => {
     case 'edit-ch': { e.stopPropagation(); const sp = acc.space(view.spaceId); channelDialog(acc, sp, sp.channels.find((c) => c.id === +id)); break; }
     case 'tab': go({ tab: el.dataset.tab, wikiEdit: false, stage: false }); break;
     case 'space-menu': { const r = el.getBoundingClientRect(); spaceMenu(r.left, r.bottom + 4); break; }
+    case 'help-toggle': e.preventDefault(); toggleHelp(el); break;
     case 'wiki-page': showMain(true); go({ wikiSlug: el.dataset.slug, wikiEdit: false }); break;
     case 'wiki-new': showMain(true); view.wikiSlug = null; go({ wikiEdit: true }); break;
     case 'wiki-edit': go({ wikiEdit: true }); break;
@@ -2588,7 +2678,9 @@ document.addEventListener('click', async (e) => {
     case 'user-menu': {
       e.stopPropagation();
       const peer = el.dataset.peer || (el.dataset.uid + ':' + el.dataset.conn);
-      if (Voice.call && Voice.call.peers.has(peer)) userMenu(e.clientX, e.clientY, peer);
+      const inCall = Voice.call && Voice.call.peers.has(peer);
+      if (view.spaceId && el.dataset.uid) memberMenu(e.clientX, e.clientY, +el.dataset.uid, inCall ? peer : null);
+      else if (inCall) userMenu(e.clientX, e.clientY, peer);
       break;
     }
     case 'reauth': adding = true; authMode = 'in'; authHost = acc.url; authName = acc.name; render(); break;
@@ -2610,6 +2702,8 @@ document.addEventListener('contextmenu', (e) => {
   // right-click a space on the left bar: the same menu as ▾ (Invite people…, Mute, …)
   const tile = e.target.closest('.rail .tile[data-act=space]');
   if (tile) { e.preventDefault(); const a = accounts[+tile.dataset.acc]; const sp = a && a.space(+tile.dataset.id); if (sp) spaceMenu(e.clientX, e.clientY, a, sp); return; }
+  const who = e.target.closest('.vu[data-uid], .member[data-uid], [data-act=profile][data-uid]');
+  if (who && view.spaceId) { e.preventDefault(); const k = who.dataset.conn ? who.dataset.uid + ':' + who.dataset.conn : null; memberMenu(e.clientX, e.clientY, +who.dataset.uid, k && Voice.call && Voice.call.peers.has(k) ? k : null); return; }
   const vu = e.target.closest('.vu[data-uid]');
   if (vu && Voice.call) { e.preventDefault(); const k = vu.dataset.uid + ':' + vu.dataset.conn; if (Voice.call.peers.has(k)) userMenu(e.clientX, e.clientY, k); }
 });
@@ -2707,3 +2801,27 @@ window.commsBack = () => {
   render(); afterNavigate();
   if (Local.app) setTimeout(async () => { try { const r = await (await fetch('/local/update')).json(); if (r.newer) toast('comms ' + r.latest + ' is available.', false, [['Update', () => settingsDialog('update')]]); } catch (e) {} }, 4000);
 })();
+
+// ---------- drag someone in a voice channel onto another voice channel (moderators) ----------
+document.addEventListener('dragstart', (e) => {
+  const vu = e.target.closest && e.target.closest('.vu[draggable=true]'); if (!vu) return;
+  e.dataTransfer.setData('application/x-comms-person', vu.dataset.uid); e.dataTransfer.effectAllowed = 'move';
+  document.body.classList.add('dragging-person');
+});
+document.addEventListener('dragend', () => { document.body.classList.remove('dragging-person'); document.querySelectorAll('.ch.drop-here').forEach((x) => x.classList.remove('drop-here')); });
+document.addEventListener('dragover', (e) => {
+  if (!e.dataTransfer.types.includes('application/x-comms-person')) return;
+  const ch = e.target.closest('.ch[data-act=voice]');
+  document.querySelectorAll('.ch.drop-here').forEach((x) => x !== ch && x.classList.remove('drop-here'));
+  if (ch) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; ch.classList.add('drop-here'); }
+});
+document.addEventListener('drop', (e) => {
+  const uid = +e.dataTransfer.getData('application/x-comms-person'); if (!uid) return;
+  const ch = e.target.closest('.ch[data-act=voice]'); if (!ch) return;
+  e.preventDefault(); ch.classList.remove('drop-here');
+  const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
+  const m = sp.members.find((u) => u.id === uid) || { id: uid, display: 'them' };
+  const to = sp.channels.find((c) => c.id === +ch.dataset.id); const spot = voiceSpot(acc, sp, uid);
+  if (!to || (spot && spot.ch.id === to.id)) return;
+  voiceAction(acc, sp, m, { move_to: to.id }, `Moved ${m.display} to ${to.name}`);
+});

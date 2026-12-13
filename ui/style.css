@@ -761,3 +761,25 @@ pre.text-file { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-si
 /* push to talk: the key types while the cursor is in the message box */
 .ptt-hint { background: var(--bg1); border: 1px solid var(--line); border-left: 3px solid var(--warn, #ffb300); border-radius: 8px; padding: 5px 10px; margin: 0 0 6px; color: var(--dim); }
 .ptt-hint b { color: var(--fg, inherit); }
+
+/* person menu, moving people between voice channels */
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.vu .held { font-size: 11px; margin-right: 2px; }
+.vu[draggable=true] { cursor: grab; }
+.ch.drop-here { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--bg3); }
+
+/* "How to use comms" in the wiki */
+.help-group > summary { list-style: none; cursor: pointer; }
+.help-group > summary::-webkit-details-marker { display: none; }
+.help-group > summary::after { content: '▸'; margin-left: auto; opacity: .6; }
+.help-group[open] > summary::after { content: '▾'; }
+.help-group .ch.sub { padding-left: 30px; }
+.wiki-head { padding: 12px 10px 4px; text-transform: uppercase; letter-spacing: .04em; }
+.help-page figure { margin: 14px 0; }
+.help-page figure img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+.help-page figure.half img { max-width: min(100%, 460px); }
+.help-page figcaption { font-size: 12px; opacity: .7; margin-top: 4px; }
+.help-page .tip, .help-page .note { background: var(--bg3); border-radius: 8px; padding: 8px 12px; }
+.help-page code { background: var(--bg3); padding: 1px 4px; border-radius: 4px; }
+.help-page table { border-collapse: collapse; } .help-page td, .help-page th { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.help-nav { display: flex; justify-content: space-between; gap: 10px; margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px; }

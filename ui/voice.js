@@ -130,12 +130,16 @@ class Call {
     if (this.gate && AudioPrefs.get().mode === 'ptt') this.gate.gain.setTargetAtTime(down ? 1 : 0, this.ctx.currentTime, 0.005);
     this.onChange();
   }
-  setMute(m) { if (!m && !this.maySpeak()) return; this.muted = m; if (this.micOut) this.micOut.enabled = !m; this.sendState(); this.onChange(); }
+  // A moderator's mute or deafen (for everyone) holds until they lift it.
+  me() { return (this.users || []).find((u) => u.user_id + ':' + u.conn === this.myKey); }
+  get held() { const me = this.me(); return { muted: !!(me && me.mod_muted), deafened: !!(me && me.mod_deafened) }; }
+  setMute(m) { if (!m && (!this.maySpeak() || this.held.muted || this.held.deafened)) return; this.muted = m; if (this.micOut) this.micOut.enabled = !m; this.sendState(); this.onChange(); }
   // On a Podium only speakers talk; everywhere else everyone does.
   get podium() { return /^ch:/.test(this.room) && !!this.acc.state.spaces.some((s) => s.channels.some((c) => 'ch:' + c.id === this.room && c.kind === 'stage')); }
   maySpeak() { if (!this.podium) return true; const me = (this.users || []).find((u) => u.user_id + ':' + u.conn === this.myKey); return !!(me && me.speaker); }
   speaks(p) { return !this.podium || !p.info || p.info.speaker !== false; }
   setDeafen(d) {
+    if (!d && this.held.deafened) return;
     this.deafened = d;
     if (d) this.setMute(true);
     for (const peer of this.peers.values()) this.applyUser(peer);
@@ -431,7 +435,13 @@ class Call {
     if (relay && !this.relayMode) { this.users = users; this.useRelay(); }
     else if (relay === false && this.relayMode) { this.users = users; this.useMesh(); }
     const before = this.users ? new Set(this.users.map((u) => u.user_id + ':' + u.conn)) : null;
+    const was = this.held;
     this.users = users;
+    const now = this.held;
+    // a moderator muted or deafened me: follow it; when they lift it, I'm back as I was
+    if (now.deafened && !this.deafened) { this._beforeHeld = this._beforeHeld || { muted: this.muted, deafened: false }; this.setDeafen(true); }
+    else if (now.muted && !this.muted) { this._beforeHeld = this._beforeHeld || { muted: false, deafened: this.deafened }; this.setMute(true); }
+    if ((was.muted || was.deafened) && !now.muted && !now.deafened && this._beforeHeld) { const b = this._beforeHeld; this._beforeHeld = null; this.setDeafen(b.deafened); if (!b.deafened) this.setMute(b.muted); }
     const here = new Set(users.map((u) => u.user_id + ':' + u.conn));
     if (before && this.onPeople) {
       const me = this.acc.state.user.id + ':' + this.acc.conn;

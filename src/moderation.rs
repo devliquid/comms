@@ -478,3 +478,124 @@ pub async fn close_report(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
 }
+
+// ---------- moderating people in voice channels ----------
+
+#[derive(Deserialize)]
+pub struct VoiceAction {
+    /// mute or unmute them for everyone
+    mute: Option<bool>,
+    /// deafen or undeafen them (they hear nobody, and can't talk either)
+    deafen: Option<bool>,
+    /// a voice channel of this space to move them to
+    move_to: Option<i64>,
+    /// take them out of the call
+    #[serde(default)]
+    disconnect: bool,
+}
+
+/// Mutes, deafens, moves or disconnects someone in this space's voice channels (moderators).
+pub async fn voice_action(State(s): S, h: HeaderMap, Path((space, uid)): Path<(i64, i64)>, Json(r): Json<VoiceAction>) -> R {
+    let u = s.auth(&h)?;
+    if r.mute.is_some() || r.deafen.is_some() {
+        need(&s, space, u.id, "mute_members")?;
+    }
+    if r.move_to.is_some() || r.disconnect {
+        need(&s, space, u.id, "move_members")?;
+    }
+    let (display, target_room) = {
+        let c = s.db.lock().unwrap();
+        let theirs = db::role(&c, space, uid).ok_or_else(not_found)?;
+        let mine = db::role(&c, space, u.id).ok_or_else(not_found)?;
+        if uid != u.id && db::rank(&theirs) >= db::rank(&mine) && db::rank(&mine) < 3 {
+            return Err(forbidden());
+        }
+        let display: String = c.query_row("SELECT display FROM users WHERE id=?1", [uid], |r| r.get(0)).map_err(dberr)?;
+        let target = match r.move_to {
+            Some(ch) => match db::channel_space(&c, ch) {
+                Some((sp, kind)) if sp == space && (kind == "voice" || kind == "stage") => Some(format!("ch:{ch}")),
+                _ => return Err(bad("that isn't a voice channel of this space")),
+            },
+            None => None,
+        };
+        (display, target)
+    };
+    // the space's voice rooms they are in now
+    let rooms: Vec<String> = {
+        let c = s.db.lock().unwrap();
+        let ids: Vec<i64> = c.prepare("SELECT id FROM channels WHERE space_id=?1").and_then(|mut st| st.query_map([space], |r| r.get(0)).map(|r| r.flatten().collect())).unwrap_or_default();
+        drop(c);
+        let voice = s.voice.lock().unwrap();
+        ids.iter().map(|id| format!("ch:{id}")).filter(|room| voice.get(room).is_some_and(|l| l.iter().any(|v| v.user_id == uid))).collect()
+    };
+    if r.mute.is_some() || r.deafen.is_some() {
+        let held = {
+            let mut held = s.voice_held.lock().unwrap();
+            let e = held.entry((space, uid)).or_insert((false, false));
+            if let Some(m) = r.mute {
+                e.0 = m;
+            }
+            if let Some(d) = r.deafen {
+                e.1 = d;
+            }
+            let v = *e;
+            if v == (false, false) {
+                held.remove(&(space, uid));
+            }
+            v
+        };
+        {
+            let mut voice = s.voice.lock().unwrap();
+            for room in &rooms {
+                for v in voice.get_mut(room).into_iter().flatten().filter(|v| v.user_id == uid) {
+                    v.mod_muted = held.0;
+                    v.mod_deafened = held.1;
+                    if held.0 {
+                        v.muted = true;
+                    }
+                    if held.1 {
+                        v.deafened = true;
+                    }
+                }
+            }
+        }
+        s.push(&[uid], &json!({"t": "voice_held", "space": space, "muted": held.0, "deafened": held.1, "by": u.display}));
+        for room in &rooms {
+            s.broadcast_room(room);
+        }
+        let what = match (r.mute, r.deafen) {
+            (Some(true), _) => "voice_mute",
+            (Some(false), _) => "voice_unmute",
+            (_, Some(true)) => "voice_deafen",
+            _ => "voice_undeafen",
+        };
+        log(&s, space, u.id, what, Some(uid), "");
+    }
+    if let Some(to) = &target_room {
+        if rooms.is_empty() {
+            return Err(bad(&format!("{display} isn't in a voice channel")));
+        }
+        if !s.may_join_room(to, uid) {
+            return Err(bad(&format!("{display} can't join that channel")));
+        }
+        // their app leaves and joins the new channel by itself
+        let label = {
+            let c = s.db.lock().unwrap();
+            let ch: i64 = to[3..].parse().unwrap_or(0);
+            let (sp, name): (String, String) = c
+                .query_row("SELECT s.name, c.name FROM channels c JOIN spaces s ON s.id=c.space_id WHERE c.id=?1", [ch], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap_or_default();
+            format!("{sp} / {name}")
+        };
+        s.push(&[uid], &json!({"t": "voice_move", "room": to, "label": label, "by": u.display}));
+        log(&s, space, u.id, "voice_move", Some(uid), &label);
+    } else if r.disconnect {
+        if rooms.is_empty() {
+            return Err(bad(&format!("{display} isn't in a voice channel")));
+        }
+        s.push(&[uid], &json!({"t": "voice_kicked", "rooms": rooms, "by": u.display, "why": "disconnect"}));
+        s.drop_from_rooms(uid, &rooms);
+        log(&s, space, u.id, "voice_disconnect", Some(uid), "");
+    }
+    Ok(Json(json!({"ok": true})))
+}

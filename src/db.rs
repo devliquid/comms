@@ -152,6 +152,16 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
         }
         c.execute_batch("PRAGMA user_version=2;")?;
     }
+    // ...and of spaces made before 0.1.16 the voice moderation ones (mute, deafen and move people).
+    if version < 3 {
+        for p in ["mute_members", "move_members"] {
+            c.execute(
+                "UPDATE roles SET perms = json_insert(perms, '$[#]', ?1) WHERE base='moderator' AND NOT EXISTS (SELECT 1 FROM json_each(roles.perms) WHERE value=?1)",
+                params![p],
+            )?;
+        }
+        c.execute_batch("PRAGMA user_version=3;")?;
+    }
     Ok(c)
 }
 

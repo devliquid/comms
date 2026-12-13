@@ -360,7 +360,14 @@ function socialEvent(acc, ev) {
       return true;
     case 'report': return true; // the space_changed that follows brings the new count
     case 'voice_kicked':
-      if (Voice.call && Voice.call.acc === acc && ev.rooms.includes(Voice.call.room)) { leaveCall(); toast('You were given a time-out, so you left the call', true); }
+      if (Voice.call && Voice.call.acc === acc && ev.rooms.includes(Voice.call.room)) { leaveCall(); toast(ev.why === 'disconnect' ? `${ev.by || 'A moderator'} took you out of the call` : 'You were given a time-out, so you left the call', true); }
+      return true;
+    // a moderator moved me to another voice channel: my app goes there
+    case 'voice_move':
+      if (Voice.call && Voice.call.acc === acc && Voice.call.room !== ev.room) { joinCall(acc, ev.room, ev.label); toast(`${ev.by || 'A moderator'} moved you to ${ev.label}`); }
+      return true;
+    case 'voice_held':
+      toast(ev.deafened ? `${ev.by} deafened you: you hear nobody until they undo it` : ev.muted ? `${ev.by} muted you for everyone` : `${ev.by} let you talk again`, ev.muted || ev.deafened);
       return true;
   }
   return false;

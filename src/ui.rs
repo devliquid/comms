@@ -5,6 +5,8 @@ use axum::response::IntoResponse;
 
 const INDEX: &str = include_str!("../ui/index.html");
 const APP_JS: &str = include_str!("../ui/app.js");
+/// "How to use comms" in every space's wiki: the manual's chapters (made by scripts/build-help.py).
+const HELP_JSON: &str = include_str!("../ui/help.json");
 const CRYPTO_JS: &str = include_str!("../ui/crypto.js");
 const VOICE_JS: &str = include_str!("../ui/voice.js");
 const KEEP_JS: &str = include_str!("../ui/keep.js");
@@ -56,6 +58,9 @@ pub async fn license_txt() -> impl IntoResponse {
 }
 pub async fn notices_txt() -> impl IntoResponse {
     page("text/plain; charset=utf-8", NOTICES)
+}
+pub async fn help_json() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "max-age=3600")], HELP_JSON)
 }
 pub async fn changes_json() -> impl IntoResponse {
     page("application/json; charset=utf-8", CHANGES)

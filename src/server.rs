@@ -59,11 +59,14 @@ pub(crate) struct VoiceUser {
     name: String,
     display: String,
     pub(crate) muted: bool,
-    deafened: bool,
+    pub(crate) deafened: bool,
     sharing: bool,
     /// On a Podium: whether this person speaks (everyone does in other calls) and has a hand up.
     pub(crate) speaker: bool,
     pub(crate) hand: bool,
+    /// Muted or deafened by a moderator, for everyone: they can't undo it themselves.
+    pub(crate) mod_muted: bool,
+    pub(crate) mod_deafened: bool,
 }
 
 pub(crate) struct AppState {
@@ -91,6 +94,9 @@ pub(crate) struct AppState {
     /// couldn't be reached.
     pub(crate) relay: Option<crate::relay::Relay>,
     pub(crate) relay_rooms: Mutex<std::collections::HashSet<String>>,
+    /// People a moderator muted or deafened in a space's voice channels: (space, user) → (muted, deafened).
+    /// It stays while the host runs, also when they leave and come back.
+    pub(crate) voice_held: Mutex<HashMap<(i64, i64), (bool, bool)>>,
     pub(crate) relay_rest: Mutex<i64>,
 }
 
@@ -174,7 +180,7 @@ impl AppState {
         }
         vec![]
     }
-    fn may_join_room(&self, room: &str, user: i64) -> bool {
+    pub(crate) fn may_join_room(&self, room: &str, user: i64) -> bool {
         let c = self.db.lock().unwrap();
         if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
             return match db::channel_space(&c, ch) {
@@ -244,6 +250,12 @@ impl AppState {
         for room in left {
             self.broadcast_room(&room);
         }
+    }
+    /// Whether a moderator muted or deafened this person in the space this room belongs to.
+    pub(crate) fn held(&self, room: &str, user: i64) -> (bool, bool) {
+        let Some(ch) = room.strip_prefix("ch:").and_then(|x| x.parse::<i64>().ok()) else { return (false, false) };
+        let Some((space, _)) = db::channel_space(&self.db.lock().unwrap(), ch) else { return (false, false) };
+        self.voice_held.lock().unwrap().get(&(space, user)).copied().unwrap_or((false, false))
     }
     pub(crate) fn broadcast_room(&self, room: &str) {
         let users = self.voice.lock().unwrap().get(room).cloned().unwrap_or_default();
@@ -336,6 +348,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
             }
         }),
         relay_rooms: Mutex::new(std::collections::HashSet::new()),
+        voice_held: Mutex::new(HashMap::new()),
         relay_rest: Mutex::new(0),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
         cfg,
@@ -357,6 +370,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
+        .route("/help.json", get(crate::ui::help_json))
         .route("/license.txt", get(crate::ui::license_txt))
         .route("/notices.txt", get(crate::ui::notices_txt))
         .route("/style.css", get(crate::ui::style_css))
@@ -441,6 +455,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/friends", get(crate::social::list_friends).post(crate::social::add_friend))
         .route("/api/friends/{id}", delete(crate::social::remove_friend))
         .route("/api/people/online", get(crate::social::online_people))
+        .route("/api/spaces/{id}/members/{uid}/voice", post(crate::moderation::voice_action))
         .route("/api/spaces/{id}/add-person", post(crate::social::add_to_space))
         .route("/api/space-invites", get(crate::social::list_space_invites))
         .route("/api/space-invites/{id}", delete(crate::social::decline_space_invite))
@@ -779,7 +794,7 @@ async fn create_space(State(s): S, h: HeaderMap, Json(r): Json<NameReq>) -> R {
     c.execute("INSERT INTO channels(space_id, parent_id, name, kind, position) VALUES(?1,?2,'Hangout','voice',1)", params![id, cat]).map_err(dberr)?;
     c.execute(
         "INSERT INTO wiki(space_id, slug, title, body, position, updated_by, updated) VALUES(?1,'welcome','Welcome',?2,0,?3,?4)",
-        params![id, format!("# Welcome to {name}\n\nUse the wiki for rules, guides and answers that should not get lost in chat.\n"), u.id, now],
+        params![id, format!("# Welcome to {name}\n\nUse the wiki for rules, guides and answers that should not get lost in chat.\n\nTo learn how comms works, open **How to use comms** at the top of this list.\n"), u.id, now],
     )
     .map_err(dberr)?;
     Ok(Json(db::space_json(&c, id, u.id).unwrap_or_default()))
@@ -2561,17 +2576,20 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 }
             };
             s.leave_voice(user.id, conn);
+            let (held_mute, held_deaf) = s.held(&room, user.id);
             let others: Vec<VoiceUser> = s.voice.lock().unwrap().get(&room).cloned().unwrap_or_default();
             s.voice.lock().unwrap().entry(room.clone()).or_default().push(VoiceUser {
                 user_id: user.id,
                 conn,
                 name: user.name.clone(),
                 display: user.display.clone(),
-                muted: !speaker || v["muted"].as_bool().unwrap_or(false),
-                deafened: v["deafened"].as_bool().unwrap_or(false),
+                muted: !speaker || held_mute || v["muted"].as_bool().unwrap_or(false),
+                deafened: held_deaf || v["deafened"].as_bool().unwrap_or(false),
                 sharing: false,
                 speaker,
                 hand: false,
+                mod_muted: held_mute,
+                mod_deafened: held_deaf,
             });
             // The newcomer calls everyone already there.
             let relayed = s.relay_room(&room, others.len() + 1);
@@ -2818,8 +2836,8 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 for (room, list) in voice.iter_mut() {
                     for u in list.iter_mut().filter(|u| u.user_id == user.id && u.conn == conn) {
                         // a listener on a Podium stays muted
-                        u.muted = !u.speaker || v["muted"].as_bool().unwrap_or(u.muted);
-                        u.deafened = v["deafened"].as_bool().unwrap_or(u.deafened);
+                        u.muted = !u.speaker || u.mod_muted || v["muted"].as_bool().unwrap_or(u.muted);
+                        u.deafened = u.mod_deafened || v["deafened"].as_bool().unwrap_or(u.deafened);
                         u.sharing = v["sharing"].as_bool().unwrap_or(u.sharing);
                         rooms.push(room.clone());
                     }

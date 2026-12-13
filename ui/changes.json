@@ -1,5 +1,33 @@
 [
   {
+    "version": "0.1.16",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "People",
+        "items": [
+          "Right-click someone (in the member list, a voice channel or on their name above a message) for one menu with everything: their volume, profile, private message, mention, nickname, roles, add friend, block and, for moderators, time-out, roles, remove and ban",
+          "Copy user ID copies their address (like bob@your-host) to paste to someone else, who can put it in Add friend"
+        ]
+      },
+      {
+        "title": "Voice channels",
+        "items": [
+          "Moderators can mute or deafen someone for everyone; they can't undo it themselves, and it stays when they leave and come back",
+          "Moderators can move someone to another voice channel from the menu, or drag them onto it; their comms goes there by itself and tells them who moved them",
+          "Disconnect from voice takes someone out of a call",
+          "New permissions for this: Mute and deafen people, and Move people (moderators have them from the start)"
+        ]
+      },
+      {
+        "title": "Wiki",
+        "items": [
+          "Every space's wiki starts with How to use comms: the whole manual, chapter by chapter with its pictures, built in so it works without the internet; the space's own pages (rules, guides, answers) come below it"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.15",
     "date": "2026-12-13",
     "groups": [
