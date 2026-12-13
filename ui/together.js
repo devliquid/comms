@@ -252,6 +252,71 @@ function lookNotes(host) {
   }));
 }
 
+// ---------- instant replay ----------
+// While someone's screen is shared in the call, this device keeps recording it in the background:
+// a new recording starts every 15 seconds and each is kept for 45, so one of them always holds at
+// least the last 30 seconds. ⏺ Replay makes that one a clip and puts it in the message box. Nothing
+// leaves this device unless the clip is sent.
+const Replay = {
+  stream: null, key: '', label: '', recs: [], timer: 0,
+  stagger: 15000, life: 45000, want: 30000, // shorter in the tests
+  on() { return store.get('replay', !isPhone()); },
+  // the share to keep: the pinned one if it's a screen, else the first screen share in the call
+  pick() {
+    const c = Voice.call; if (!c || !this.on()) return null;
+    const shares = [];
+    if (c.screen) shares.push({ key: (c.myKey || 'me') + ':screen', stream: c.screen, label: 'your screen' });
+    for (const [key, p] of c.peers) for (const [sid, v] of p.videos) if (v.kind === 'screen' && v.stream) shares.push({ key: key + ':' + sid, stream: v.stream, label: ((p.info && p.info.display) || 'someone') + "'s screen" });
+    return shares.find((s) => s.key === view.focus) || shares[0] || null;
+  },
+  tick() {
+    const s = Replay.pick();
+    if (!s || !s.stream.getVideoTracks().some((t) => t.readyState === 'live')) { Replay.stopAll(); return; }
+    if (s.key !== Replay.key) { Replay.stopAll(); Replay.key = s.key; Replay.stream = s.stream; Replay.label = s.label; }
+    const now = Date.now();
+    for (const r of Replay.recs.filter((r) => now - r.started > Replay.life)) Replay.drop(r);
+    const newest = Replay.recs[Replay.recs.length - 1];
+    if (!newest || now - newest.started >= Replay.stagger) Replay.start();
+  },
+  start() {
+    if (typeof MediaRecorder === 'undefined') return;
+    const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    let rec;
+    try { rec = new MediaRecorder(new MediaStream(Replay.stream.getTracks().filter((t) => t.readyState === 'live')), { mimeType: type, videoBitsPerSecond: 2500000 }); } catch (e) { return; }
+    const r = { rec, chunks: [], started: Date.now(), type: type || 'video/webm' };
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) r.chunks.push(e.data); };
+    rec.start(1000);
+    Replay.recs.push(r);
+  },
+  drop(r) { try { if (r.rec.state !== 'inactive') r.rec.stop(); } catch (e) {} Replay.recs = Replay.recs.filter((x) => x !== r); },
+  stopAll() { for (const r of [...Replay.recs]) Replay.drop(r); Replay.key = ''; Replay.stream = null; },
+  canSave() { return Replay.recs.length > 0; },
+  async save() {
+    if (!Replay.recs.length) { toast('Nothing to save yet: replay keeps a shared screen while it\'s shown', true); return; }
+    const now = Date.now();
+    // the oldest one that has the wanted length, or else the oldest there is
+    const r = Replay.recs.filter((x) => now - x.started >= Replay.want).pop() || Replay.recs[0];
+    Replay.recs = Replay.recs.filter((x) => x !== r);
+    const done = new Promise((ok) => { r.rec.onstop = ok; });
+    try { r.rec.stop(); } catch (e) {}
+    await done;
+    Replay.start(); // keep going
+    const secs = Math.round((now - r.started) / 1000);
+    const blob = new Blob(r.chunks, { type: 'video/webm' });
+    const stamp = new Date().toTimeString().slice(0, 5).replace(':', '.');
+    const file = new File([blob], `replay ${Replay.label.replace(/[^\w' -]/g, '')} ${stamp}.webm`, { type: 'video/webm' });
+    window.lastReplay = { size: blob.size, secs };
+    const room = Voice.call ? Voice.call.room : '';
+    view.stage = false;
+    if (room.startsWith('conv:')) go({ kind: 'home', convId: room.slice(5) });
+    pending.main = [...(pending.main || []), file];
+    renderMain();
+    toast(`⏺ The last ${secs} seconds of ${Replay.label} are in the message box: press Enter to send them`);
+  },
+};
+window.commsReplay = Replay;
+setInterval(() => Replay.tick(), 1000);
+
 // ---------- live captions (filled in below) ----------
 const Captions = { on: false };
 function captionsDialog() { toast('Live captions are coming'); }

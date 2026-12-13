@@ -42,7 +42,7 @@ const status = async (f) => { try { await f(); return 200; } catch (e) { return 
 
 async function openBrowser(name, port) {
   const p = spawn(browser, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(scratch, 'profile-' + name)}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-    '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1400,880', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+    '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1400,880', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   procs.push(p);
   let target;
   for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(150); }
@@ -324,6 +324,33 @@ try {
   await B.eval(click('[data-act=tg-menu]'));
   await B.eval(`[...document.querySelectorAll('#menu button')].find(b => b.textContent.includes('Close it for everyone')).click(); return 1`);
   ok(await A.until(`return !document.querySelector('.together-host')`), '✕ Close it for everyone');
+  for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
+  console.log('instant replay');
+  await A.eval(`commsReplay.stagger = 2000; commsReplay.life = 7000; commsReplay.want = 4000; return 1`);
+  await B.eval(`commsReplay.stagger = 2000; commsReplay.life = 7000; commsReplay.want = 4000; return 1`);
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 2`, 15000);
+  const shared = await A.eval(`try { await Voice.call.shareScreen('720p30', false, true); return true; } catch (e) { return e.name + ': ' + e.message; }`);
+  ok(shared === true, 'Ann shares her screen: ' + shared);
+  ok(await B.until(`return !!document.querySelector('.vtile [data-act=replay]')`, 20000), 'Bob sees ⏺ Replay on Ann\'s screen');
+  ok(await B.until(`return commsReplay.recs.length >= 2`, 10000), 'Bob\'s app keeps recordings of it in turns');
+  await sleep(5000);
+  ok(await B.eval(`return commsReplay.recs.length <= 4 && commsReplay.recs.every(r => Date.now() - r.started <= commsReplay.life + 1500)`), 'old recordings are let go');
+  await B.eval(`document.querySelector('.vtile [data-act=replay]').click(); return 1`);
+  ok(await B.until(`const f = (pending.main || []).find(f => /^replay Ann's screen/.test(f.name)); return f && f.size > 2000 && f.type === 'video/webm'`, 10000), '⏺ puts a clip of Ann\'s screen in Bob\'s message box');
+  ok(await B.eval(`return window.lastReplay.secs >= 4 && window.lastReplay.secs <= 9`), 'it holds the last few seconds (' + await B.eval(`return window.lastReplay.secs`) + ' s here; 30 to 45 s normally)');
+  await B.eval(`await send('main'); return 1`);
+  ok(await B.until(`return [...document.querySelectorAll('#msgs .play-file[data-kind=video]')].some(l => /replay Ann/.test(l.textContent))`, 15000), 'sent, it shows in the chat with ▶');
+  ok(await A.until(`return (accounts[0].msgs.get(${ch}) || []).some(m => (m.files || []).some(f => /^replay Ann/.test(f.name)))`, 10000), 'and Ann gets it too');
+  ok(await B.until(`return commsReplay.recs.length >= 1`, 6000), 'and recording goes on');
+  await B.eval(`[...document.querySelectorAll('#msgs .play-file[data-kind=video]')].find(l => /replay Ann/.test(l.textContent)).querySelector('[data-act=play-file]').click(); return 1`);
+  ok(await B.until(`const v = document.querySelector('.player-modal video'); return v && v.readyState >= 2 && v.videoWidth > 0`, 10000), 'the clip plays in the big player');
+  await B.eval(`closeModal(); return 1`);
+  await A.eval(`Voice.call.stopScreen ? Voice.call.stopScreen() : document.querySelector('[data-act=share]').click(); return 1`);
+  ok(await B.until(`return commsReplay.recs.length === 0`, 15000), 'when the share ends, nothing more is recorded');
   for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
 
   //@@MORE@@

@@ -1845,7 +1845,7 @@ function renderStage() {
     if (focus === t) el.style.gridColumn = '1 / -1', el.style.minHeight = '55vh';
     if (t.stream) {
       el.appendChild(videoFor(t.key, t.stream));
-      el.insertAdjacentHTML('beforeend', `<div class="corner"><button data-act="focus" data-key="${esc(t.key)}">${focus === t ? 'Unpin' : 'Pin'}</button><button data-act="fullscreen" data-key="${esc(t.key)}">⛶</button>${t.peerKey ? `<button data-act="user-menu" data-peer="${esc(t.peerKey)}">🔊</button>` : ''}</div>`);
+      el.insertAdjacentHTML('beforeend', `<div class="corner">${t.label && (t.key.endsWith(':screen') || / stream$|'s stream$/.test(t.label)) && Replay.on() ? '<button data-act="replay" title="Save the last 30 seconds of this screen as a clip">⏺ Replay</button>' : ''}<button data-act="focus" data-key="${esc(t.key)}">${focus === t ? 'Unpin' : 'Pin'}</button><button data-act="fullscreen" data-key="${esc(t.key)}">⛶</button>${t.peerKey ? `<button data-act="user-menu" data-peer="${esc(t.peerKey)}">🔊</button>` : ''}</div>`);
     } else {
       el.innerHTML = `${avatar(t.avatar, 'lg', `data-speak="${esc(t.key)}"`)}${!t.me ? `<div class="corner"><button data-act="user-menu" data-peer="${esc(t.key)}" title="Volume and sound">🔊</button></div>` : ''}${t.state !== 'connected' && !t.me ? `<div class="small" style="position:absolute;top:10px;left:10px;color:var(--warm)">${esc(t.state)}</div>` : ''}`;
       if (t.user && (t.user.muted || t.user.deafened)) el.insertAdjacentHTML('beforeend', `<div style="position:absolute;right:10px;bottom:10px">${t.user.deafened ? '🔇' : '🎙̸'}</div>`);
@@ -2173,7 +2173,10 @@ async function settingsDialog(section = 'account') {
     sec.innerHTML = `<p>Screen sharing is free at every quality. Streams go straight from you to each person watching, so the quality depends on your upload speed.</p>
       <label>Default quality</label><select id="s-q">${Object.entries(QUALITY).map(([k, v]) => `<option value="${k}" ${k === p.quality ? 'selected' : ''}>${v.h === 2160 ? '4K' : v.h + 'p'} · ${v.fps} fps (about ${(v.kbps / 1000).toFixed(0)} Mbit/s per viewer)</option>`).join('')}</select>
       <label class="check" style="margin-top:12px"><input type="checkbox" id="s-a" ${p.shareAudio ? 'checked' : ''}> Include sound by default</label>
-      <p class="small dim">Voice is sent with Opus at up to 128 kbit/s, stream sound at up to 192 kbit/s.</p>`;
+      <p class="small dim">Voice is sent with Opus at up to 128 kbit/s, stream sound at up to 192 kbit/s.</p>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="s-rp" ${Replay.on() ? 'checked' : ''}> Instant replay: keep the last 30 seconds of a shared screen</label>
+      <p class="small dim">While a screen is shared in a call, this device keeps recording it, so ⏺ Replay can make a clip of what just happened. It stays on this device until you send it, and uses some processing power.</p>`;
+    $('#s-rp').onchange = (e) => { store.set('replay', e.target.checked); if (!e.target.checked) Replay.stopAll(); };
     $('#s-q').onchange = (e) => AudioPrefs.set({ quality: e.target.value });
     $('#s-a').onchange = (e) => AudioPrefs.set({ shareAudio: e.target.checked });
   } else if (section === 'look') {
@@ -2471,6 +2474,7 @@ document.addEventListener('click', async (e) => {
     case 'watch-start': watchStartDialog(); break;
     case 'queue-add': watchStartDialog('queue'); break;
     case 'tg-menu': tgMenu(el); break;
+    case 'replay': { const k = el.closest('.vtile') && el.closest('.vtile').dataset.key; if (k && Replay.key !== k) { view.focus = k; Replay.tick(); } Replay.save(); break; }
     case 'queue-skip': if (Watch.state) queueSend({ op: 'next', n: Watch.state.n }); break;
     case 'queue-del': queueSend({ op: 'remove', k: +el.dataset.k }); break;
     case 'queue-up': queueSend({ op: 'move', k: +el.dataset.k, to: +el.dataset.k - 1 }); break;
