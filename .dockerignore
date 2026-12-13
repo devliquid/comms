@@ -3,3 +3,4 @@ tests
 *.md
 .git
 dist
+!docs/bot-api.md
