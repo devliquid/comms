@@ -6,6 +6,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import http from 'node:http';
+import { createHmac } from 'node:crypto';
 
 const [bin, scratch, browserArg] = process.argv.slice(2);
 if (!bin || !scratch) { console.error('usage: node tests/people.mjs <comms binary> <scratch folder> [browser exe]'); process.exit(2); }
@@ -17,7 +19,28 @@ let failed = 0;
 const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
 const procs = [];
 const PORT = 18781, HOST = `http://127.0.0.1:${PORT}`;
-procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', `127.0.0.1:${PORT}`, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: ['ignore', 'ignore', process.env.VERBOSE ? 'inherit' : 'ignore'] }));
+procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', `127.0.0.1:${PORT}`, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: ['ignore', 'ignore', process.env.VERBOSE ? 'inherit' : 'ignore'], env: { ...process.env, COMMS_TEST_PREVIEW_LOCAL: '1' } }));
+
+// A small website for link previews.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+let siteHits = 0;
+const site = http.createServer((q, r) => {
+  siteHits++;
+  if (q.url === '/page') { r.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); r.end('<html><head><title>Fallback</title><meta property="og:title" content="Boats &amp; More"><meta property="og:description" content="Everything about boats."><meta property="og:image" content="/pic.png"><meta name="theme-color" content="#228844"></head><body>hi</body></html>'); }
+  else if (q.url === '/moved') { r.writeHead(302, { Location: '/page' }); r.end(); }
+  else if (q.url === '/pic.png') { r.writeHead(200, { 'Content-Type': 'image/png' }); r.end(PNG); }
+  else if (q.url === '/evil.svg') { r.writeHead(200, { 'Content-Type': 'image/svg+xml' }); r.end('<svg/>'); }
+  else { r.writeHead(404); r.end(); }
+}).listen(18782);
+const SITE = 'http://127.0.0.1:18782';
+function totp(secretB32, t = Date.now()) {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits = '', bytes = [];
+  for (const c of secretB32.replace(/\s/g, '')) bits += A.indexOf(c).toString(2).padStart(5, '0');
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  const step = Buffer.alloc(8); step.writeBigUInt64BE(BigInt(Math.floor(t / 1000 / 30)));
+  const h = createHmac('sha1', Buffer.from(bytes)).update(step).digest(), o = h[19] & 15;
+  return String(((h.readUInt32BE(o) & 0x7fffffff) % 1000000)).padStart(6, '0');
+}
 
 const cx = { crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob, console };
 vm.createContext(cx);
@@ -224,6 +247,46 @@ try {
   ok(ban.by === 'Ann' && ban.target === 'Eve' && ban.detail === 'spam', 'entries say who did what to whom');
   ok((await api(bob, 'GET', `/api/spaces/${sp.id}/audit?action=ban`)).entries.every((e) => e.action === 'ban'), 'the log can show one kind');
 
+  console.log('two-step sign-in');
+  const keysG = await CX.passwordKeys('pass bob', 'bob');
+  const setup = await api(bob, 'POST', '/api/me/two-step');
+  if (process.env.DEBUG) console.log(JSON.stringify(setup).slice(0, 300));
+  ok(/^[A-Z2-7 ]{32,}$/.test(setup.secret) && setup.uri.startsWith('otpauth://totp/comms:bob@127.0.0.1:') && setup.qr.length >= 21 && /^[01]+$/.test(setup.qr[0]), 'setting up gives a secret, a link and a QR code');
+  ok(await status(() => api(bob, 'POST', '/api/me/two-step/confirm', { code: '000000' })) === 400, 'a wrong first code doesn\'t turn it on');
+  const conf = await api(bob, 'POST', '/api/me/two-step/confirm', { code: totp(setup.secret) });
+  ok(conf.recovery.length === 10 && /^[a-z2-7]{4}-[a-z2-7]{4}$/.test(conf.recovery[0]), 'turning it on hands out 10 recovery codes');
+  const pwOnly = await api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey });
+  ok(pwOnly.two_step === true && !pwOnly.token, 'the password alone now only asks for the code');
+  ok(await status(() => api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey, code: '123456' })) === 401, 'a wrong code is refused');
+  ok(await status(() => api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey, code: totp(setup.secret) })) === 401, 'the code used to turn it on can\'t be used again');
+  const viaNext = await api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey, code: totp(setup.secret, Date.now() + 30000) }).catch((e) => ({ err: e.status }));
+  ok(!!viaNext.token, 'the next code signs in (clocks a little off are fine)');
+  const viaRec = await api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey, code: conf.recovery[0].toUpperCase() });
+  ok(!!viaRec.token, 'a recovery code signs in');
+  ok(await status(() => api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey, code: conf.recovery[0] })) === 401, 'a recovery code works only once');
+  ok((await api(bob, 'GET', '/api/me')).recovery_left === 9, 'the app can see how many recovery codes are left');
+  ok(await status(() => api({}, 'POST', '/api/login', { name: 'bob', auth_key: 'wrong', code: conf.recovery[1] })) === 401, 'a code without the password does nothing');
+  ok(await status(() => api(bob, 'POST', '/api/me/two-step/off', { code: '111111' })) === 403, 'turning it off needs a code');
+  await api(bob, 'POST', '/api/me/two-step/off', { code: conf.recovery[2] });
+  ok(!!(await api({}, 'POST', '/api/login', { name: 'bob', auth_key: keysG.authKey })).token, 'off again: the password is enough');
+
+  console.log('link previews');
+  const pv = await api(ann, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/moved'));
+  ok(pv.title === 'Boats & More' && pv.description === 'Everything about boats.' && pv.color === '#228844' && pv.site === '127.0.0.1', 'a preview has the title, description and colour (after a redirect)');
+  const img = await fetch(HOST + pv.image);
+  ok(img.ok && img.headers.get('content-type') === 'image/png' && Buffer.from(await img.arrayBuffer()).equals(PNG), 'the picture comes through the host');
+  const hits = siteHits;
+  await api(ann, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/moved'));
+  ok(siteHits === hits, 'a second look comes from the cache');
+  ok((await fetch(HOST + '/api/preview/img/0123456789abcdef01234567')).status === 404, 'the host fetches no picture it wasn\'t asked to preview');
+  const direct = await api(ann, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/pic.png'));
+  ok(direct.only_image && direct.image, 'a link to a picture previews as the picture');
+  const svg = await api(ann, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/evil.svg'));
+  if (process.env.DEBUG) console.log(JSON.stringify(svg));
+  ok(svg.none, 'no preview for SVG');
+  ok(await status(() => api(ann, 'GET', '/api/preview?url=' + encodeURIComponent('file:///etc/passwd'))) === 400, 'only web links');
+  ok(await status(() => api({}, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/page'))) === 401, 'only for people signed in');
+
   // ---------- the app ----------
   if (!browser) { console.log('  (no Chrome or Edge found: skipping the app checks)'); }
   else {
@@ -289,12 +352,44 @@ try {
     await sleep(500);
     ok((await api(ann, 'GET', `/api/users/${cat.id}/profile`)).about === 'Changed in the app', 'about me saves from the app');
     await C.eval(`closeModal(); return true;`);
+    await api(ann, 'PATCH', '/api/channels/' + lobby.id, { slow: 0 });
+    await P.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return true;`);
+    await api(bob, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'look at ' + SITE + '/page and `' + SITE + '/moved`' });
+    ok(await P.until(`return document.querySelector('.lp-card .lp-title')?.textContent === 'Boats & More' && document.querySelectorAll('.lp-card').length === 1 && document.querySelector('.lp-card img')?.naturalWidth === 1`), 'a link shows a preview card with its picture (links in code don\'t)');
+    if (process.env.DEBUG) console.log(await P.eval(`return [...document.querySelectorAll('.lp')].map((e) => e.dataset.lp + ' => ' + e.innerHTML.slice(0, 300)).join('\\n') + ' | ' + JSON.stringify([...(curAcc().previews || new Map())])`));
+    await P.eval(`document.querySelector('.lp-card')?.scrollIntoView(); return true;`);
+    await P.shot('preview.png');
+    // signing in with two-step sign-in on
+    const dset = await api(dan, 'POST', '/api/me/two-step');
+    await api(dan, 'POST', '/api/me/two-step/confirm', { code: totp(dset.secret) });
+    const D = await openBrowser('dan', 9393);
+    await D.go(HOST + '/');
+    await D.until(`return !!document.querySelector('#au-name')`);
+    await D.eval(`${set('#au-name', 'dan')} ${set('#au-pw', 'pass dan')} ${click('#au-go')}`);
+    ok(await D.until(`return !!document.querySelector('#au-code') && !accounts.length`), 'after the right password the sign-in screen asks for the code');
+    await D.shot('two-step.png');
+    await D.eval(`${set('#au-code', '000000')} ${click('#au-go')}`);
+    ok(await D.until(`return /doesn't match/.test(document.querySelector('#au-err').textContent)`), 'a wrong code says so');
+    const dcode = totp(dset.secret, Date.now() + 30000);
+    await D.eval(`${set('#au-code', dcode)} ${click('#au-go')}`);
+    ok(await D.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 20000), 'the right code signs in');
+    await D.eval(`settingsDialog('account'); return true;`);
+    ok(await D.until(`return [...document.querySelectorAll('[data-acc-two]')].some((b) => /: on/.test(b.textContent))`), 'Settings shows two-step sign-in is on');
+    await D.eval(`document.querySelector('[data-acc-two]').click(); return true;`);
+    ok(await D.until(`return /recovery code/.test(document.querySelector('.modal').textContent)`), 'and how many recovery codes are left');
+    ok(!D.errors.length, 'no script errors while signing in' + (D.errors.length ? ': ' + D.errors.join(' / ') : ''));
+    const B = await openBrowser('bob', 9394);
+    ok(await signIn(B, 'bob'), 'Bob signs in');
+    await B.eval(`twoStepDialog(curAcc()); return true;`);
+    ok(await B.until(`return document.querySelectorAll('.qr svg path').length === 1 && document.querySelector('.qr svg').getBoundingClientRect().width >= 190`), 'turning it on shows a QR code drawn by the app');
+    await B.shot('two-step-setup.png');
     ok(!P.errors.length && !C.errors.length, 'no script errors' + (P.errors.length + C.errors.length ? ': ' + [...P.errors, ...C.errors].join(' / ') : ''));
   }
 } catch (e) {
   console.error(e); failed++;
 } finally {
   for (const p of procs) p.kill();
+  site.close();
 }
 console.log(failed ? `\n${failed} FAILED` : '\nall passed');
 process.exit(failed ? 1 : 0);

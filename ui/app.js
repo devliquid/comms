@@ -538,6 +538,7 @@ async function renderMessages() {
   box.innerHTML = html;
   box.dataset.ready = '1';
   hydrateMedia(box, acc);
+  hydratePreviews(box, acc);
   if (keepFrom != null) { box.scrollTop = box.scrollHeight - keepFrom; delete box.dataset.keep; }
   else if (view.jump) { const el = box.querySelector(`[data-mid="${view.jump}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } view.jump = null; }
   else if (stick) box.scrollTop = box.scrollHeight;
@@ -576,6 +577,7 @@ function drawMessages(acc, list, opts) {
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
         : m.error ? `<div class="body err">${esc(m.error)}</div>` : m.event ? eventCard(acc, m) : m.poll ? pollCard(acc, m) : m.body ? `<div class="body">${md(m.body)}${m.edited ? ' <span class="faint small">(edited)</span>' : ''}</div>` : ''}
       ${(m.files || []).map((f, i) => fileHtml(f, opts.e2e, m.id, i)).join('')}
+      ${editing || m.error ? '' : linkSlots(m, opts)}
       ${reacts}
       ${m.replies && !opts.thread ? threadChip(acc, m) : ''}
       </div>${editing ? '' : `<div class="tools">${tools.join('')}</div>`}</div>`;
@@ -2012,13 +2014,14 @@ async function settingsDialog(section = 'account') {
       h += `<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px"><div class="row">${avatar(a.state?.user?.display || a.name)}<div class="grow"><b>${esc(a.state?.user?.display || a.name)}</b><div class="small dim">${esc(a.addr)}</div></div><button data-acc-out="${i}">Sign out</button></div>
         <label>Display name</label><div class="row"><input id="dn-${i}" value="${esc(a.state?.user?.display || '')}"><button data-acc-dn="${i}">Save</button></div>
         <label>Your encryption key (people can compare it to be sure it is you)</label><div class="key">${esc(await CX.fingerprint(a.pub))}</div>
-        <div class="row" style="margin-top:10px"><button data-acc-pw="${i}">Change password</button></div></div>`;
+        <div class="row" style="margin-top:10px"><button data-acc-pw="${i}">Change password</button><button data-acc-two="${i}">${a.state?.two_step ? '🔐 Two-step sign-in: on' : '🔐 Turn on two-step sign-in'}</button></div></div>`;
     }
     h += `<button class="primary" data-x="add">Sign in to another host</button>`;
     sec.innerHTML = h;
     sec.querySelectorAll('[data-acc-out]').forEach((b) => (b.onclick = async () => { const a = accounts[+b.dataset.accOut]; if (!confirm('Sign out of ' + a.addr + '? You can sign in again with your password.')) return; try { await a.api('POST', '/api/logout'); } catch (e) {} removeAccount(a); closeModal(); }));
     sec.querySelectorAll('[data-acc-dn]').forEach((b) => (b.onclick = async () => { const i = +b.dataset.accDn; try { await accounts[i].api('PATCH', '/api/me', { display: $('#dn-' + i).value }); accounts[i].load(); toast('Saved'); } catch (e) { toast(e.message, true); } }));
     sec.querySelectorAll('[data-acc-pw]').forEach((b) => (b.onclick = () => changePassword(accounts[+b.dataset.accPw])));
+    sec.querySelectorAll('[data-acc-two]').forEach((b) => (b.onclick = () => twoStepDialog(accounts[+b.dataset.accTwo])));
     $('[data-x=add]', sec).onclick = () => { closeModal(); adding = true; render(); };
   } else if (section === 'audio') {
     const p = AudioPrefs.get();
@@ -2281,8 +2284,16 @@ function renderAuth(root) {
         const v = await r.json(); if (!r.ok) throw new Error(v.error);
         saved = { url, host: info.host, token: v.token, name, addr: v.addr, priv: id.priv, pub: id.pub };
       } else {
-        const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, auth_key: keys.authKey }) });
+        const codeBox = $('#au-code');
+        const r = await fetch(url + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, auth_key: keys.authKey, code: codeBox ? codeBox.value : undefined }) });
         const v = await r.json(); if (!r.ok) throw new Error(v.error);
+        if (v.two_step) {
+          // the password was right; now the code from the authenticator app
+          if (!codeBox) $('#au-err').insertAdjacentHTML('beforebegin', `<div id="au-code-box"><label>Code from your authenticator app</label><input id="au-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123 456" maxlength="20"><div class="small faint">Lost your phone? Type one of your recovery codes instead.</div></div>`);
+          err.textContent = codeBox ? 'Type the code.' : 'Two-step sign-in is on for this account.';
+          $('#au-go').disabled = false; $('#au-code').focus();
+          return;
+        }
         const priv = await CX.openBackup(keys.sealKey, v.key_backup).catch(() => { throw new Error('Signed in, but your encryption key could not be unlocked.'); });
         const me = await (await fetch(url + '/api/me', { headers: { Authorization: 'Bearer ' + v.token } })).json();
         saved = { url, host: info.host, token: v.token, name, addr: v.addr, priv, pub: me.identity_pub };
@@ -2521,6 +2532,8 @@ window.commsBack = () => {
 // ---------- start ----------
 (async () => {
   Theme.apply();
+  // more.js and social.js load after this file: wait until every script on the page has run
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
   await localInfo();
   if (!Local.app && !Android) document.title = 'comms · ' + location.host;
   render();

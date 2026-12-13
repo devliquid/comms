@@ -470,6 +470,7 @@ await bot.start();</pre>`;
 function chatSettings(sec) {
   const ck = (id, key, label, def) => `<label class="check"><input type="checkbox" id="${id}" data-key="${key}" ${store.get(key, def) ? 'checked' : ''}> ${label}</label>`;
   sec.innerHTML = `${ck('c-code', 'autoCode', 'Put pasted code in a code block by itself', true)}${ck('c-spoil', 'spoilersOpen', 'Show spoilers without clicking', false)}${ck('c-lines', 'codeLines', 'Line numbers in code blocks', true)}
+    ${ck('c-lp', 'linkPreviews', 'Show previews of links (title and picture, fetched by the host)', true)}${ck('c-lpp', 'linkPreviewsPrivate', 'Also in private conversations (the host then sees which links you open there)', false)}
     <p class="small dim">Type <b>/</b> at the start of a message for commands like /poll, /roll, /spoiler and /shrug, or /help for the list.</p>`;
   sec.querySelectorAll('input[data-key]').forEach((c) => (c.onchange = () => { store.set(c.dataset.key, c.checked); chatLook(); }));
 }

@@ -106,6 +106,7 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
     add_column(&c, "messages", "fwd", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "users", "totp", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "users", "recovery", "TEXT NOT NULL DEFAULT '[]'")?;
+    add_column(&c, "users", "totp_last", "INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS friends(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, other_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             state TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(user_id, other_id));

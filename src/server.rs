@@ -321,6 +321,12 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/sdk/comms-bot.mjs", get(F::sdk))
         .route("/sdk/{name}", get(F::sdk_file))
         .route("/api/users/{id}/profile", get(crate::social::profile))
+        .route("/api/preview", get(crate::preview::preview))
+        .route("/api/preview/img/{key}", get(crate::preview::image))
+        .route("/api/me/two-step", post(crate::twostep::start))
+        .route("/api/me/two-step/confirm", post(crate::twostep::confirm))
+        .route("/api/me/two-step/off", post(crate::twostep::off))
+        .route("/api/me/two-step/recovery", post(crate::twostep::new_recovery))
         .route("/api/spaces/{id}/members/{uid}/nick", put(crate::social::set_nick))
         .route("/api/friends", get(crate::social::list_friends).post(crate::social::add_friend))
         .route("/api/friends/{id}", delete(crate::social::remove_friend))
@@ -408,6 +414,8 @@ async fn register(State(s): S, Json(r): Json<RegisterReq>) -> R {
 struct LoginReq {
     name: String,
     auth_key: String,
+    /// With two-step sign-in on: the code from the authenticator app, or a recovery code.
+    code: Option<String>,
 }
 
 async fn login(State(s): S, Json(r): Json<LoginReq>) -> R {
@@ -428,6 +436,24 @@ async fn login(State(s): S, Json(r): Json<LoginReq>) -> R {
     };
     match row {
         Some((id, display, salt, hash, backup)) if !hash.is_empty() && db::hash_auth(&salt, &r.auth_key) == hash => {
+            // with two-step sign-in, the password alone only asks for the code
+            let (two_step, good) = {
+                let c = s.db.lock().unwrap();
+                let on = crate::twostep::is_on(&c, id);
+                (on, !on || r.code.as_deref().map(|code| crate::twostep::verify(&c, id, code)).unwrap_or(false))
+            };
+            if two_step && r.code.as_deref().unwrap_or("").trim().is_empty() {
+                return Ok(Json(json!({"two_step": true})));
+            }
+            if !good {
+                {
+                    let mut f = s.fails.lock().unwrap();
+                    let e = f.entry(name).or_insert((0, db::now()));
+                    e.0 += 1;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                return Err(ApiErr(StatusCode::UNAUTHORIZED, "that code doesn't match; use the newest code from your authenticator app, or a recovery code".into()));
+            }
             s.fails.lock().unwrap().remove(&name);
             let token = db::random_token(32);
             s.db.lock().unwrap().execute("INSERT INTO sessions(token, user_id, created) VALUES(?1,?2,?3)", params![token, id, db::now()]).map_err(dberr)?;
@@ -461,7 +487,7 @@ async fn me(State(s): S, h: HeaderMap) -> R {
         .query_row("SELECT identity_pub, key_backup, about, banner, totp FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
         .map_err(dberr)?;
     Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "identity_pub": pubk, "key_backup": backup, "about": about, "banner": banner,
-                   "two_step": totp.starts_with("on:")})))
+                   "two_step": totp.starts_with("on:"), "recovery_left": crate::twostep::recovery_left(&c, u.id)})))
 }
 
 #[derive(Deserialize)]

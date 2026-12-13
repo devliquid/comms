@@ -20,9 +20,9 @@ async function setBlocked(acc, addr, on, label) {
 
 // ---------- profiles ----------
 function bannerStyle(acc, b) {
-  if (!b) return '';
-  if (b.startsWith('#')) return `style="background:${esc(b)}"`;
-  return `style="background-image:url('${esc(acc.url + b)}')"`;
+  if (/^#[0-9a-f]{6}$/i.test(b || '')) return `style="background:${b}"`;
+  if (/^\/files\/[A-Za-z0-9._~%\/-]+$/.test(b || '')) return `style="background-image:url('${acc.url + b}')"`;
+  return '';
 }
 async function profileCard(acc, uid, spaceId) {
   let p;
@@ -310,3 +310,87 @@ document.addEventListener('click', async (e) => {
     case 'report-msg': reportMsg(acc, el.dataset.id); break;
   }
 });
+
+// ---------- two-step sign-in ----------
+async function twoStepDialog(acc) {
+  const back = () => { closeModal(); settingsDialog('account'); };
+  const showCodes = (codes) => {
+    const m = modal(`<h3>🔐 Your recovery codes</h3><p class="small">If you lose your phone, each of these signs you in once in place of a code. <b>Keep them somewhere safe</b> (a password manager, or printed). They won't be shown again.</p>
+      <div class="key recovery">${codes.map((c) => `<span>${esc(c)}</span>`).join('')}</div>
+      <div class="actions"><button data-x="copy">Copy</button><button data-x="save">Save as a file</button><button class="primary" data-x="ok">I've kept them</button></div>`);
+    m.querySelector('[data-x=copy]').onclick = () => { navigator.clipboard.writeText(codes.join('\n')); toast('Copied'); };
+    m.querySelector('[data-x=save]').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([`comms recovery codes for ${acc.addr}\n\n${codes.join('\n')}\n`], { type: 'text/plain' })); a.download = 'comms-recovery-codes.txt'; a.click(); };
+    m.querySelector('[data-x=ok]').onclick = back;
+  };
+  let me;
+  try { me = await acc.api('GET', '/api/me'); } catch (e) { toast(e.message, true); return; }
+  if (me.two_step) {
+    const m = modal(`<h3>🔐 Two-step sign-in is on</h3><p class="small dim">Signing in on a new device asks for a code from your authenticator app after the password. You have <b>${me.recovery_left}</b> unused recovery code${me.recovery_left === 1 ? '' : 's'}.</p>
+      <label>A code from your app (or a recovery code)</label><input id="ts-code" inputmode="numeric" autocomplete="one-time-code" maxlength="20"><div class="err" id="ts-err"></div>
+      <div class="actions"><button data-x="c" style="margin-right:auto">Back</button><button data-x="new">New recovery codes</button><button class="danger" data-x="off">Turn off</button></div>`);
+    m.querySelector('[data-x=c]').onclick = back;
+    m.querySelector('[data-x=new]').onclick = async () => { try { const v = await acc.api('POST', '/api/me/two-step/recovery', { code: $('#ts-code').value }); showCodes(v.recovery); } catch (e) { $('#ts-err').textContent = e.message; } };
+    m.querySelector('[data-x=off]').onclick = async () => { try { await acc.api('POST', '/api/me/two-step/off', { code: $('#ts-code').value }); acc.state.two_step = false; toast('Two-step sign-in is off'); back(); } catch (e) { $('#ts-err').textContent = e.message; } };
+    return;
+  }
+  let v;
+  try { v = await acc.api('POST', '/api/me/two-step'); } catch (e) { toast(e.message, true); return; }
+  const m = modal(`<h3>🔐 Turn on two-step sign-in</h3><p class="small">After your password, signing in on a new device will also ask for a 6-digit code from an authenticator app on your phone (any of them works: Aegis, 2FAS, Google or Microsoft Authenticator, a password manager…).</p>
+    <ol class="small"><li>In the app, add an account and scan this code:</li></ol>
+    <div class="qr">${qrSvg(v.qr)}</div>
+    <p class="small dim" style="text-align:center">Can't scan? Type this key in: <span class="mono">${esc(v.secret)}</span>${Android ? '' : `<br><a href="${esc(v.uri)}">Open in an authenticator app on this device</a>`}</p>
+    <ol class="small" start="2"><li>Type the 6-digit code the app shows:</li></ol>
+    <input id="ts-code" inputmode="numeric" autocomplete="one-time-code" placeholder="123 456" maxlength="7" style="font-size:20px;letter-spacing:.2em;text-align:center"><div class="err" id="ts-err"></div>
+    <div class="actions"><button data-x="c">Cancel</button><button class="primary" data-x="ok">Turn on</button></div>`);
+  m.querySelector('[data-x=c]').onclick = back;
+  const ok = async () => { try { const r = await acc.api('POST', '/api/me/two-step/confirm', { code: $('#ts-code').value }); acc.state.two_step = true; showCodes(r.recovery); } catch (e) { $('#ts-err').textContent = e.message; } };
+  m.querySelector('[data-x=ok]').onclick = ok;
+  $('#ts-code').onkeydown = (e) => { if (e.key === 'Enter') ok(); };
+  $('#ts-code').focus();
+}
+
+// Draws a QR code from rows of '0' and '1'.
+function qrSvg(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '';
+  const n = rows.length, q = 4;
+  let d = '';
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === '1') d += `M${x + q} ${y + q}h1v1h-1z`; });
+  return `<svg viewBox="0 0 ${n + 2 * q} ${n + 2 * q}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+
+// ---------- link previews ----------
+// The host fetches the page; the app never contacts the linked site (pictures come through the host).
+// In private conversations previews are off unless turned on, because the host would see the link.
+function linkSlots(m, opts) {
+  if (!m.body || !store.get('linkPreviews', true) || (opts.e2e && !store.get('linkPreviewsPrivate', false))) return '';
+  const text = m.body.replace(/```[\s\S]*?```|`[^`\n]*`|<https?:\/\/[^>\s]+>/g, ' '); // links in code or <angle brackets> get no preview
+  const urls = [];
+  for (const x of text.matchAll(/(^|[\s(])(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g)) { if (!urls.includes(x[2])) urls.push(x[2]); if (urls.length === 2) break; }
+  return urls.map((u) => `<div class="lp" data-lp="${esc(u)}"></div>`).join('');
+}
+function lpCard(acc, d) {
+  if (!d || d.none) return '';
+  const img = d.image ? `<img class="${d.only_image ? 'lp-only' : d.big ? 'lp-big' : 'lp-thumb'}" src="${esc(acc.url + d.image)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  if (d.only_image) return `<a class="lp-card only" href="${esc(d.url)}" data-ext target="_blank" rel="noopener noreferrer">${img}</a>`;
+  const color = /^#[0-9a-f]{6}$/i.test(d.color || '') ? `style="border-left-color:${d.color}"` : '';
+  return `<div class="lp-card ${d.big ? 'big' : ''}" ${color}><div class="lp-text"><div class="lp-site">${esc(d.site || '')}</div>${d.title ? `<a class="lp-title" href="${esc(d.url)}" data-ext target="_blank" rel="noopener noreferrer">${esc(d.title)}</a>` : ''}${d.description ? `<div class="lp-desc">${esc(d.description)}</div>` : ''}</div>${img}</div>`;
+}
+function hydratePreviews(box, acc) {
+  acc.previews = acc.previews || new Map();
+  for (const el of box.querySelectorAll('.lp[data-lp]')) {
+    const url = el.dataset.lp;
+    let got = acc.previews.get(url);
+    if (got && !got.then) { el.innerHTML = lpCard(acc, got); continue; }
+    if (!got) {
+      got = acc.api('GET', '/api/preview?url=' + encodeURIComponent(url)).catch(() => ({ none: true }));
+      acc.previews.set(url, got);
+      got.then((d) => acc.previews.set(url, d));
+    }
+    got.then((d) => {
+      if (!el.isConnected) return;
+      const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+      el.innerHTML = lpCard(acc, d);
+      if (near) box.scrollTop = box.scrollHeight;
+    });
+  }
+}
