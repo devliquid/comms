@@ -688,3 +688,92 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act === 'forward-msg') forwardDialog(curAcc(), el.dataset.id);
   else if (el.dataset.act === 'sticker-pick') stickerPicker(el);
 });
+
+// ---------- the Podium (a call where speakers talk and everyone else listens) ----------
+function podiumOf(c) {
+  if (!c || !c.podium) return null;
+  const sp = c.acc.state.spaces.find((s) => s.channels.some((x) => 'ch:' + x.id === c.room));
+  const ch = sp && sp.channels.find((x) => 'ch:' + x.id === c.room);
+  const me = (c.users || []).find((u) => u.user_id + ':' + u.conn === c.myKey) || {};
+  return { sp, ch, speaker: !!me.speaker, hand: !!me.hand, mod: !!(sp && can(sp, 'stage', ch)) };
+}
+function drawPodium(stage, c, pd, tiles) {
+  const speakers = tiles.filter((t) => !t.listener), listeners = tiles.filter((t) => t.listener);
+  const hands = listeners.filter((t) => t.hand);
+  const vids = speakers.filter((t) => t.stream);
+  const face = (t, big) => `<div class="pd-person ${big ? 'big' : ''}" data-key="${esc(t.key)}">${avatar(t.avatar, big ? 'lg' : '', `data-speak="${esc(t.key)}"`)}<div class="small pd-name">${esc(t.label)}${t.hand ? ' ✋' : ''}${t.user && t.user.muted && !t.listener ? ' 🎙̸' : ''}</div>
+    ${pd.mod && t.user && !t.me ? `<div class="pd-acts">${t.listener ? `<button class="small" data-act="stage-up" data-uid="${t.user.user_id}" title="Bring up to speak">⬆ Speak</button>` : `<button class="small" data-act="stage-listen" data-uid="${t.user.user_id}" title="Back to listening">⬇</button>`}</div>` : ''}
+    ${!t.me && !t.listener ? `<button class="icon pd-vol" data-act="user-menu" data-peer="${esc(t.key)}" title="Volume">🔊</button>` : ''}</div>`;
+  stage.className = 'stage podium';
+  stage.innerHTML = `<div class="pd-wrap">
+    <div class="pd-head"><span class="pd-title">🎤 ${esc(pd.ch ? pd.ch.name : 'Podium')}</span><span class="faint small">${speakers.length} speaking · ${listeners.length} listening</span></div>
+    ${vids.length ? '<div class="pd-videos"></div>' : ''}
+    <div class="pd-speakers">${speakers.map((t) => face(t, true)).join('') || '<p class="faint">Nobody is speaking yet.</p>'}</div>
+    ${pd.mod && hands.length ? `<div class="pd-sec">✋ Asking to speak</div><div class="pd-list">${hands.map((t) => face(t)).join('')}</div>` : ''}
+    <div class="pd-sec">Listening</div><div class="pd-list">${listeners.filter((t) => !(pd.mod && t.hand)).map((t) => face(t)).join('') || '<span class="faint small">Nobody else yet.</span>'}</div>
+  </div>`;
+  const box = stage.querySelector('.pd-videos');
+  if (box) for (const t of vids) { const el = document.createElement('div'); el.className = 'vtile'; el.appendChild(videoFor(t.key, t.stream)); el.insertAdjacentHTML('beforeend', `<div class="label">${esc(t.label)}</div>`); box.appendChild(el); }
+}
+
+// ---------- the sound pad ----------
+function padSounds(c) {
+  if (!c || !/^ch:/.test(c.room)) return null;
+  const sp = c.acc.state.spaces.find((s) => s.channels.some((x) => 'ch:' + x.id === c.room));
+  const ch = sp && sp.channels.find((x) => 'ch:' + x.id === c.room);
+  if (!sp || !(sp.sounds || []).length || !can(sp, 'soundboard', ch)) return null;
+  return sp;
+}
+function soundPadButton(c) { return padSounds(c) ? '<button data-act="sound-pad" title="Play a sound for everyone in the call">🔉 Sounds</button>' : ''; }
+function soundPad(el) {
+  const c = Voice.call, sp = padSounds(c); if (!sp) return;
+  const r = el.getBoundingClientRect(), hear = store.get('padHear', true), vol = store.get('padVolume', 0.7);
+  menu(r.left, r.top - 320, [{ html: `<div class="pad-grid">${sp.sounds.map((s) => `<button data-snd="${s.id}" title="${esc(s.name)}"><span class="pad-e">${esc(s.emoji || '🔉')}</span><span class="small">${esc(s.name)}</span></button>`).join('')}</div>
+    <div class="row pad-opts small"><label class="row" style="gap:6px"><input type="checkbox" id="pad-hear" ${hear ? 'checked' : ''}> Hear sounds</label><input type="range" id="pad-vol" min="0" max="1" step="0.05" value="${vol}" title="How loud sounds play for you" class="grow"></div>`,
+    bind: (d) => {
+      d.querySelectorAll('[data-snd]').forEach((b) => (b.onclick = () => { c.acc.send({ t: 'sound', room: c.room, id: +b.dataset.snd }); b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 400); }));
+      d.querySelector('#pad-hear').onchange = (e) => store.set('padHear', e.target.checked);
+      d.querySelector('#pad-vol').oninput = (e) => store.set('padVolume', +e.target.value);
+    } }]);
+}
+const PadPlaying = new Set();
+function playPadSound(acc, ev) {
+  const c = Voice.call;
+  if (!c || c.acc !== acc || c.room !== ev.room || c.deafened || !store.get('padHear', true)) return;
+  if (!/^\/files\//.test(ev.url || '')) return;
+  if (PadPlaying.size >= 3) return; // no more than three at once
+  const a = new Audio(acc.url + ev.url);
+  a.volume = Math.max(0, Math.min(1, (+ev.volume || 1) * store.get('padVolume', 0.7)));
+  const o = AudioPrefs.get().output; if (o && o !== 'default' && a.setSinkId) a.setSinkId(o).catch(() => {});
+  PadPlaying.add(a);
+  const done = () => PadPlaying.delete(a);
+  a.onended = a.onerror = done; setTimeout(() => { a.pause(); done(); }, 15000); // 15 seconds at most
+  a.play().catch(done);
+  window.lastPadSound = ev; // for the tests
+  toast(`${ev.emoji || '🔉'} ${ev.by}: ${ev.name}`);
+}
+function soundsDialog(acc, sp) {
+  const draw = () => `<div class="row"><h3 class="grow" style="margin:0">🔉 Sound pad of ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
+    <p class="small dim">People in a call here can play these for everyone in it (🔉 Sounds in the call bar). Keep them short: up to 1 MB (MP3, OGG, WAV, WebM or M4A), and they stop after 15 seconds.</p>
+    <div class="pad-grid big">${(sp.sounds || []).map((s) => `<div class="st-item"><button class="pad-e" data-try="${esc(s.url)}" data-v="${s.volume}" title="Listen">${esc(s.emoji || '🔉')}</button><div class="small">${esc(s.name)}</div><button class="icon" data-del="${s.id}" title="Delete">🗑</button></div>`).join('') || '<p class="faint">None yet.</p>'}</div>
+    <div class="row" style="gap:8px;margin-top:10px"><input id="sn-emoji" placeholder="🔔" maxlength="4" style="width:56px"><input id="sn-name" placeholder="Name" maxlength="30" class="grow">
+      <select id="sn-vol" title="How loud"><option value="1">Loud</option><option value="0.6" selected>Normal</option><option value="0.3">Quiet</option></select><button id="sn-pick">Choose a sound…</button></div><div class="err" id="sn-err"></div>`;
+  const m = modal(draw(), 'wide');
+  const wire = () => {
+    m.querySelector('[data-x=c]').onclick = closeModal;
+    m.querySelectorAll('[data-try]').forEach((b) => (b.onclick = () => { const a = new Audio(acc.url + b.dataset.try); a.volume = +b.dataset.v || 1; a.play().catch(() => {}); setTimeout(() => a.pause(), 15000); }));
+    m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { try { await acc.api('DELETE', '/api/sounds/' + b.dataset.del); sp = await freshSpace(acc, sp); m.innerHTML = draw(); wire(); } catch (e) { toast(e.message, true); } }));
+    $('#sn-pick').onclick = () => {
+      const name = $('#sn-name').value.trim();
+      if (!name) { $('#sn-err').textContent = 'First give it a name.'; return; }
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*,.mp3,.ogg,.wav,.webm,.m4a';
+      inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        if (f.size > 1024 * 1024) { $('#sn-err').textContent = 'That sound is ' + fmtSize(f.size) + '; a sound can be up to 1 MB.'; return; }
+        try { const up = await upload(acc, f, f.name); await acc.api('POST', `/api/spaces/${sp.id}/sounds`, { name, emoji: $('#sn-emoji').value.trim(), file: up.id, volume: +$('#sn-vol').value }); sp = await freshSpace(acc, sp); m.innerHTML = draw(); wire(); toast('Added ' + name); } catch (e) { $('#sn-err').textContent = e.message; }
+      };
+      inp.click();
+    };
+  };
+  wire();
+}

@@ -144,3 +144,107 @@ pub async fn delete_sound(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
 }
+
+// ---------- calls in channels: people limits, the Podium and the sound pad ----------
+
+/// What a call room in a channel is: (channel, space, kind, people limit).
+pub fn room_channel(s: &AppState, room: &str) -> Option<(i64, i64, String, i64)> {
+    let ch = room.strip_prefix("ch:")?.parse::<i64>().ok()?;
+    let c = s.db.lock().unwrap();
+    c.query_row("SELECT id, space_id, kind, user_limit FROM channels WHERE id=?1", [ch], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0)))).ok()
+}
+
+fn can_in(s: &AppState, space: i64, user: i64, ch: i64, perm: &str) -> bool {
+    let c = s.db.lock().unwrap();
+    crate::perms::Ctx::load(&c, space).can_in(user, ch, perm)
+}
+
+/// Before someone joins a call in a channel: None to go ahead (and whether they speak on a
+/// Podium), or the reason they can't.
+pub fn may_enter(s: &AppState, room: &str, user: i64) -> Result<bool, String> {
+    let Some((ch, space, kind, limit)) = room_channel(s, room) else { return Ok(true) };
+    if limit > 0 {
+        let here: std::collections::HashSet<i64> = s.voice.lock().unwrap().get(room).map(|l| l.iter().map(|u| u.user_id).filter(|u| *u != user).collect()).unwrap_or_default();
+        if here.len() as i64 >= limit && !can_in(s, space, user, ch, "manage_channels") {
+            return Err(format!("This channel is full ({limit} of {limit} people)."));
+        }
+    }
+    Ok(kind != "stage" || can_in(s, space, user, ch, "stage"))
+}
+
+/// Raise or lower your hand on a Podium (listeners only).
+pub fn stage_hand(s: &AppState, user: i64, conn: u64, room: &str, up: bool) -> bool {
+    let mut v = s.voice.lock().unwrap();
+    let Some(list) = v.get_mut(room) else { return false };
+    let mut changed = false;
+    for u in list.iter_mut().filter(|u| u.user_id == user && u.conn == conn && !u.speaker) {
+        u.hand = up;
+        changed = true;
+    }
+    changed
+}
+
+/// Bring someone up to speak, or back to listening. Anyone may step down; the rest needs "stage".
+pub fn stage_speaker(s: &AppState, by: i64, by_conn: u64, room: &str, target: i64, speaker: bool) -> bool {
+    let Some((ch, space, kind, _)) = room_channel(s, room) else { return false };
+    if kind != "stage" {
+        return false;
+    }
+    let by_here = s.voice.lock().unwrap().get(room).map(|l| l.iter().any(|u| u.user_id == by && u.conn == by_conn)).unwrap_or(false);
+    if !by_here {
+        return false;
+    }
+    let own_step_down = target == by && !speaker;
+    if !own_step_down && !can_in(s, space, by, ch, "stage") {
+        return false;
+    }
+    let mut changed = false;
+    if let Some(list) = s.voice.lock().unwrap().get_mut(room) {
+        for u in list.iter_mut().filter(|u| u.user_id == target) {
+            u.speaker = speaker;
+            u.hand = false;
+            if !speaker {
+                u.muted = true;
+            }
+            changed = true;
+        }
+    }
+    if changed && !own_step_down {
+        let c = s.db.lock().unwrap();
+        crate::moderation::log_with(&c, space, by, if speaker { "stage_speaker" } else { "stage_listener" }, Some(target), "");
+    }
+    changed
+}
+
+/// Plays a sound of the space for everyone in the call: (the people to tell, the event).
+pub fn play_sound(s: &AppState, user: i64, conn: u64, display: &str, room: &str, id: i64) -> Option<(Vec<(i64, u64)>, Value)> {
+    let (ch, space, _, _) = room_channel(s, room)?;
+    let here: Vec<(i64, u64)> = {
+        let v = s.voice.lock().unwrap();
+        let list = v.get(room)?;
+        let me = list.iter().find(|u| u.user_id == user && u.conn == conn)?;
+        if !me.speaker {
+            return None; // listeners on a Podium can't
+        }
+        list.iter().map(|u| (u.user_id, u.conn)).collect()
+    };
+    if !can_in(s, space, user, ch, "soundboard") {
+        return None;
+    }
+    // one sound every 3 seconds per person
+    {
+        let now = db::now();
+        let mut last = s.sound_last.lock().unwrap();
+        if now - last.get(&user).copied().unwrap_or(0) < 3000 {
+            return None;
+        }
+        last.insert(user, now);
+    }
+    let (name, emoji, url, volume): (String, String, String, f64) = s
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT name, emoji, url, volume FROM sounds WHERE id=?1 AND space_id=?2", params![id, space], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .ok()?;
+    Some((here, json!({"t": "sound", "room": room, "id": id, "name": name, "emoji": emoji, "url": url, "volume": volume, "by": display, "by_id": user})))
+}

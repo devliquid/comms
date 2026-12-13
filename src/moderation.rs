@@ -104,6 +104,7 @@ pub fn kick_from_calls(s: &AppState, space: i64, uid: i64) {
         st.query_map([space], |r| r.get::<_, i64>(0)).map(|r| r.flatten().map(|id| format!("ch:{id}")).collect()).unwrap_or_default()
     };
     s.push(&[uid], &json!({"t": "voice_kicked", "rooms": rooms}));
+    s.drop_from_rooms(uid, &rooms);
 }
 
 // ---------- slow mode and filters (checked as a message is posted) ----------

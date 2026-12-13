@@ -127,7 +127,11 @@ class Call {
     if (this.gate && AudioPrefs.get().mode === 'ptt') this.gate.gain.setTargetAtTime(down ? 1 : 0, this.ctx.currentTime, 0.005);
     this.onChange();
   }
-  setMute(m) { this.muted = m; if (this.micOut) this.micOut.enabled = !m; this.sendState(); this.onChange(); }
+  setMute(m) { if (!m && !this.maySpeak()) return; this.muted = m; if (this.micOut) this.micOut.enabled = !m; this.sendState(); this.onChange(); }
+  // On a Podium only speakers talk; everywhere else everyone does.
+  get podium() { return /^ch:/.test(this.room) && !!this.acc.state.spaces.some((s) => s.channels.some((c) => 'ch:' + c.id === this.room && c.kind === 'stage')); }
+  maySpeak() { if (!this.podium) return true; const me = (this.users || []).find((u) => u.user_id + ':' + u.conn === this.myKey); return !!(me && me.speaker); }
+  speaks(p) { return !this.podium || !p.info || p.info.speaker !== false; }
   setDeafen(d) {
     this.deafened = d;
     if (d) this.setMute(true);
@@ -301,7 +305,7 @@ class Call {
     const out = u.output || AudioPrefs.get().output;
     for (const ch of p.audios.values()) {
       const vol = ch.kind === 'voice' ? u.volume : u.streamVolume;
-      ch.gain.gain.value = (this.deafened || u.muted) ? 0 : vol;
+      ch.gain.gain.value = (this.deafened || u.muted || (ch.kind === 'voice' && !this.speaks(p))) ? 0 : vol;
       if (ch.out.setSinkId && (ch.out.sinkId || 'default') !== (out || 'default')) ch.out.setSinkId(out === 'default' ? '' : out).catch(() => {});
       ch.out.play().catch(() => {});
     }
@@ -321,7 +325,9 @@ class Call {
       const joined = [...here].filter((k) => !before.has(k) && k !== me).length, left = [...before].filter((k) => !here.has(k) && k !== me).length;
       if (joined || left) this.onPeople(joined, left);
     }
-    for (const u of users) { const p = this.peers.get(u.user_id + ':' + u.conn); if (p) { p.info = u; } }
+    for (const u of users) { const p = this.peers.get(u.user_id + ':' + u.conn); if (p) { const was = p.info && p.info.speaker; p.info = u; if (was !== u.speaker) this.applyUser(p); } }
+    // a listener's microphone stays off (and a new speaker starts muted)
+    if (this.podium) { const may = this.maySpeak(); if (!may && !this.muted) { this.muted = true; if (this.micOut) this.micOut.enabled = false; } if (may !== this._spoke) { this._spoke = may; if (may) { this.muted = true; if (this.micOut) this.micOut.enabled = false; this.sendState(); } } }
     for (const [k, p] of this.peers) if (!here.has(k)) this.dropPeer(p);
     this.onChange();
   }

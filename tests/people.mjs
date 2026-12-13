@@ -363,6 +363,64 @@ try {
   ok(s.sounds.length === 1 && s.sounds[0].emoji === '📯' && s.sounds[0].volume === 0.5, 'a space has a sound pad');
   ok(await status(() => api(ann, 'POST', `/api/spaces/${sp.id}/sounds`, { name: 'Pic', file: pic.id })) === 400, 'a sound must be a sound file');
 
+  console.log('people limits, the Podium, the sound pad');
+  const fresh = (...us) => us.forEach((u) => (u.events.length = 0));
+  const roomOf = (u, room) => { const e = [...u.events].reverse().find((x) => x.t === 'voice' && x.room === room); return e ? e.users : null; };
+  const small = await api(ann, 'POST', `/api/spaces/${sp.id}/channels`, { name: 'Duo', kind: 'voice', user_limit: 2 });
+  ok((await api(dan, 'GET', '/api/spaces/' + sp.id)).channels.find((c) => c.id === small.id).user_limit === 2, 'a voice channel can have a people limit');
+  const duo = 'ch:' + small.id;
+  fresh(cat, dan, bob, ann);
+  cat.ws.send(JSON.stringify({ t: 'voice_join', room: duo }));
+  dan.ws.send(JSON.stringify({ t: 'voice_join', room: duo }));
+  await waitEvent(ann, (e) => e.t === 'voice' && e.room === duo && e.users.length === 2);
+  bob.ws.send(JSON.stringify({ t: 'voice_join', room: duo }));
+  const isFull = await waitEvent(bob, (e) => e.t === 'voice_full');
+  ok(isFull && /full \(2 of 2/.test(isFull.error), 'a full channel turns the next person away: ' + (isFull && isFull.error));
+  ann.ws.send(JSON.stringify({ t: 'voice_join', room: duo }));
+  ok(!!(await waitEvent(ann, (e) => e.t === 'voice_joined' && e.room === duo)), 'people who manage channels still get in');
+  // the sound pad
+  fresh(cat, dan, bob, ann);
+  cat.ws.send(JSON.stringify({ t: 'sound', room: duo, id: s.sounds[0].id }));
+  const heard = await waitEvent(dan, (e) => e.t === 'sound');
+  ok(heard && heard.name === 'Horn' && heard.by === 'Cat' && heard.url.startsWith('/files/'), 'a sound from the pad reaches everyone in the call');
+  ok(!!(await waitEvent(ann, (e) => e.t === 'sound')) && !(await waitEvent(bob, (e) => e.t === 'sound', 500)), 'but nobody outside it');
+  fresh(dan);
+  cat.ws.send(JSON.stringify({ t: 'sound', room: duo, id: s.sounds[0].id }));
+  ok(!(await waitEvent(dan, (e) => e.t === 'sound', 800)), 'one sound every 3 seconds per person');
+  fresh(dan);
+  bob.ws.send(JSON.stringify({ t: 'sound', room: duo, id: s.sounds[0].id }));
+  ok(!(await waitEvent(dan, (e) => e.t === 'sound', 800)), 'only people in the call can play sounds');
+  for (const u of [cat, dan, ann]) u.ws.send(JSON.stringify({ t: 'voice_leave' }));
+  // the Podium
+  const pod = await api(ann, 'POST', `/api/spaces/${sp.id}/channels`, { name: 'Town hall', kind: 'stage' });
+  const town = 'ch:' + pod.id;
+  fresh(cat, dan, bob, ann);
+  bob.ws.send(JSON.stringify({ t: 'voice_join', room: town }));
+  cat.ws.send(JSON.stringify({ t: 'voice_join', room: town }));
+  await waitEvent(dan, (e) => e.t === 'voice' && e.room === town && e.users.length === 2, 8000);
+  if ((roomOf(dan, town) || []).length !== 2) console.log('    town:', JSON.stringify(dan.events.filter((e) => e.t === 'voice')));
+  let us = roomOf(dan, town);
+  ok(us.find((u) => u.user_id === bob.id).speaker && !us.find((u) => u.user_id === cat.id).speaker, 'on a Podium moderators speak and members listen');
+  cat.ws.send(JSON.stringify({ t: 'voice_state', muted: false }));
+  await sleep(300); us = roomOf(dan, town);
+  ok(us.find((u) => u.user_id === cat.id).muted, 'a listener stays muted');
+  cat.ws.send(JSON.stringify({ t: 'stage_hand', room: town, up: true }));
+  await waitEvent(dan, (e) => e.t === 'voice' && e.room === town && e.users.some((u) => u.user_id === cat.id && u.hand));
+  ok(true, 'a listener can raise a hand');
+  fresh(dan);
+  cat.ws.send(JSON.stringify({ t: 'stage_speaker', room: town, user: cat.id, speaker: true }));
+  ok(!(await waitEvent(dan, (e) => e.t === 'voice' && e.room === town, 600)), 'listeners can\'t bring themselves up');
+  bob.ws.send(JSON.stringify({ t: 'stage_speaker', room: town, user: cat.id, speaker: true }));
+  const up = await waitEvent(dan, (e) => e.t === 'voice' && e.room === town && e.users.some((u) => u.user_id === cat.id && u.speaker));
+  ok(up && !up.users.find((u) => u.user_id === cat.id).hand, 'a moderator brings them up to speak (and the hand comes down)');
+  cat.ws.send(JSON.stringify({ t: 'voice_state', muted: false }));
+  ok(!!(await waitEvent(dan, (e) => e.t === 'voice' && e.room === town && e.users.some((u) => u.user_id === cat.id && !u.muted))), 'a speaker can unmute');
+  cat.ws.send(JSON.stringify({ t: 'stage_speaker', room: town, user: cat.id, speaker: false }));
+  ok(!!(await waitEvent(dan, (e) => e.t === 'voice' && e.room === town && e.users.some((u) => u.user_id === cat.id && !u.speaker && u.muted))), 'and step down again (muted)');
+  const podLog = await api(ann, 'GET', `/api/spaces/${sp.id}/audit`);
+  ok(podLog.entries.some((e) => e.action === 'stage_speaker' && e.target_id === cat.id), 'bringing someone up is in the activity log');
+  for (const u of [cat, bob]) u.ws.send(JSON.stringify({ t: 'voice_leave' }));
+
   // ---------- the app ----------
   if (!browser) { console.log('  (no Chrome or Edge found: skipping the app checks)'); }
   else {
@@ -479,6 +537,37 @@ try {
     await P.eval(`go({ kind: 'home', convId: ${JSON.stringify(conv.id)} }); return true;`);
     ok(await P.until(`const a = [...document.querySelectorAll('.msg .voice-card audio')].pop(); return a && a.src.startsWith('blob:')`, 15000), 'a forwarded voice message arrives encrypted and opens');
     await P.shot('forwarded.png');
+
+    // the Podium in the app: Ann (the owner) speaks, Cat listens with a hand up
+    await P.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return true;`);
+    ok(await P.until(`return [...document.querySelectorAll('.ch[data-act=voice]')].some((c) => c.textContent.includes('Town hall') && c.querySelector('.ico').textContent === '🎤')`), 'a Podium shows in the channel list with 🎤');
+    ok(await P.until(`const c = [...document.querySelectorAll('.ch[data-act=voice]')].find((c) => c.textContent.includes('Duo')); return c && c.querySelector('.vcount').textContent === '0/2'`), 'a voice channel with a limit shows how full it is (0/2)');
+    await P.eval(`[...document.querySelectorAll('.ch[data-act=voice]')].find((c) => c.textContent.includes('Town hall')).click(); return true;`);
+    ok(await P.until(`return !!document.querySelector('.stage.podium .pd-speakers .pd-person')`, 15000), 'joining shows the Podium, with Ann speaking');
+    fresh(cat);
+    cat.ws.send(JSON.stringify({ t: 'voice_join', room: town }));
+    await sleep(600);
+    cat.ws.send(JSON.stringify({ t: 'stage_hand', room: town, up: true }));
+    ok(await P.until(`return [...document.querySelectorAll('.pd-person')].some((p) => p.textContent.includes('Cat') && p.querySelector('[data-act=stage-up]'))`), 'a raised hand shows under "Asking to speak" with ⬆ Speak');
+    await P.shot('podium.png');
+    await P.eval(`[...document.querySelectorAll('.pd-person')].find((p) => p.textContent.includes('Cat')).querySelector('[data-act=stage-up]').click(); return true;`);
+    ok(!!(await waitEvent(cat, (e) => e.t === 'voice' && e.room === town && e.users.some((u) => u.user_id === cat.id && u.speaker))), '⬆ Speak brings Cat up');
+    await P.eval(`document.querySelector('[data-act=stage-down]').click(); return true;`);
+    ok(await P.until(`return !!document.querySelector('[data-act=stage-hand]') && Voice.call.muted && !document.querySelector('.callbar [data-act=mute]')`), 'stepping down leaves Ann listening: muted, with ✋ Raise hand');
+    await P.eval(`document.querySelector('[data-act=stage-hand]').click(); return true;`);
+    ok(await P.until(`return document.querySelector('[data-act=stage-hand]').textContent.includes('Lower')`), 'and her hand goes up');
+    await P.shot('podium-listening.png');
+    cat.ws.send(JSON.stringify({ t: 'voice_leave' }));
+    // the sound pad in a call
+    await P.eval(`[...document.querySelectorAll('.ch[data-act=voice]')].find((c) => c.textContent.includes('Duo')).click(); return true;`);
+    ok(await P.until(`return Voice.call && Voice.call.room === ${JSON.stringify(duo)} && !!document.querySelector('[data-act=sound-pad]')`, 15000), 'a call has 🔉 Sounds when the space has some');
+    await P.eval(`document.querySelector('[data-act=sound-pad]').click(); return true;`);
+    ok(await P.until(`return document.querySelectorAll('.pad-grid [data-snd]').length === 1`), 'it shows the sound pad');
+    await sleep(3100);
+    await P.eval(`document.querySelector('.pad-grid [data-snd]').click(); return true;`);
+    ok(await P.until(`return window.lastPadSound && window.lastPadSound.name === 'Horn'`), 'playing one plays it for everyone in the call, Ann too');
+    await P.shot('soundpad.png');
+    await P.eval(`closeMenu(); leaveCall(); return true;`);
 
     // signing in with two-step sign-in on
     const dset = await api(dan, 'POST', '/api/me/two-step');

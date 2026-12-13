@@ -586,3 +586,27 @@ img.sticker { display: block; width: 160px; height: 160px; object-fit: contain; 
 .fw-t { display: flex; gap: 10px; text-align: left; background: transparent; padding: 8px 10px; }
 .fw-t:hover { background: var(--bg3); }
 .vrec { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.vcount { margin-left: auto; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.vu.listener { opacity: .7; }
+.stage.podium { display: block; overflow-y: auto; }
+.pd-wrap { max-width: 960px; margin: 0 auto; padding: 18px; }
+.pd-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.pd-title { font-size: 18px; font-weight: 700; }
+.pd-videos { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.pd-speakers { display: flex; flex-wrap: wrap; gap: 14px; padding: 16px; background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; min-height: 120px; }
+.pd-sec { margin: 18px 0 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+.pd-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.pd-person { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 92px; text-align: center; }
+.pd-person.big { width: 120px; }
+.pd-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-acts button { padding: 2px 8px; }
+.pd-vol { position: absolute; top: 0; right: 4px; opacity: 0; }
+.pd-person:hover .pd-vol { opacity: 1; }
+.pad-grid { display: grid; grid-template-columns: repeat(4, 84px); gap: 6px; padding: 6px; max-height: 260px; overflow-y: auto; }
+.pad-grid button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; background: var(--bg3); border-radius: 10px; overflow: hidden; }
+.pad-grid button.on { background: var(--accent); color: #fff; }
+.pad-grid .small { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-e { font-size: 22px; line-height: 1.2; }
+.pad-grid.big { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); max-height: 50vh; }
+.pad-grid.big .pad-e { background: var(--bg3); border-radius: 50%; width: 48px; height: 48px; padding: 0; }
+.pad-opts { padding: 6px 8px; gap: 10px; border-top: 1px solid var(--line); }

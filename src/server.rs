@@ -48,13 +48,16 @@ pub struct Config {
 
 #[derive(Clone, serde::Serialize)]
 pub(crate) struct VoiceUser {
-    user_id: i64,
-    conn: u64,
+    pub(crate) user_id: i64,
+    pub(crate) conn: u64,
     name: String,
     display: String,
-    muted: bool,
+    pub(crate) muted: bool,
     deafened: bool,
     sharing: bool,
+    /// On a Podium: whether this person speaks (everyone does in other calls) and has a hand up.
+    pub(crate) speaker: bool,
+    pub(crate) hand: bool,
 }
 
 pub(crate) struct AppState {
@@ -73,6 +76,8 @@ pub(crate) struct AppState {
     pub(crate) http: reqwest::Client,
     /// user id -> wakes phones waiting for alerts (see alerts.rs)
     pub(crate) alert_wake: Mutex<HashMap<i64, Arc<tokio::sync::Notify>>>,
+    /// When each person last played a sound on a sound pad.
+    pub(crate) sound_last: Mutex<HashMap<i64, i64>>,
 }
 
 pub(crate) type S = State<Arc<AppState>>;
@@ -159,7 +164,7 @@ impl AppState {
         let c = self.db.lock().unwrap();
         if let Some(ch) = room.strip_prefix("ch:").and_then(|s| s.parse::<i64>().ok()) {
             return match db::channel_space(&c, ch) {
-                Some((s, k)) if k == "voice" => {
+                Some((s, k)) if k == "voice" || k == "stage" => {
                     let px = crate::perms::Ctx::load(&c, s);
                     px.sees(user, ch) && px.can_in(user, ch, "connect")
                 }
@@ -177,7 +182,27 @@ impl AppState {
         }
         false
     }
-    fn broadcast_room(&self, room: &str) {
+    /// Takes someone out of these call rooms on every device (a time-out, a kick or a ban).
+    pub(crate) fn drop_from_rooms(&self, user: i64, rooms: &[String]) {
+        let mut left = vec![];
+        {
+            let mut v = self.voice.lock().unwrap();
+            for room in rooms {
+                if let Some(list) = v.get_mut(room) {
+                    let before = list.len();
+                    list.retain(|u| u.user_id != user);
+                    if list.len() != before {
+                        left.push(room.clone());
+                    }
+                }
+            }
+            v.retain(|_, l| !l.is_empty());
+        }
+        for room in left {
+            self.broadcast_room(&room);
+        }
+    }
+    pub(crate) fn broadcast_room(&self, room: &str) {
         let users = self.voice.lock().unwrap().get(room).cloned().unwrap_or_default();
         let audience = self.room_audience(room);
         self.push(&audience, &json!({"t": "voice", "room": room, "users": users}));
@@ -241,6 +266,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         fails: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
         alert_wake: Mutex::new(HashMap::new()),
+        sound_last: Mutex::new(HashMap::new()),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
         cfg,
     });
@@ -824,6 +850,7 @@ async fn kick(State(s): S, h: HeaderMap, Path((id, uid)): Path<(i64, i64)>) -> R
     }
     s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, uid]).map_err(dberr)?;
     crate::moderation::log(&s, id, u.id, "kick", Some(uid), "");
+    crate::moderation::kick_from_calls(&s, id, uid);
     s.push(&[uid], &json!({"t": "space_removed", "space": id}));
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
@@ -854,6 +881,7 @@ async fn ban(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<BanRe
         let reason: String = c.query_row("SELECT reason FROM bans WHERE space_id=?1 AND user_id=?2", params![id, r.user_id], |r| r.get(0)).unwrap_or_default();
         crate::moderation::log_with(&c, id, u.id, "ban", Some(r.user_id), &reason);
     }
+    crate::moderation::kick_from_calls(&s, id, r.user_id);
     s.push(&[r.user_id], &json!({"t": "space_removed", "space": id}));
     space_changed(&s, id);
     Ok(Json(json!({"ok": true})))
@@ -2349,6 +2377,13 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             if user.is_bot() || !s.may_join_room(&room, user.id) {
                 return;
             }
+            let speaker = match crate::extras::may_enter(s, &room, user.id) {
+                Ok(sp) => sp,
+                Err(why) => {
+                    s.push_conn(user.id, conn, &json!({"t": "voice_full", "room": room, "error": why}));
+                    return;
+                }
+            };
             s.leave_voice(user.id, conn);
             let others: Vec<VoiceUser> = s.voice.lock().unwrap().get(&room).cloned().unwrap_or_default();
             s.voice.lock().unwrap().entry(room.clone()).or_default().push(VoiceUser {
@@ -2356,9 +2391,11 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 conn,
                 name: user.name.clone(),
                 display: user.display.clone(),
-                muted: v["muted"].as_bool().unwrap_or(false),
+                muted: !speaker || v["muted"].as_bool().unwrap_or(false),
                 deafened: v["deafened"].as_bool().unwrap_or(false),
                 sharing: false,
+                speaker,
+                hand: false,
             });
             // The newcomer calls everyone already there.
             s.push_conn(user.id, conn, &json!({"t": "voice_joined", "room": room, "peers": others}));
@@ -2380,6 +2417,26 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             }
         }
         "voice_leave" => s.leave_voice(user.id, conn),
+        "stage_hand" => {
+            let room = v["room"].as_str().unwrap_or("");
+            if crate::extras::stage_hand(s, user.id, conn, room, v["up"].as_bool().unwrap_or(false)) {
+                s.broadcast_room(room);
+            }
+        }
+        "stage_speaker" => {
+            let room = v["room"].as_str().unwrap_or("");
+            if crate::extras::stage_speaker(s, user.id, conn, room, v["user"].as_i64().unwrap_or(0), v["speaker"].as_bool().unwrap_or(false)) {
+                s.broadcast_room(room);
+            }
+        }
+        "sound" => {
+            let room = v["room"].as_str().unwrap_or("");
+            if let Some((here, ev)) = crate::extras::play_sound(s, user.id, conn, &user.display, room, v["id"].as_i64().unwrap_or(0)) {
+                for (u, c) in here {
+                    s.push_conn(u, c, &ev);
+                }
+            }
+        }
         // Bots (and anyone) can post over the socket: {"t":"send","channel":5,"body":"hi","nonce":"1"}.
         // The answer is {"t":"sent","nonce","message"} or {"t":"error","nonce","error"}.
         "send" => {
@@ -2451,7 +2508,8 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 let mut voice = s.voice.lock().unwrap();
                 for (room, list) in voice.iter_mut() {
                     for u in list.iter_mut().filter(|u| u.user_id == user.id && u.conn == conn) {
-                        u.muted = v["muted"].as_bool().unwrap_or(u.muted);
+                        // a listener on a Podium stays muted
+                        u.muted = !u.speaker || v["muted"].as_bool().unwrap_or(u.muted);
                         u.deafened = v["deafened"].as_bool().unwrap_or(u.deafened);
                         u.sharing = v["sharing"].as_bool().unwrap_or(u.sharing);
                         rooms.push(room.clone());

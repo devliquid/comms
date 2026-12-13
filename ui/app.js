@@ -266,6 +266,8 @@ function onEvent(acc, ev) {
       break;
     case 'watch': onWatch(acc, ev); break;
     case 'voice_joined': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) Voice.call.onJoined(ev.peers); break;
+    case 'voice_full': if (Voice.call && Voice.call.acc === acc && Voice.call.room === ev.room) { leaveCall(); toast(ev.error, true); } break;
+    case 'sound': playPadSound(acc, ev); break;
     case 'rtc': if (Voice.call && Voice.call.acc === acc) Voice.call.onSignal(ev.from, ev.from_conn, ev.data); break;
     case 'ring': {
       const c = acc.conv(ev.conv);
@@ -402,13 +404,16 @@ function renderSide() {
             out += `<div class="ch cat" data-act="toggle" data-id="${c.id}">${caret || '<span class="caret"></span>'}<span class="name">${esc(c.name)}</span>${acts}</div>`;
           } else {
             const on = view.channelId === c.id;
-            const ico = c.kind === 'voice' ? '🔊' : c.kind === 'forum' ? '🗂' : '#';
+            const call = c.kind === 'voice' || c.kind === 'stage';
+            const ico = c.kind === 'voice' ? '🔊' : c.kind === 'stage' ? '🎤' : c.kind === 'forum' ? '🗂' : '#';
+            const inCall = call ? (acc.state.voice['ch:' + c.id] || []) : [];
+            const count = call && (c.user_limit || inCall.length) ? `<span class="vcount small faint" title="${c.user_limit ? 'At most ' + c.user_limit + ' people' : 'People in the call'}">${new Set(inCall.map((u) => u.user_id)).size}${c.user_limit ? '/' + c.user_limit : ''}</span>` : '';
             const muted = chMuted(acc, sp, c);
             const badge = c.mentions ? `<span class="badge sm" title="${c.mentions} mention${c.mentions === 1 ? '' : 's'}">${c.mentions}</span>` : '';
-            out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${c.kind === 'voice' ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${acts}</div>`;
-            if (c.kind === 'voice') {
-              const users = acc.state.voice['ch:' + c.id] || [];
-              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}">${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted ? '🎙̸' : ''}</div>`).join('')}</div>`;
+            out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${call ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}${c.kind === 'stage' ? ' (Podium: speakers talk, everyone else listens)' : ''}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${count}${acts}</div>`;
+            if (call) {
+              const users = c.kind === 'stage' ? [...inCall].sort((a, b) => (b.speaker ? 1 : 0) - (a.speaker ? 1 : 0)) : inCall;
+              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu ${c.kind === 'stage' && !u.speaker ? 'listener' : ''}" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}">${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.hand ? '<span title="Hand raised">✋</span>' : ''}${c.kind === 'stage' && u.speaker ? '<span title="On the podium">🎤</span>' : ''}${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted && (c.kind !== 'stage' || u.speaker) ? '🎙̸' : ''}</div>`).join('')}</div>`;
             }
           }
           if (has && !isClosed) out += `<div class="${c.kind === 'category' ? '' : 'children'}">${draw(c.id, depth + 1)}</div>`;
@@ -1757,13 +1762,16 @@ function renderStage() {
     if (isMe && c.camera) tiles.push({ key: key + ':cam', label: 'Your camera', stream: c.camera, me: true });
     if (p) for (const [sid, v] of p.videos) tiles.push({ key: key + ':' + sid, label: u.display + (v.kind === 'screen' ? "'s stream" : ''), stream: v.stream, peerKey: key });
   }
-  const sig = tiles.map((t) => t.key + (t.stream ? 'v' : '') + t.state + t.label).join('|') + (view.focus || '');
+  const podium = podiumOf(c);
+  if (podium) for (const t of tiles) if (t.user) { t.listener = !t.user.speaker; t.hand = t.user.hand; }
+  const sig = tiles.map((t) => t.key + (t.stream ? 'v' : '') + t.state + t.label + (t.listener ? 'L' : '') + (t.hand ? 'H' : '')).join('|') + (view.focus || '') + (podium ? 'P' + podium.mod : '');
   if (stage.dataset.sig === sig) { renderSpeaking(); return; }
   stage.dataset.sig = sig;
   const focus = tiles.find((t) => t.key === view.focus && t.stream);
   stage.className = 'stage';
   stage.innerHTML = '';
   const order = focus ? [focus, ...tiles.filter((t) => t !== focus)] : tiles;
+  if (podium) { drawPodium(stage, c, podium, order); renderSpeaking(); const bar = $('.callbar'); if (bar) bar.outerHTML = callBar(); return; }
   for (const t of order) {
     const el = document.createElement('div');
     el.className = 'vtile'; el.dataset.key = t.key;
@@ -1785,8 +1793,11 @@ function renderStage() {
 function callBar() {
   const c = Voice.call; if (!c) return '';
   const ptt = AudioPrefs.get().mode === 'ptt';
+  const podium = podiumOf(c);
+  if (podium && !podium.speaker) return `<div class="callbar"><span class="small dim">🎤 You're listening</span><button class="${podium.hand ? 'on' : ''}" data-act="stage-hand" title="Ask to speak">${podium.hand ? '✋ Lower hand' : '✋ Raise hand'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
+  const pad = soundPadButton(c);
   return `<div class="callbar">${ptt ? `<button class="ptt ${c.pttDown ? 'on' : ''}" id="ptt-btn" title="Hold to talk, or hold ${esc(AudioPrefs.get().ptt.label)}">${c.pttDown ? '🎙 Talking' : '🎙 Hold to talk'} <span class="faint">${esc(AudioPrefs.get().ptt.label)}</span></button>` : ''}<button class="${c.muted ? 'off' : ''}" data-act="mute" title="Microphone">${c.muted ? '🎙̸ Unmute' : '🎙 Mute'}</button><button class="${c.deafened ? 'off' : ''}" data-act="deafen">${c.deafened ? '🔇 Undeafen' : '🎧 Deafen'}</button>
-    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="${Watch.state ? 'on' : ''}" data-act="watch-start" title="Watch a video together, in step">🎬 Watch together</button><button class="off" data-act="hangup">✆ Leave</button></div>`;
+    <button class="${c.camera ? 'on' : ''}" data-act="camera">📷 Camera</button>${canShareScreen() ? `<button class="${c.screen ? 'on' : ''}" data-act="share">📺 ${c.screen ? 'Stop sharing' : 'Share screen'}</button>` : ''}<button class="${Watch.state ? 'on' : ''}" data-act="watch-start" title="Watch a video together, in step">🎬 Watch together</button>${pad}${podium ? '<button data-act="stage-down" title="Go back to listening">⬇ Step down</button>' : ''}<button class="off" data-act="hangup">✆ Leave</button></div>`;
 }
 
 // ---------- menus & modals ----------
@@ -2352,7 +2363,12 @@ document.addEventListener('click', async (e) => {
     case 'conv': showMain(true); go({ acc: +el.dataset.acc, kind: 'home', convId: id, stage: false }); break;
     case 'new-conv': newConvDialog(); break;
     case 'channel': showMain(true); go({ channelId: +id, stage: false }); break;
-    case 'voice': { showMain(true); const sp = acc.space(view.spaceId); const ch = sp.channels.find((c) => c.id === +id); joinCall(acc, 'ch:' + id, sp.name + ' / ' + ch.name); break; }
+    case 'voice': {
+      const sp = acc.space(view.spaceId); const ch = sp.channels.find((c) => c.id === +id);
+      const here = new Set((acc.state.voice['ch:' + id] || []).map((u) => u.user_id));
+      if (ch.user_limit && here.size >= ch.user_limit && !here.has(acc.state.user.id) && !can(sp, 'manage_channels', ch)) { toast(`${ch.name} is full (${ch.user_limit} of ${ch.user_limit} people).`, true); break; }
+      showMain(true); joinCall(acc, 'ch:' + id, sp.name + ' / ' + ch.name); break;
+    }
     case 'toggle': { e.stopPropagation(); const closed = store.get('closed', {}); const k = acc.host + ':' + id; closed[k] = !closed[k]; store.set('closed', closed); renderSide(); break; }
     case 'add-sub': e.stopPropagation(); channelDialog(acc, acc.space(view.spaceId), null, id ? +id : null); break;
     case 'edit-ch': { e.stopPropagation(); const sp = acc.space(view.spaceId); channelDialog(acc, sp, sp.channels.find((c) => c.id === +id)); break; }
@@ -2426,6 +2442,10 @@ document.addEventListener('click', async (e) => {
     case 'safety': safetyDialog(); break;
     case 'call-conv': { const c = acc.conv(view.convId); const remote = c.members.filter((m) => !m.endsWith('@' + acc.host)); if (remote.length) toast('Calls reach people on ' + acc.host + ' only for now; ' + remote.join(', ') + ' will not hear the call.', true); joinCall(acc, 'conv:' + c.id, convTitle(acc, c)); break; }
     case 'conv-menu': { const r = el.getBoundingClientRect(); const cmu = isMuted(acc, 'conv:' + view.convId); menu(r.left - 180, r.bottom + 4, [{ label: '🔒 Safety numbers', fn: safetyDialog }, { label: cmu ? '🔔 Unmute conversation' : '🔕 Mute conversation', fn: () => setMute(acc, 'conv:' + view.convId, !cmu) }, { label: 'Hide conversation', danger: true, fn: async () => { if (!confirm('Hide this conversation? It comes back if someone writes in it.')) return; await acc.api('DELETE', '/api/convs/' + view.convId); acc.state.convs = acc.state.convs.filter((c) => c.id !== view.convId); go({ convId: null }); } }]); break; }
+    case 'stage-hand': { const c = Voice.call, pd = c && podiumOf(c); if (pd) c.acc.send({ t: 'stage_hand', room: c.room, up: !pd.hand }); break; }
+    case 'stage-down': { const c = Voice.call; if (c) c.acc.send({ t: 'stage_speaker', room: c.room, user: c.acc.state.user.id, speaker: false }); break; }
+    case 'stage-up': case 'stage-listen': { const c = Voice.call; if (c) c.acc.send({ t: 'stage_speaker', room: c.room, user: +el.dataset.uid, speaker: act === 'stage-up' }); break; }
+    case 'sound-pad': soundPad(el); break;
     case 'mute': if (Voice.call) { Voice.call.setMute(!Voice.call.muted); sfx(Voice.call.muted ? 'mute' : 'unmute'); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
     case 'deafen': if (Voice.call) { Voice.call.setDeafen(!Voice.call.deafened); sfx(Voice.call.deafened ? 'mute' : 'unmute'); renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
     case 'camera': if (Voice.call) { try { await Voice.call.toggleCamera(); } catch (err) { toast('Camera: ' + err.message, true); } renderStage(); const b = $('.callbar'); if (b) b.outerHTML = callBar(); } break;
