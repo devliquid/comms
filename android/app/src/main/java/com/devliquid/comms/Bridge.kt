@@ -54,6 +54,7 @@ class Bridge(private val activity: MainActivity) {
     @JavascriptInterface fun callEnded() = CallService.stop(ctx)
 
     @JavascriptInterface fun checkUpdates() = activity.runOnUiThread { activity.checkUpdates(quiet = false) }
+    @JavascriptInterface fun checkUpdatesQuietly() = activity.runOnUiThread { activity.checkUpdatesQuietly() }
 
     /** Voice typing with the phone's speech service; words come back through window.commsDictation. */
     @JavascriptInterface fun canDictate(): Boolean = android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)

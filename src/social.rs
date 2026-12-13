@@ -395,3 +395,22 @@ pub async fn set_nick(State(s): S, h: HeaderMap, Path((space, uid)): Path<(i64, 
     space_changed(&s, space);
     Ok(Json(json!({"ok": true, "nick": nick})))
 }
+
+#[derive(Deserialize)]
+pub struct PicsQ {
+    /// user ids, separated by commas
+    ids: String,
+}
+
+/// The profile pictures of these people ("" for those who have none), so the app can draw them.
+pub async fn pics(State(s): S, h: HeaderMap, Query(q): Query<PicsQ>) -> R {
+    s.auth(&h)?;
+    let ids: Vec<i64> = q.ids.split(',').filter_map(|x| x.trim().parse().ok()).take(200).collect();
+    let c = s.db.lock().unwrap();
+    let mut out = serde_json::Map::new();
+    for id in ids {
+        let p: String = c.query_row("SELECT pic FROM users WHERE id=?1", [id], |r| r.get(0)).unwrap_or_default();
+        out.insert(id.to_string(), json!(p));
+    }
+    Ok(Json(json!({"pics": out})))
+}

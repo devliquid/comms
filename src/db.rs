@@ -101,6 +101,8 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
     // 0.1.9: profiles, friends, blocking, moderation tools, two-step sign-in, stickers, sounds.
     add_column(&c, "users", "about", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "users", "banner", "TEXT NOT NULL DEFAULT ''")?;
+    // the round picture people see instead of their initials (a picture uploaded to this host, /files/...)
+    add_column(&c, "users", "pic", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "members", "nick", "TEXT NOT NULL DEFAULT ''")?;
     // a time-out: until when this person may not write, react or talk in the space
     add_column(&c, "members", "quiet_until", "INTEGER")?;

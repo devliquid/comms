@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
             }
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl("https://$ORIGIN_HOST/ui/index.html")
-        checkUpdates(quiet = true)
+        // the page checks for updates itself (now and every 10 minutes) and shows a small note
         AlertService.start(this)
         openFrom(intent)
     }
@@ -220,6 +220,14 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Looks for a newer release; [quiet] skips the "you are up to date" and error messages. */
+    /** Asked by the page now and then: a newer version only lights up a small note in comms (no dialog). */
+    fun checkUpdatesQuietly() {
+        lifecycleScope.launch {
+            val r = Updater.check()
+            if (r is Updater.Check.Available) web.evaluateJavascript("window.commsUpdate && window.commsUpdate(${org.json.JSONObject.quote(r.release.version)})", null)
+        }
+    }
+
     fun checkUpdates(quiet: Boolean) {
         lifecycleScope.launch {
             when (val r = Updater.check()) {

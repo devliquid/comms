@@ -11,10 +11,50 @@ const store = {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function hue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
-function avatar(name, cls = '', extra = '') {
+const UpdateNote = { latest: null }; // a newer comms, when one is available (see checkUpdateQuietly)
+// A round icon: the person's own picture when they chose one (uid given), otherwise their initials.
+function avatar(name, cls = '', extra = '', uid = null, acc = null) {
   const n = String(name || '?');
   const letters = n.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase() || '?';
-  return `<div class="avatar ${cls}" style="background:hsl(${hue(n)} 45% 42%)" ${extra}>${esc(letters)}</div>`;
+  let style = `background:hsl(${hue(n)} 45% 42%)`, pic = '';
+  if (uid) {
+    acc = acc || (typeof curAcc === 'function' ? curAcc() : null);
+    if (acc && acc.url) {
+      pic = ` data-pic="${esc(acc.host + '|' + uid)}"`;
+      const p = picOf(acc, +uid);
+      if (p) { cls += ' has-pic'; style += `;background-image:url('${esc(acc.url + p)}')`; }
+    }
+  }
+  return `<div class="avatar ${cls}" style="${style}"${pic} ${extra}>${esc(letters)}</div>`;
+}
+// Profile pictures: known ones are drawn at once; others are looked up in one go, then filled in.
+const Pics = { want: new Map(), timer: null };
+function picOf(acc, uid) {
+  if (!acc.pics) acc.pics = new Map();
+  if (acc.pics.has(uid)) return acc.pics.get(uid);
+  let s = Pics.want.get(acc); if (!s) Pics.want.set(acc, (s = new Set()));
+  s.add(uid);
+  if (!Pics.timer) Pics.timer = setTimeout(fetchPics, 60);
+  return null;
+}
+async function fetchPics() {
+  Pics.timer = null;
+  const want = Pics.want; Pics.want = new Map();
+  for (const [acc, ids] of want) {
+    const list = [...ids].filter((id) => !acc.pics.has(id));
+    if (!list.length) continue;
+    for (const id of list) acc.pics.set(id, '');
+    try { const v = await acc.api('GET', '/api/pics?ids=' + list.join(',')); for (const [id, p] of Object.entries(v.pics || {})) setPic(acc, +id, p); }
+    catch (e) { for (const id of list) acc.pics.delete(id); }
+  }
+}
+function setPic(acc, uid, p) {
+  if (!acc.pics) acc.pics = new Map();
+  acc.pics.set(uid, p || '');
+  document.querySelectorAll(`.avatar[data-pic="${CSS.escape(acc.host + '|' + uid)}"]`).forEach((el) => {
+    el.classList.toggle('has-pic', !!p);
+    el.style.backgroundImage = p ? `url('${acc.url + p}')` : '';
+  });
 }
 function fmtTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
 function fmtDay(ms) {
@@ -251,6 +291,7 @@ function onEvent(acc, ev) {
       refreshMain(); renderSide(); renderRail();
       break;
     }
+    case 'pic': setPic(acc, ev.user, ev.pic); if (ev.user === st.user.id) st.pic = ev.pic; break;
     case 'presence':
       if (ev.online) acc.online.add(ev.user); else acc.online.delete(ev.user);
       if ('status' in ev) for (const sp of st.spaces) for (const mb of sp.members) if (mb.id === ev.user) { mb.status = ev.status; mb.status_text = ev.status_text; }
@@ -351,7 +392,7 @@ function renderRail() {
   const rail = $('.rail'); if (!rail) return;
   let dmUnread = 0;
   for (const a of accounts) for (const c of a.state?.convs || []) if (c.last_seq > c.last_read && !isMuted(a, 'conv:' + c.id)) dmUnread++;
-  let h = `<div class="ver" data-act="whats-new" title="What's new in each version">${appVersion() ? 'v' + esc(appVersion()) : ''}</div><div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
+  let h = `<div class="ver" data-act="whats-new" title="What's new in each version">${appVersion() ? 'v' + esc(appVersion()) : ''}</div>${UpdateNote.latest ? `<button class="upd-note" data-act="update-note" title="comms ${esc(UpdateNote.latest)} is available. Click to update.">⬆ ${esc(UpdateNote.latest)}</button>` : ''}<div class="tile ${view.kind === 'home' ? 'on' : ''}" data-act="home" title="Conversations (end-to-end encrypted)">✉${dmUnread ? `<span class="badge">${dmUnread}</span>` : ''}</div><div class="sep"></div>`;
   accounts.forEach((a, i) => {
     if (accounts.length > 1 || a.offline || a.signedOut) h += `<div class="host-label" title="${esc(a.host)}">${a.signedOut ? '⚠ ' : a.offline ? '○ ' : ''}${esc(a.info.name && a.info.name !== 'comms' ? a.info.name : a.host)}</div>`;
     for (const sp of a.state?.spaces || []) {
@@ -425,7 +466,7 @@ function renderSide() {
             out += `<div class="ch ${on ? 'on' : ''} ${c.unread && !muted ? 'unread' : ''} ${muted ? 'muted' : ''}" data-act="${call ? 'voice' : 'channel'}" data-id="${c.id}" title="${esc(c.topic || c.name)}${c.kind === 'stage' ? ' (Podium: speakers talk, everyone else listens)' : ''}">${caret}<span class="ico">${ico}</span><span class="name">${esc(c.name)}</span>${muted ? '<span class="faint" title="Muted">🔕</span>' : ''}${badge}${count}${acts}</div>`;
             if (call) {
               const users = c.kind === 'stage' ? [...inCall].sort((a, b) => (b.speaker ? 1 : 0) - (a.speaker ? 1 : 0)) : inCall;
-              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu ${c.kind === 'stage' && !u.speaker ? 'listener' : ''}" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}"${can(sp, 'move_members') ? ' draggable="true" title="Drag onto another voice channel to move them"' : ''}>${u.mod_muted || u.mod_deafened ? `<span class="held" title="${u.mod_deafened ? 'Deafened' : 'Muted'} by a moderator">${u.mod_deafened ? '🔕' : '🔇'}</span>` : ''}${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`)}<span class="grow">${esc(u.display)}</span>${u.hand ? '<span title="Hand raised">✋</span>' : ''}${c.kind === 'stage' && u.speaker ? '<span title="On the podium">🎤</span>' : ''}${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted && (c.kind !== 'stage' || u.speaker) ? '🎙̸' : ''}</div>`).join('')}</div>`;
+              if (users.length) out += `<div class="voice-users">${users.map((u) => `<div class="vu ${c.kind === 'stage' && !u.speaker ? 'listener' : ''}" data-act="user-menu" data-uid="${u.user_id}" data-conn="${u.conn}"${can(sp, 'move_members') ? ' draggable="true" title="Drag onto another voice channel to move them"' : ''}>${u.mod_muted || u.mod_deafened ? `<span class="held" title="${u.mod_deafened ? 'Deafened' : 'Muted'} by a moderator">${u.mod_deafened ? '🔕' : '🔇'}</span>` : ''}${avatar(u.display, 'sm', `data-speak="${u.user_id}:${u.conn}"`, u.user_id)}<span class="grow">${esc(u.display)}</span>${u.hand ? '<span title="Hand raised">✋</span>' : ''}${c.kind === 'stage' && u.speaker ? '<span title="On the podium">🎤</span>' : ''}${u.sharing ? '<span title="Streaming">📺</span>' : ''}${u.deafened ? '🔇' : u.muted && (c.kind !== 'stage' || u.speaker) ? '🎙̸' : ''}</div>`).join('')}</div>`;
             }
           }
           if (has && !isClosed) out += `<div class="${c.kind === 'category' ? '' : 'children'}">${draw(c.id, depth + 1)}</div>`;
@@ -468,7 +509,7 @@ function meBar(acc) {
   }
   const u = acc.state?.user;
   const stv = acc.state?.status || '', stt = acc.state?.status_text || '';
-  h += `<div class="who"><div class="me-av" data-act="status-menu" title="Set your status">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`)}<span class="sdot ${statusClass(stv, true)}"></span></div><div class="grow" data-act="status-menu" style="cursor:pointer;min-width:0" title="Set your status"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${stt ? esc(stt) : stv ? STATUS[stv] : esc(acc.addr)}</div></div>
+  h += `<div class="who"><div class="me-av" data-act="status-menu" title="Set your status">${avatar(u?.display || acc.name, '', `data-speak="${acc.state?.user?.id}:${acc.conn}"`, acc.state?.user?.id, acc)}<span class="sdot ${statusClass(stv, true)}"></span></div><div class="grow" data-act="status-menu" style="cursor:pointer;min-width:0" title="Set your status"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(u?.display || acc.name)}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Your address: friends on any host can message you here">${stt ? esc(stt) : stv ? STATUS[stv] : esc(acc.addr)}</div></div>
     <button class="icon ${c && c.muted ? 'red' : ''}" data-act="mute" title="${c && c.muted ? 'Unmute' : 'Mute'}">${c && c.muted ? '🎙̸' : '🎙'}</button><button class="icon ${c && c.deafened ? 'red' : ''}" data-act="deafen" title="Deafen">${c && c.deafened ? '🔇' : '🎧'}</button></div></div>`;
   return h;
 }
@@ -606,7 +647,7 @@ function drawMessages(acc, list, opts) {
     const editing = view.editing === String(m.id);
     const reply = m.reply ? (m.reply.gone ? '<div class="reply gone">↩ <i>The original message was deleted</i></div>' : `<div class="reply" data-act="jump" data-id="${esc(m.reply.id)}" title="Show the original message">↩ <b>${esc(m.reply.author)}</b> ${esc((m.reply.body || (m.reply.files ? '📎 a file' : '')).slice(0, 120))}</div>`) : '';
     const reacts = (m.reactions || []).length ? `<div class="reacts">${m.reactions.map((r) => `<button class="react ${r.users.includes(me) ? 'mine' : ''}" data-act="react" data-id="${mid}" data-emoji="${esc(r.emoji)}" title="${esc(r.emoji + ' · ' + reactNames(acc, r.users, opts.e2e))}">${reactEmoji(r.emoji)} <b>${r.users.length}</b></button>`).join('')}<button class="react add" data-act="react-pick" data-id="${mid}" title="Add a reaction">＋</button></div>` : '';
-    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.as_name || m.author.display)}<div class="grow">
+    html += `<div class="msg ${follow ? 'follow' : ''} ${!mine && mentions(acc, m.body) ? 'mentioned' : ''} ${m.pinned_at ? 'pinned' : ''}" data-mid="${mid}">${avatar(m.as_name || m.author.display, '', '', m.as_name ? null : m.author && m.author.id)}<div class="grow">
       ${reply}${m.title && !m.thread_root ? `<div class="post-title">${esc(m.title)}</div>${(m.tags || []).length ? `<div class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}` : ''}${follow ? '' : `<div class="head"><span class="author" ${roleColor(sp, m.author.id)} ${!opts.e2e && !m.as_name ? `data-act="profile" data-uid="${m.author.id}"` : ''}>${esc(m.as_name || m.author.display)}</span>${m.bot === 'bot' ? '<span class="botag" title="A bot: a program, not a person">BOT</span>' : m.bot === 'hook' ? `<span class="botag hook" title="Posted by a webhook${m.as_name ? ' (' + esc(m.author.display) + ')' : ''}">HOOK</span>` : ''}<span class="time" title="${new Date(m.created).toLocaleString()}">${fmtTime(m.created)}</span>${m.pinned_at ? '<span class="pin-tag" title="Pinned">📌 pinned</span>' : ''}</div>`}
       ${editing ? `<div class="editbox"><textarea class="edit" data-id="${mid}">${esc(m.body)}</textarea><div class="small faint">Enter to save · Esc to cancel · <a href="#" data-act="edit-save" data-id="${mid}">save</a> · <a href="#" data-act="edit-cancel">cancel</a></div></div>`
         : m.error ? `<div class="body err">${esc(m.error)}</div>`
@@ -783,7 +824,7 @@ function renderMembers() {
   // you are always in your own list as online (with your status), even though the host doesn't send you your own presence
   const me = acc.state?.user?.id, isOn = (m) => acc.online.has(m.id) || (m.id === me && !!acc.conn);
   const on = sp.members.filter(isOn), off = sp.members.filter((m) => !isOn(m));
-  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div ${roleColor(sp, m.id)}>${esc(m.display)}${m.bot === 'bot' ? ' <span class="botag">BOT</span>' : ''}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : topRole(sp, m) ? `<span class="role" ${roleColor(sp, m.id)}>${esc(topRole(sp, m).name)}</span>` : ''}</div>`;
+  const row = (m, isOn) => `<div class="member ${isOn ? '' : 'off'}" data-act="member" data-uid="${m.id}"><div style="position:relative">${avatar(m.display, '', '', m.id)}<span class="sdot ${statusClass(m.status, isOn)}" title="${isOn ? STATUS[m.status || ''] : 'Offline'}"></span></div><div class="grow" style="min-width:0"><div ${roleColor(sp, m.id)}>${esc(m.display)}${m.bot === 'bot' ? ' <span class="botag">BOT</span>' : ''}</div><div class="small faint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.status_text || (isOn && m.status ? STATUS[m.status] : m.name))}</div></div>${m.role !== 'member' ? `<span class="role">${m.role}</span>` : topRole(sp, m) ? `<span class="role" ${roleColor(sp, m.id)}>${esc(topRole(sp, m).name)}</span>` : ''}</div>`;
   box.innerHTML = (isPhone() ? '<div class="row"><b class="grow">Members</b><button class="icon" data-act="close-members">✕</button></div>' : '') + `<h4>Online — ${on.length}</h4>${on.map((m) => row(m, true)).join('')}<h4>Offline — ${off.length}</h4>${off.map((m) => row(m, false)).join('')}`;
 }
 
@@ -1161,7 +1202,7 @@ function plainText(b) { return String(b).replace(/```[\w+#.-]*\n?/g, '').replace
 function hitHtml(m, kind, i, q) {
   const where = m.channel_name ? `#${esc(m.channel_name)} · ` : '';
   const text = m.body ? plainText(m.body).slice(0, 300) : (m.files || []).map((f) => '📎 ' + f.name).join('  ');
-  return `<div class="hit" data-act="${kind === 'pin' ? 'jump' : 'search-hit'}" data-id="${esc(m.id)}" data-i="${i}">${avatar(m.author.display, 'sm')}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where}${new Date(m.created).toLocaleString()}</span></div><div class="hit-body">${highlight(text, q)}</div></div></div>`;
+  return `<div class="hit" data-act="${kind === 'pin' ? 'jump' : 'search-hit'}" data-id="${esc(m.id)}" data-i="${i}">${avatar(m.author.display, 'sm', '', m.author.id)}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where}${new Date(m.created).toLocaleString()}</span></div><div class="hit-body">${highlight(text, q)}</div></div></div>`;
 }
 async function renderPanel(right, acc) {
   const head = (t) => `<div class="main-head"><span class="title">${t}</span><span class="grow"></span><button class="icon" data-act="close-panel" title="Close">✕</button></div>`;
@@ -1293,7 +1334,7 @@ function drawMention() {
     el = document.createElement('div'); el.id = 'mention-pop'; el.className = 'mention-pop'; document.body.appendChild(el);
     el.addEventListener('mousedown', (ev) => { const b = ev.target.closest('[data-i]'); if (b) { ev.preventDefault(); Mention.i = +b.dataset.i; pickMention(); } });
   }
-  el.innerHTML = Mention.items.map((p, i) => `<div class="${i === Mention.i ? 'on' : ''}" data-i="${i}">${avatar(p.display, 'sm')}<b>@${esc(p.name)}</b> <span class="faint small">${esc(p.display)}</span></div>`).join('');
+  el.innerHTML = Mention.items.map((p, i) => `<div class="${i === Mention.i ? 'on' : ''}" data-i="${i}">${avatar(p.display, 'sm', '', p.id)}<b>@${esc(p.name)}</b> <span class="faint small">${esc(p.display)}</span></div>`).join('');
   const r = Mention.ta.getBoundingClientRect();
   el.style.left = r.left + 'px'; el.style.bottom = innerHeight - r.top + 6 + 'px'; el.style.width = Math.min(360, r.width) + 'px';
 }
@@ -1908,7 +1949,7 @@ function renderStage() {
       el.appendChild(videoFor(t.key, t.stream));
       el.insertAdjacentHTML('beforeend', `<div class="corner">${t.label && (t.key.endsWith(':screen') || / stream$|'s stream$/.test(t.label)) && Replay.on() ? '<button data-act="replay" title="Save the last 30 seconds of this screen as a clip">⏺ Replay</button>' : ''}<button data-act="focus" data-key="${esc(t.key)}">${focus === t ? 'Unpin' : 'Pin'}</button><button data-act="fullscreen" data-key="${esc(t.key)}">⛶</button>${t.peerKey ? `<button data-act="user-menu" data-peer="${esc(t.peerKey)}">🔊</button>` : ''}</div>`);
     } else {
-      el.innerHTML = `${avatar(t.avatar, 'lg', `data-speak="${esc(t.key)}"`)}${!t.me ? `<div class="corner"><button data-act="user-menu" data-peer="${esc(t.key)}" title="Volume and sound">🔊</button></div>` : ''}${t.state !== 'connected' && !t.me ? `<div class="small" style="position:absolute;top:10px;left:10px;color:var(--warm)">${esc(t.state)}</div>` : ''}`;
+      el.innerHTML = `${avatar(t.avatar, 'lg', `data-speak="${esc(t.key)}"`, +String(t.key).split(':')[0] || null, Voice.call && Voice.call.acc)}${!t.me ? `<div class="corner"><button data-act="user-menu" data-peer="${esc(t.key)}" title="Volume and sound">🔊</button></div>` : ''}${t.state !== 'connected' && !t.me ? `<div class="small" style="position:absolute;top:10px;left:10px;color:var(--warm)">${esc(t.state)}</div>` : ''}`;
       if (t.user && (t.user.muted || t.user.deafened)) el.insertAdjacentHTML('beforeend', `<div style="position:absolute;right:10px;bottom:10px">${t.user.deafened ? '🔇' : '🎙̸'}</div>`);
     }
     el.insertAdjacentHTML('beforeend', `<div class="label">${esc(t.label)}</div>`);
@@ -2218,7 +2259,7 @@ async function settingsDialog(section = 'account') {
   if (section === 'account') {
     let h = '';
     for (const [i, a] of accounts.entries()) {
-      h += `<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px"><div class="row">${avatar(a.state?.user?.display || a.name)}<div class="grow"><b>${esc(a.state?.user?.display || a.name)}</b><div class="small dim">${esc(a.addr)}</div></div><button data-acc-out="${i}">Sign out</button></div>
+      h += `<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px"><div class="row">${avatar(a.state?.user?.display || a.name, '', '', a.state?.user?.id, a)}<div class="grow"><b>${esc(a.state?.user?.display || a.name)}</b><div class="small dim">${esc(a.addr)}</div></div><button data-acc-out="${i}">Sign out</button></div>
         <label>Display name</label><div class="row"><input id="dn-${i}" value="${esc(a.state?.user?.display || '')}"><button data-acc-dn="${i}">Save</button></div>
         <label>Your encryption key (people can compare it to be sure it is you)</label><div class="key">${esc(await CX.fingerprint(a.pub))}</div>
         <div class="row" style="margin-top:10px"><button data-acc-pw="${i}">Change password</button><button data-acc-two="${i}">${a.state?.two_step ? '🔐 Two-step sign-in: on' : '🔐 Turn on two-step sign-in'}</button></div></div>`;
@@ -2583,6 +2624,7 @@ document.addEventListener('click', async (e) => {
     case 'tab': go({ tab: el.dataset.tab, wikiEdit: false, stage: false }); break;
     case 'space-menu': { const r = el.getBoundingClientRect(); spaceMenu(r.left, r.bottom + 4); break; }
     case 'help-toggle': e.preventDefault(); toggleHelp(el); break;
+    case 'update-note': if (Android) Android.checkUpdates(); else { settingsDialog('update'); setTimeout(() => { const b = $('#u-check'); if (b) b.click(); }, 50); } break;
     case 'wiki-page': showMain(true); go({ wikiSlug: el.dataset.slug, wikiEdit: false }); break;
     case 'wiki-new': showMain(true); view.wikiSlug = null; go({ wikiEdit: true }); break;
     case 'wiki-edit': go({ wikiEdit: true }); break;
@@ -2799,7 +2841,8 @@ window.commsBack = () => {
   await Promise.all(accounts.map((a) => a.start()));
   if (view.acc >= accounts.length) view.acc = 0;
   render(); afterNavigate();
-  if (Local.app) setTimeout(async () => { try { const r = await (await fetch('/local/update')).json(); if (r.newer) toast('comms ' + r.latest + ' is available.', false, [['Update', () => settingsDialog('update')]]); } catch (e) {} }, 4000);
+  setTimeout(checkUpdateQuietly, 4000);
+  setInterval(checkUpdateQuietly, 10 * 60 * 1000);
 })();
 
 // ---------- drag someone in a voice channel onto another voice channel (moderators) ----------
@@ -2825,3 +2868,16 @@ document.addEventListener('drop', (e) => {
   if (!to || (spot && spot.ch.id === to.id)) return;
   voiceAction(acc, sp, m, { move_to: to.id }, `Moved ${m.display} to ${to.name}`);
 });
+
+// ---------- a small "update available" note on the left bar ----------
+// Checked a few seconds after comms opens and every 10 minutes while it's open; nothing pops up.
+// (comms in a web browser always runs the host's own version, so it has nothing to update.)
+function showUpdateNote(v) { if (!v || UpdateNote.latest === v) return; UpdateNote.latest = v; renderRail(); }
+window.commsUpdate = (v) => showUpdateNote(v);
+async function checkUpdateQuietly() {
+  if (document.hidden && !Android) return;
+  try {
+    if (Android && Android.checkUpdatesQuietly) Android.checkUpdatesQuietly();
+    else if (Local.app) { const r = await (await fetch('/local/update')).json(); if (r.newer) showUpdateNote(r.latest); }
+  } catch (e) {}
+}

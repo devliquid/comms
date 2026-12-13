@@ -74,7 +74,7 @@ async function renderSaved(right, acc, head) {
   const row = (m, i) => {
     const where = m.dm ? '🔒 ' + esc(convTitle(acc, acc.conv(m.conv)) || 'a private conversation') : esc(m.space_name || '') + ' · #' + esc(m.channel_name || '');
     const text = m.title ? m.title + ' — ' + plainText(m.body || '') : plainText(m.body || '') || (m.files || []).map((f) => '📎 ' + f.name).join('  ');
-    return `<div class="hit" data-act="saved-hit" data-i="${i}">${avatar(m.author.display, 'sm')}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where} · ${new Date(m.created).toLocaleDateString()}</span></div><div class="hit-body">${esc(text.slice(0, 300))}</div></div><button class="icon" data-act="unsave" data-i="${i}" title="Remove from Saved">✕</button></div>`;
+    return `<div class="hit" data-act="saved-hit" data-i="${i}">${avatar(m.author.display, 'sm', '', m.author.id)}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where} · ${new Date(m.created).toLocaleDateString()}</span></div><div class="hit-body">${esc(text.slice(0, 300))}</div></div><button class="icon" data-act="unsave" data-i="${i}" title="Remove from Saved">✕</button></div>`;
   };
   right.innerHTML = `<div class="panel">${head('🔖 Saved')}<div class="messages">${Saved.list.length ? Saved.list.map(row).join('') + '<p class="small faint" style="padding:8px 14px">Saved messages from private conversations are kept on this device only.</p>' : '<div class="empty"><p>Nothing saved yet.</p><p class="small faint">Use 🔖 on any message to keep it here, in spaces and in private conversations.</p></div>'}</div></div>`;
 }
@@ -100,7 +100,7 @@ function threadChip(acc, m) {
   if (open) {
     const list = (acc.threads.get(m.id) || null);
     const replies = list ? list.filter((r) => r.id !== m.id) : null;
-    h += `<div class="inline-thread">${!replies ? '<div class="small faint">Loading…</div>' : replies.slice(-6).map((r) => `<div class="iline">${avatar(r.as_name || r.author.display, 'sm')}<div class="grow" style="min-width:0"><b>${esc(r.as_name || r.author.display)}</b> <span class="faint small">${fmtTime(r.created)}</span><div class="ibody">${r.poll ? '📊 ' + esc(r.poll.question) : md(r.body)}</div></div></div>`).join('')}
+    h += `<div class="inline-thread">${!replies ? '<div class="small faint">Loading…</div>' : replies.slice(-6).map((r) => `<div class="iline">${avatar(r.as_name || r.author.display, 'sm', '', r.as_name ? null : r.author.id)}<div class="grow" style="min-width:0"><b>${esc(r.as_name || r.author.display)}</b> <span class="faint small">${fmtTime(r.created)}</span><div class="ibody">${r.poll ? '📊 ' + esc(r.poll.question) : md(r.body)}</div></div></div>`).join('')}
       ${replies && replies.length > 6 ? `<div class="small"><a href="#" data-act="thread" data-id="${m.id}">See all ${replies.length} replies</a></div>` : ''}<div class="small"><a href="#" data-act="thread" data-id="${m.id}">↩ Reply in the thread</a></div></div>`;
   }
   return h;
@@ -290,7 +290,7 @@ function renderForum(main, acc, sp, ch) {
   if (!data) { h += '<div class="empty">Loading…</div></div>'; main.innerHTML = h; wireForum(acc, ch); loadForum(acc, ch); renderRight(); return; }
   h += data.posts.length ? `<div class="posts">${data.posts.map((p) => {
     const snip = (p.body || '').replace(/```[\s\S]*?```/g, '[code]').replace(/\|\|[^|]*\|\|/g, '▒▒▒').replace(/\s+/g, ' ').slice(0, 180);
-    return `<div class="post-card ${view.thread === p.id ? 'on' : ''}" data-act="thread" data-id="${p.id}">${avatar(p.as_name || p.author.display, 'sm')}<div class="grow" style="min-width:0"><div class="post-title">${esc(p.title || '(no title)')}</div>${(p.tags || []).length ? `<div class="tags">${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}<div class="post-snip">${esc(snip)}</div><div class="small faint">${esc(p.as_name || p.author.display)} · ${fmtTime(p.created)}</div></div><div class="post-count" title="Replies">💬 ${p.replies || 0}${p.last_reply ? `<div class="small faint">${fmtTime(p.last_reply)}</div>` : ''}</div></div>`;
+    return `<div class="post-card ${view.thread === p.id ? 'on' : ''}" data-act="thread" data-id="${p.id}">${avatar(p.as_name || p.author.display, 'sm', '', p.as_name ? null : p.author.id)}<div class="grow" style="min-width:0"><div class="post-title">${esc(p.title || '(no title)')}</div>${(p.tags || []).length ? `<div class="tags">${p.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}<div class="post-snip">${esc(snip)}</div><div class="small faint">${esc(p.as_name || p.author.display)} · ${fmtTime(p.created)}</div></div><div class="post-count" title="Replies">💬 ${p.replies || 0}${p.last_reply ? `<div class="small faint">${fmtTime(p.last_reply)}</div>` : ''}</div></div>`;
   }).join('')}</div>` : `<div class="empty"><h2>No posts${Forum.tag ? ' tagged ' + esc(Forum.tag) : ''} yet</h2><p class="dim">A forum keeps each topic in a post of its own, with a title, tags and its own replies.</p></div>`;
   main.innerHTML = h + '</div>';
   wireForum(acc, ch);

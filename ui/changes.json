@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.1.17",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Profile",
+        "items": [
+          "Choose your own profile picture in Settings > Profile: it shows in your round icon everywhere (messages, member lists, voice channels, calls, your profile card) instead of your initials, and everyone sees it change at once",
+          "comms cuts it square and makes it round; a moving GIF up to 2 MB keeps moving; Use my initials goes back"
+        ]
+      },
+      {
+        "title": "Updates",
+        "items": [
+          "comms looks for a new version when it opens and every 10 minutes while it's open; when there is one, a small note shows under the version at the top left, and nothing pops up"
+        ]
+      },
+      {
+        "title": "Android",
+        "items": [
+          "Settings > About: License and Parts made by others show their text (they were blank on phones)"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.16",
     "date": "2026-12-13",
     "groups": [

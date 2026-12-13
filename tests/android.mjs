@@ -195,6 +195,25 @@ try {
   ok(!svcs().includes('AlertService'), 'turning the setting off stops the service');
   await P.eval(`store.set('phoneAlerts', true); syncAlerts(); return 1`);
 
+  console.log('Settings > About on the phone');
+  for (const [f, title] of [['license.txt', 'License'], ['notices.txt', 'Parts made by others']]) {
+    await P.eval(`closeModal(); settingsDialog('about'); return 1`);
+    await P.until(`return !!document.querySelector('[data-f="${f}"]')`);
+    await P.eval(`document.querySelector('[data-f="${f}"]').click(); return 1`);
+    const n = await P.until(`const m = [...document.querySelectorAll('.modal')].pop(); const t = m ? m.textContent : ''; return t.length > 800 ? t.length : 0`, 8000);
+    ok(n > 800, `${title} shows its text (${n} characters; it used to be blank on Android)`);
+    if (f === 'notices.txt') phoneShot('p10-notices.png');
+  }
+  await P.eval(`closeModal(); closeModal(); return 1`);
+
+  console.log('profile picture from the phone');
+  const phoneId = await P.eval(`return accounts[0].state.user.id`);
+  ok(await P.eval(`const cv = document.createElement('canvas'); cv.width = 640; cv.height = 480; const g = cv.getContext('2d'); g.fillStyle = '#36c'; g.fillRect(0, 0, 640, 480);
+    const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'me.png', { type: 'image/png' });
+    const pic = await squarePicture(f); const up = await upload(accounts[0], pic, pic.name); await accounts[0].api('PATCH', '/api/me', { pic: up.path }); return true`), 'the phone saves a profile picture');
+  ok(await A.until(`return !!(accounts[0].pics && accounts[0].pics.get(${phoneId}))`, 8000), 'Ann sees it at once');
+  ok(await P.eval(`return typeof Android.checkUpdatesQuietly === 'function' && typeof window.commsUpdate === 'function'`), 'the phone checks for updates quietly (a small note, no pop-up)');
+
   for (const p of [P, A]) ok(p.errors.length === 0, `${p.name}: no script errors${p.errors.length ? ' — ' + p.errors.slice(0, 3).join(' | ') : ''}`);
 } catch (e) {
   console.error(e); failed++;

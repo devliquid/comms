@@ -209,6 +209,12 @@ try {
     const b = await new Promise((r) => c.toBlob(r, 'image/png')); pending.main = [new File([b], 'sunset-from-the-longhouse.png', { type: 'image/png' })]; ${set('textarea[data-draft=main]', 'The view from the new longhouse 🌅')} await send('main'); return 1`);
   await A.until(`const i = document.querySelector('.msg img'); return i && i.complete && i.naturalWidth > 0`, 10000);
   await sleep(800);
+  // Ann has a profile picture (a simple drawn sunset), so the pictures show what one looks like
+  await step('profile picture', () => A.eval(`const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g = cv.getContext('2d');
+    const sky = g.createLinearGradient(0, 0, 0, 512); sky.addColorStop(0, '#2b5876'); sky.addColorStop(1, '#f39c6b'); g.fillStyle = sky; g.fillRect(0, 0, 512, 512);
+    g.fillStyle = '#ffe28a'; g.beginPath(); g.arc(256, 300, 90, 0, Math.PI * 2); g.fill(); g.fillStyle = '#1e2a38'; g.fillRect(0, 330, 512, 182);
+    const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'ann.png', { type: 'image/png' });
+    const pic = await squarePicture(f); const up = await upload(accounts[0], pic, pic.name); await accounts[0].api('PATCH', '/api/me', { pic: up.path }); accounts[0].state.pic = up.path; setPic(accounts[0], accounts[0].state.user.id, up.path); render(); return 1`));
   await step('channel', () => A.shot('channel.png'));
   await step('message tools', async () => {
     await A.eval(`const st = document.createElement('style'); st.id = 'demo-hover'; st.textContent = '.msg.demo .tools { display: flex !important; } .msg.demo { background: rgba(255,255,255,.04); }'; document.head.appendChild(st); [...document.querySelectorAll('.msg')].find(m => m.textContent.includes('parked at the dock')).classList.add('demo'); return 1`);

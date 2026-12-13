@@ -55,6 +55,9 @@ android {
 
 val copyUi by tasks.registering(Copy::class) {
     from(rootProject.file("../ui"))
+    // Settings > About shows these; on a computer the host serves them, on the phone they come with the app
+    from(rootProject.file("../LICENSE.txt")) { rename { "license.txt" } }
+    from(rootProject.file("../THIRD-PARTY-NOTICES.txt")) { rename { "notices.txt" } }
     into(layout.buildDirectory.dir("generated/ui-assets"))
 }
 tasks.named("preBuild") { dependsOn(copyUi) }

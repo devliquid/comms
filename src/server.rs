@@ -290,7 +290,7 @@ impl AppState {
         }
     }
     /// Users who share a space with this one (for online/offline notices).
-    fn neighbours(&self, user: i64) -> Vec<i64> {
+    pub(crate) fn neighbours(&self, user: i64) -> Vec<i64> {
         let c = self.db.lock().unwrap();
         // people in a shared space, and friends
         let mut st = c
@@ -371,6 +371,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
         .route("/help.json", get(crate::ui::help_json))
+        .route("/api/pics", get(crate::social::pics))
         .route("/license.txt", get(crate::ui::license_txt))
         .route("/notices.txt", get(crate::ui::notices_txt))
         .route("/style.css", get(crate::ui::style_css))
@@ -630,6 +631,8 @@ struct UpdateMe {
     about: Option<String>,
     /// Your profile banner: a colour (#rrggbb), a picture uploaded here (/files/...), or "" for none.
     banner: Option<String>,
+    /// Your round profile picture: a picture uploaded here (/files/...), or "" for your initials.
+    pic: Option<String>,
     /// Whether everyone on this host sees you in Friends → Online.
     listed: Option<bool>,
     /// Changing the password: new auth key and the identity key sealed with the new password.
@@ -662,12 +665,18 @@ async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
     if let Some(l) = r.listed {
         c.execute("UPDATE users SET listed=?1 WHERE id=?2", params![l as i64, u.id]).map_err(dberr)?;
     }
+    let mut new_pic: Option<String> = None;
     if let Some(a) = &r.about {
         c.execute("UPDATE users SET about=?1 WHERE id=?2", params![crate::social::clean_about(a), u.id]).map_err(dberr)?;
     }
     if let Some(b) = &r.banner {
         let b = crate::social::clean_banner(b).ok_or(bad("a banner is a colour like #3366ff or a picture you uploaded"))?;
         c.execute("UPDATE users SET banner=?1 WHERE id=?2", params![b, u.id]).map_err(dberr)?;
+    }
+    if let Some(p) = &r.pic {
+        let p = crate::social::clean_banner(p).filter(|p| p.is_empty() || p.starts_with("/files/")).ok_or(bad("a profile picture is a picture you uploaded"))?;
+        c.execute("UPDATE users SET pic=?1 WHERE id=?2", params![p, u.id]).map_err(dberr)?;
+        new_pic = Some(p);
     }
     if let (Some(old), Some(new), Some(backup)) = (r.old_auth_key, r.auth_key, r.key_backup) {
         let (salt, hash): (String, String) = c.query_row("SELECT auth_salt, auth_hash FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(dberr)?;
@@ -676,6 +685,13 @@ async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
         }
         let salt = db::random_token(16);
         c.execute("UPDATE users SET auth_salt=?1, auth_hash=?2, key_backup=?3 WHERE id=?4", params![salt, db::hash_auth(&salt, &new), backup, u.id]).map_err(dberr)?;
+    }
+    drop(c);
+    if let Some(p) = new_pic {
+        // everyone who shares a space with them, their friends and their own devices see it change
+        let mut who = s.neighbours(u.id);
+        who.push(u.id);
+        s.push(&who, &json!({"t": "pic", "user": u.id, "pic": p}));
     }
     Ok(Json(json!({"ok": true})))
 }
@@ -714,14 +730,14 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     };
-    let (mutes, friends, blocks, about, banner, two_step, listed) = {
+    let (mutes, friends, blocks, about, banner, two_step, listed, pic) = {
         let c = s.db.lock().unwrap();
         let mut st = c.prepare("SELECT target FROM mutes WHERE user_id=?1").map_err(dberr)?;
         let m: Vec<String> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
         drop(st);
-        let (about, banner, totp, listed): (String, String, String, i64) =
-            c.query_row("SELECT about, banner, totp, listed FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(dberr)?;
-        (m, crate::social::friends_json(&s, &c, u.id), crate::social::blocks_json(&c, u.id), about, banner, totp.starts_with("on:"), listed != 0)
+        let (about, banner, totp, listed, pic): (String, String, String, i64, String) =
+            c.query_row("SELECT about, banner, totp, listed, pic FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(dberr)?;
+        (m, crate::social::friends_json(&s, &c, u.id), crate::social::blocks_json(&c, u.id), about, banner, totp.starts_with("on:"), listed != 0, pic)
     };
     // friends who are online, though they share no space
     for f in friends.as_array().into_iter().flatten() {
@@ -734,7 +750,7 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
     let space_invites = crate::social::space_invites_json(&s.db.lock().unwrap(), u.id);
     Ok(Json(json!({"user": u.json(), "space_invites": space_invites, "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
                    "mutes": mutes, "status": status, "status_text": status_text, "friends": friends, "blocks": blocks,
-                   "about": about, "banner": banner, "two_step": two_step, "listed": listed})))
+                   "about": about, "banner": banner, "two_step": two_step, "listed": listed, "pic": pic})))
 }
 
 #[derive(Deserialize)]

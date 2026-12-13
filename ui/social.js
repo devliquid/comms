@@ -32,7 +32,7 @@ async function profileCard(acc, uid, spaceId) {
   const nick = p.here && p.here.nick;
   const quiet = p.here && p.here.quiet_until;
   const fr = { yes: ['✓ Friends', 'friend-remove', 'Remove friend'], out: ['Request sent', 'friend-remove', 'Cancel request'], in: ['Wants to be friends', 'friend-add', 'Accept'] }[p.friend];
-  const m = modal(`<div class="profile"><div class="pf-banner" ${bannerStyle(acc, p.banner)}></div><div class="pf-top">${avatar(nick || p.display, 'xl')}<button class="icon pf-x" data-x="c">✕</button></div>
+  const m = modal(`<div class="profile"><div class="pf-banner" ${bannerStyle(acc, p.banner)}></div><div class="pf-top">${avatar(nick || p.display, 'xl', '', uid)}<button class="icon pf-x" data-x="c">✕</button></div>
     <h2 class="pf-name">${esc(nick || p.display)}${p.bot ? ' <span class="botag">BOT</span>' : ''}</h2>
     <div class="dim small">${nick ? esc(p.display) + ' · ' : ''}<span class="mono">${esc(p.addr)}</span></div>
     ${p.status_text ? `<div class="pf-status">${esc(p.status_text)}</div>` : ''}
@@ -68,7 +68,9 @@ function profileSettings(sec) {
   const colors = ['', '#5865f2', '#3ba55d', '#faa61a', '#ed4245', '#eb459e', '#2d9cdb', '#9b59b6', '#1abc9c', '#34495e'];
   const draw = () => {
     const b = st.banner || '';
-    sec.innerHTML = `<div class="pf-preview"><div class="pf-banner" ${bannerStyle(acc, b)}></div>${avatar(st.user.display, 'xl')}<b>${esc(st.user.display)}</b></div>
+    sec.innerHTML = `<div class="pf-preview"><div class="pf-banner" ${bannerStyle(acc, b)}></div>${avatar(st.user.display, 'xl', '', st.user.id)}<b>${esc(st.user.display)}</b></div>
+      <label>Profile picture</label><div class="row wrap" style="gap:8px"><button id="pf-face">🖼 Choose a picture…</button>${st.pic ? '<button class="ghost" id="pf-face-x">Use my initials</button>' : ''}</div>
+      <p class="small faint">It shows in the round icon everywhere: messages, member lists, calls and your profile. comms cuts it square and makes it round; a moving GIF (up to 2 MB) keeps moving.</p>
       <label>Banner</label><div class="row wrap" style="gap:6px">${colors.map((c) => `<button class="swatch ${c === b ? 'on' : ''}" data-ban="${c}" title="${c || 'None'}" style="${c ? 'background:' + c : ''}">${c ? '' : '∅'}</button>`).join('')}<input type="color" id="pf-col" value="${b.startsWith('#') ? b : '#5865f2'}" title="Any colour"><button id="pf-pic">Picture…</button></div>
       <p class="small faint">A wide picture works best (about 3 : 1), up to 4 MB.</p>
       <label>About me <span class="faint">(people see it on your profile card; **bold**, links and emoji work)</span></label><textarea id="pf-about" rows="4" maxlength="400">${esc(st.about || '')}</textarea>
@@ -82,10 +84,42 @@ function profileSettings(sec) {
       inp.onchange = async () => { const f = inp.files[0]; if (!f) return; if (f.size > 4 * 1024 * 1024) { toast('That picture is ' + fmtSize(f.size) + '; a banner can be up to 4 MB.', true); return; } try { const up = await upload(acc, f, f.name); await save({ banner: up.path }); } catch (e) { toast(e.message, true); } };
       inp.click();
     };
+    $('#pf-face').onclick = () => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp,image/gif';
+      inp.onchange = async () => {
+        const f = inp.files[0]; if (!f) return;
+        try {
+          const pic = await squarePicture(f);
+          const up = await upload(acc, pic, pic.name);
+          await acc.api('PATCH', '/api/me', { pic: up.path });
+          st.pic = up.path; setPic(acc, st.user.id, up.path); draw(); toast('Profile picture saved');
+        } catch (e) { toast(e.message, true); }
+      };
+      inp.click();
+    };
+    if ($('#pf-face-x')) $('#pf-face-x').onclick = async () => { try { await acc.api('PATCH', '/api/me', { pic: '' }); st.pic = ''; setPic(acc, st.user.id, ''); draw(); toast('Back to your initials'); } catch (e) { toast(e.message, true); } };
     $('#pf-about').oninput = (e) => ($('#pf-n').textContent = e.target.value.length + ' / 400');
     $('#pf-save').onclick = () => save({ about: $('#pf-about').value });
   };
   draw();
+}
+
+// A profile picture, cut to a square in the middle and made at most 512 pixels (a moving GIF stays as it is).
+async function squarePicture(file) {
+  if (file.type === 'image/gif') {
+    if (file.size > 2 * 1024 * 1024) throw new Error('That GIF is ' + fmtSize(file.size) + '; a moving profile picture can be up to 2 MB.');
+    return file;
+  }
+  if (file.size > 20 * 1024 * 1024) throw new Error('That picture is too big (' + fmtSize(file.size) + ').');
+  let img;
+  try { img = await createImageBitmap(file); } catch (e) { throw new Error('That file isn\'t a picture comms can read.'); }
+  const side = Math.min(img.width, img.height), size = Math.min(512, side);
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  let blob = await new Promise((r) => cv.toBlob(r, 'image/webp', 0.88));
+  if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.9));
+  return new File([blob], 'profile.' + (blob.type === 'image/webp' ? 'webp' : 'jpg'), { type: blob.type });
 }
 
 async function nickDialog(acc, sp, m) {
@@ -102,7 +136,7 @@ function renderFriends(main, acc) {
   const tab = view.friendsTab || 'all';
   const online = (f) => acc.online.has(f.id);
   const list = tab === 'online' ? all.filter((f) => f.state === 'yes' && online(f)) : tab === 'requests' ? all.filter((f) => f.state !== 'yes') : tab === 'blocked' ? [] : all.filter((f) => f.state === 'yes');
-  const row = (f) => `<div class="friend" data-act="profile" data-uid="${f.id}"><div style="position:relative">${avatar(f.display)}${f.state === 'yes' ? `<span class="sdot ${statusClass(f.status, online(f))}"></span>` : ''}</div><div class="grow" style="min-width:0"><b>${esc(f.display)}</b> <span class="faint small">${esc(f.name)}</span><div class="small dim">${f.state === 'in' ? 'Wants to be your friend' : f.state === 'out' ? 'Request sent' : esc(f.status_text || (online(f) ? STATUS[f.status || ''] : 'Offline'))}</div></div>
+  const row = (f) => `<div class="friend" data-act="profile" data-uid="${f.id}"><div style="position:relative">${avatar(f.display, '', '', f.id)}${f.state === 'yes' ? `<span class="sdot ${statusClass(f.status, online(f))}"></span>` : ''}</div><div class="grow" style="min-width:0"><b>${esc(f.display)}</b> <span class="faint small">${esc(f.name)}</span><div class="small dim">${f.state === 'in' ? 'Wants to be your friend' : f.state === 'out' ? 'Request sent' : esc(f.status_text || (online(f) ? STATUS[f.status || ''] : 'Offline'))}</div></div>
     ${f.state === 'in' ? `<button class="primary" data-act="friend-accept" data-name="${esc(f.name)}">Accept</button><button data-act="friend-remove" data-uid="${f.id}">Not now</button>` : f.state === 'out' ? `<button data-act="friend-remove" data-uid="${f.id}">Cancel</button>` : `<button class="icon" data-act="friend-msg" data-name="${esc(f.name)}" title="Message">✉</button><button class="icon" data-act="friend-remove" data-uid="${f.id}" data-confirm="1" title="Remove friend">✕</button>`}</div>`;
   const blocks = (acc.state.blocks || []);
   const reqs = friendRequests(acc) + (acc.state.space_invites || []).length;
@@ -113,7 +147,7 @@ function renderFriends(main, acc) {
     const mine = new Set(all.filter((f) => f.state === 'yes').map((f) => f.id));
     const ppl = (acc.onlinePeople || []).filter((p) => !mine.has(p.id));
     const btn = (p) => p.friend === 'out' ? '<button disabled>Request sent</button>' : p.friend === 'in' ? `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Accept</button>` : `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Add friend</button>`;
-    others = `<h4 class="online-head">On ${esc(acc.host)} right now${acc.onlinePeople ? ` · ${ppl.length}` : ''}</h4>` + (!acc.onlinePeople ? '<p class="dim">Looking…</p>' : ppl.length ? ppl.map((p) => `<div class="friend online-person" data-act="profile" data-uid="${p.id}"><div style="position:relative">${avatar(p.display)}<span class="sdot ${statusClass(p.status, true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${esc(p.status_text || STATUS[p.status || ''] || 'Online')}</div></div>${btn(p)}</div>`).join('') : '<p class="dim">Nobody else is on right now.</p>') + `<p class="small faint">People can hide themselves from this list in Settings → Privacy.</p>`;
+    others = `<h4 class="online-head">On ${esc(acc.host)} right now${acc.onlinePeople ? ` · ${ppl.length}` : ''}</h4>` + (!acc.onlinePeople ? '<p class="dim">Looking…</p>' : ppl.length ? ppl.map((p) => `<div class="friend online-person" data-act="profile" data-uid="${p.id}"><div style="position:relative">${avatar(p.display, '', '', p.id)}<span class="sdot ${statusClass(p.status, true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${esc(p.status_text || STATUS[p.status || ''] || 'Online')}</div></div>${btn(p)}</div>`).join('') : '<p class="dim">Nobody else is on right now.</p>') + `<p class="small faint">People can hide themselves from this list in Settings → Privacy.</p>`;
   }
   const invites = tab === 'requests' ? (acc.state.space_invites || []).map((iv) => `<div class="friend"><div class="tile-mini">${esc(initials(iv.name))}</div><div class="grow" style="min-width:0"><b>${esc(iv.name)}</b><div class="small dim">${esc(iv.from.display)} invited you to this space</div></div><button class="primary" data-act="space-invite-join" data-id="${iv.space_id}">Join</button><button data-act="space-invite-no" data-id="${iv.space_id}">No thanks</button></div>`).join('') : '';
   main.innerHTML = `<div class="main-head"><span class="title">👥 Friends</span><div class="subtabs inline">${[['online', 'Online'], ['all', 'All'], ['requests', 'Requests' + (reqs ? ` <span class="badge sm">${reqs}</span>` : '')], ['blocked', 'Blocked']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="friends-tab" data-tab="${k}">${l}</button>`).join('')}</div></div>
@@ -166,7 +200,7 @@ async function invitePeopleDialog(acc, sp) {
     const fids = new Set(friends.map((f) => f.id));
     const others = (acc.onlinePeople || []).filter((p) => !members.has(p.id) && !fids.has(p.id));
     const on = (id) => acc.online.has(id);
-    const row = (p, friend) => `<div class="friend"><div style="position:relative">${avatar(p.display)}<span class="sdot ${statusClass(p.status, friend ? on(p.id) : true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${friend ? (on(p.id) ? 'Friend · online' : 'Friend') : 'Online now'}</div></div>${done[p.id] ? `<button disabled>${esc(done[p.id])}</button>` : `<button class="primary" data-add="${p.id}" title="${friend ? 'Adds them straight in: the space shows up on their left bar' : 'The space shows up on their left bar as an invitation they can join'}">${friend ? 'Add' : 'Invite'}</button>`}</div>`;
+    const row = (p, friend) => `<div class="friend"><div style="position:relative">${avatar(p.display, '', '', p.id)}<span class="sdot ${statusClass(p.status, friend ? on(p.id) : true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${friend ? (on(p.id) ? 'Friend · online' : 'Friend') : 'Online now'}</div></div>${done[p.id] ? `<button disabled>${esc(done[p.id])}</button>` : `<button class="primary" data-add="${p.id}" title="${friend ? 'Adds them straight in: the space shows up on their left bar' : 'The space shows up on their left bar as an invitation they can join'}">${friend ? 'Add' : 'Invite'}</button>`}</div>`;
     return `<h4 class="online-head">Your friends</h4>${friends.length ? friends.map((f) => row(f, true)).join('') : '<p class="dim small">No friends to add. Make friends in 👥 Friends.</p>'}
       <h4 class="online-head">Online on ${esc(acc.host)}</h4>${!acc.onlinePeople ? '<p class="dim small">Looking…</p>' : others.length ? others.map((p) => row(p, false)).join('') : '<p class="dim small">Nobody else is on right now.</p>'}`;
   };
@@ -326,7 +360,7 @@ async function reportsDialog(acc, sp, closed = false) {
   const m = modal(`<div class="row"><h3 class="grow" style="margin:0">🚩 ${closed ? 'Handled reports' : 'Reports'} in ${esc(sp.name)}</h3><button data-x="sw">${closed ? 'Open reports' : 'Handled ones'}</button><button class="icon" data-x="c">✕</button></div>
     <div class="report-list">${list.map((r, i) => `<div class="report"><div class="small dim"><b>${esc(r.by || '?')}</b> reported a message in #${esc(r.channel || '?')} · ${new Date(r.created).toLocaleString()}</div>
       ${r.reason ? `<div class="r-reason">“${esc(r.reason)}”</div>` : ''}
-      <div class="r-msg">${avatar(r.message.author ? r.message.author.display : '?', 'sm')}<div class="grow"><b>${esc(r.message.author ? r.message.author.display : '?')}</b> <span class="faint small">${r.message.created ? new Date(r.message.created).toLocaleString() : ''}</span><div>${md(r.message.body || '')}${(r.message.files || []).map((f) => '<div class="small">📎 ' + esc(f.name) + '</div>').join('')}</div>${r.still_there ? '' : '<div class="small faint">(the message has been deleted since)</div>'}</div></div>
+      <div class="r-msg">${avatar(r.message.author ? r.message.author.display : '?', 'sm', '', r.message.author && r.message.author.id)}<div class="grow"><b>${esc(r.message.author ? r.message.author.display : '?')}</b> <span class="faint small">${r.message.created ? new Date(r.message.created).toLocaleString() : ''}</span><div>${md(r.message.body || '')}${(r.message.files || []).map((f) => '<div class="small">📎 ' + esc(f.name) + '</div>').join('')}</div>${r.still_there ? '' : '<div class="small faint">(the message has been deleted since)</div>'}</div></div>
       ${r.closed ? `<div class="small dim">✓ ${esc(r.outcome || 'handled')} · ${esc(r.closed_by || '')} · ${new Date(r.closed).toLocaleString()}</div>` : `<div class="row wrap" style="gap:6px">
         ${r.still_there ? `<button data-go="${i}">Show it</button><button data-del="${i}" class="danger">Delete it</button>` : ''}
         ${r.author_id && can(sp, 'timeout') ? `<button data-to="${i}">Time-out…</button>` : ''}${r.author_id && can(sp, 'ban') ? `<button data-ban="${i}" class="danger">Ban…</button>` : ''}
@@ -783,7 +817,7 @@ function drawPodium(stage, c, pd, tiles) {
   const speakers = tiles.filter((t) => !t.listener), listeners = tiles.filter((t) => t.listener);
   const hands = listeners.filter((t) => t.hand);
   const vids = speakers.filter((t) => t.stream);
-  const face = (t, big) => `<div class="pd-person ${big ? 'big' : ''}" data-key="${esc(t.key)}">${avatar(t.avatar, big ? 'lg' : '', `data-speak="${esc(t.key)}"`)}<div class="small pd-name">${esc(t.label)}${t.hand ? ' ✋' : ''}${t.user && t.user.muted && !t.listener ? ' 🎙̸' : ''}</div>
+  const face = (t, big) => `<div class="pd-person ${big ? 'big' : ''}" data-key="${esc(t.key)}">${avatar(t.avatar, big ? 'lg' : '', `data-speak="${esc(t.key)}"`, +String(t.key).split(':')[0] || null, Voice.call && Voice.call.acc)}<div class="small pd-name">${esc(t.label)}${t.hand ? ' ✋' : ''}${t.user && t.user.muted && !t.listener ? ' 🎙̸' : ''}</div>
     ${pd.mod && t.user && !t.me ? `<div class="pd-acts">${t.listener ? `<button class="small" data-act="stage-up" data-uid="${t.user.user_id}" title="Bring up to speak">⬆ Speak</button>` : `<button class="small" data-act="stage-listen" data-uid="${t.user.user_id}" title="Back to listening">⬇</button>`}</div>` : ''}
     ${!t.me && !t.listener ? `<button class="icon pd-vol" data-act="user-menu" data-peer="${esc(t.key)}" title="Volume">🔊</button>` : ''}</div>`;
   stage.className = 'stage podium';
