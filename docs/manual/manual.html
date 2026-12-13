@@ -74,12 +74,12 @@
   <ol>
     <li><a href="#welcome">Welcome to comms</a></li>
     <li><a href="#install">Getting comms</a><ul><li>Windows, Linux, Android · desktop shortcut · updates</li></ul></li>
-    <li><a href="#account">Your account</a><ul><li>Hosts · creating an account · signing in · several hosts</li></ul></li>
+    <li><a href="#account">Your account</a><ul><li>Hosts · creating an account · signing in · several hosts · two-step sign-in · your profile</li></ul></li>
     <li><a href="#tour">A tour of the screen</a></li>
     <li><a href="#spaces">Spaces and channels</a><ul><li>Create or join · invite · channels inside channels · forums · roles</li></ul></li>
-    <li><a href="#messages">Messages</a><ul><li>Pictures and files · reactions · replies · editing · threads · mentions · pins · code · spoilers · slash commands · polls · saved messages · search · voice typing</li></ul></li>
-    <li><a href="#private">Private conversations</a><ul><li>End-to-end encryption · safety numbers</li></ul></li>
-    <li><a href="#calls">Voice calls, camera and screen sharing</a></li>
+    <li><a href="#messages">Messages</a><ul><li>Pictures and files · voice messages · stickers · forwarding · link previews · reactions · replies · editing · threads · mentions · pins · code · spoilers · slash commands · polls · saved messages · search · voice typing · reporting</li></ul></li>
+    <li><a href="#private">Private conversations</a><ul><li>End-to-end encryption · safety numbers · friends · blocking</li></ul></li>
+    <li><a href="#calls">Voice calls, camera and screen sharing</a><ul><li>The sound pad · the Podium · people limits · bigger calls</li></ul></li>
     <li><a href="#watch">Watch together</a></li>
     <li><a href="#events">Event cards</a></li>
     <li><a href="#models">3D models</a></li>
@@ -87,7 +87,7 @@
     <li><a href="#servers">Servers</a><ul><li>Game servers · any game · servers that aren't games · the console</li></ul></li>
     <li><a href="#status">Your status, sounds and alerts</a></li>
     <li><a href="#settings">Settings, page by page</a></li>
-    <li><a href="#moderation">Running a space</a><ul><li>Roles and permissions · channel permissions · moderation · emojis · webhooks · bots</li></ul></li>
+    <li><a href="#moderation">Running a space</a><ul><li>Roles and permissions · channel permissions · moderation · time-outs · slow mode · filters · reports · activity log · invite codes · nicknames · emojis, stickers and sounds · webhooks · bots</li></ul></li>
     <li><a href="#hosting">Hosting your own server</a></li>
     <li><a href="#phone">comms on a phone</a></li>
     <li><a href="#trouble">Questions and problems</a></li>
@@ -171,6 +171,22 @@
   <h3>Changing your name or password</h3>
   <p><b>Settings → Account</b> has your display name, a <b>Change password</b> button, <b>Sign out</b>, and your <b>encryption key</b>: a row of numbers people can compare with you to be sure it's really you (see chapter 7).</p>
   <figure><img src="img/settings-account.png"><figcaption>Settings → Account.</figcaption></figure>
+  <h3>Two-step sign-in</h3>
+  <p>Two-step sign-in keeps your account safe even if someone learns your password: signing in also needs a six-digit code from an authenticator app on your phone (any app that makes such codes, such as the one built into your phone's password manager).</p>
+  <ol class="steps">
+    <li>Open <b>Settings → Account</b> and click <b>🔐 Two-step sign-in</b>.</li>
+    <li>Scan the square code with your authenticator app (or type the letters under it).</li>
+    <li>Type the six-digit code the app shows and click <b>Turn on</b>.</li>
+    <li>comms shows ten <b>recovery codes</b>. Write them down or print them: each one signs you in once if you lose your phone.</li>
+  </ol>
+  <figure class="half"><img src="img/twostep.png"><figcaption>Setting up two-step sign-in.</figcaption></figure>
+  <p>From then on the sign-in box asks for a code after your password. The same button turns it off again or makes new recovery codes (both need a code).</p>
+  <h3>Your profile</h3>
+  <p><b>Settings → Profile</b> has a short <b>About me</b> and a <b>banner</b> colour or picture. Click anyone's name in the chat or the member list to see their profile card: their banner, about me, roles, and buttons to message them, add them as a friend or block them.</p>
+  <div class="two">
+    <figure><img src="img/settings-profile.png"><figcaption>Settings → Profile.</figcaption></figure>
+    <figure><img src="img/profile.png"><figcaption>Cat's profile card.</figcaption></figure>
+  </div>
 </section>
 
 <!-- 4 -->
@@ -228,7 +244,7 @@
     <li>To <b>join</b> one: paste the invite code someone gave you and click <b>Join</b>.</li>
   </ol>
   <h3>Inviting people</h3>
-  <p>Open the space menu (▾ next to the space name) and choose <b>✉ Invite people</b>. (The same menu has <b>New channel</b>, <b>Mark all as read</b>, <b>Rename space</b>, <b>Banned people</b>, <b>Delete space</b> and <b>Leave space</b>, depending on your role.) Copy the code and send it to your friends. <b>Make a new code</b> stops the old one from working, which is handy if a code got shared too widely.</p>
+  <p>Open the space menu (▾ next to the space name) and choose <b>✉ Invite people</b>. (The same menu has <b>New channel</b>, <b>Mark all as read</b>, <b>Rename space</b>, <b>Banned people</b>, <b>Delete space</b> and <b>Leave space</b>, depending on your role.) Copy the code and send it to your friends. <b>Make a new code</b> stops the old one from working, which is handy if a code got shared too widely. The same box can make extra codes that stop after a while or after a number of uses (chapter 16).</p>
   <div class="two">
     <figure><img src="img/space-menu.png"><figcaption>The space menu.</figcaption></figure>
     <figure><img src="img/invite.png"><figcaption>The invite code.</figcaption></figure>
@@ -238,7 +254,8 @@
   <figure class="half"><img src="img/new-channel.png"><figcaption>Making a new channel.</figcaption></figure>
   <ul>
     <li><b>Text channel</b> (#): for messages, files, events and threads.</li>
-    <li><b>Voice channel</b> (🔊): click it to join the call. Everyone in it is listed under it.</li>
+    <li><b>Voice channel</b> (🔊): click it to join the call. Everyone in it is listed under it. A voice channel can have a <b>people limit</b>; the list then shows how full it is, such as <b>1/4</b>.</li>
+    <li><b>Podium</b> (🎤): a call where a few people speak and everyone else listens, for talks, game nights with a host, or Q&amp;A (chapter 8).</li>
     <li><b>Category</b>: a heading that groups channels, such as TALK or GAMES. Click it to fold it.</li>
     <li><b>Channels inside channels</b>: point at a channel and click <b>＋</b> to add one inside it, up to 6 levels deep. A ▼ folds them away.</li>
     <li><b>Forum</b> (🗂): every topic is a post of its own (see below).</li>
@@ -274,6 +291,20 @@
   <p>Type in the message box and press <kbd>Enter</kbd> to send. <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Messages can use simple formatting: <code>**bold**</code>, <code>*italic*</code>, <code>~~crossed out~~</code>, <code>`code`</code>, <code>```</code> blocks of code and <code>||spoilers||</code>. Links are clickable, and <code>[text](https://…)</code> makes a link with your own words.</p>
   <h3>Pictures, videos and files</h3>
   <p>Drag files anywhere onto the window and let go: they are sent at once (to the thread if you drop them on its side panel). Or click <b>📎</b>, or paste a picture: those wait above the message box so you can write something with them, and go when you press Enter. Pictures, videos and sound files show in the chat: videos and sound can be played and skipped through. Text files (such as .txt, .xml, .json, logs and code) get a <b>View</b> button that shows them in comms, coloured like code, as well as <b>Download</b>. Other files show with their name and size and a download button. Videos in formats the app can't play, such as AVI, say so and can still be downloaded. The host decides how big files can be (often 100 or 500 MB); the sign-in box shows the limit.</p>
+  <h3>Voice messages</h3>
+  <p>Hold <b>🎙️</b> at the right of the message box and talk; let go to send. A short tap starts a recording that keeps going until you press <b>Send</b> (or 🗑 to throw it away). A voice message plays in a round card with its length and a wave of how loud it was; click the wave to jump, and <b>1×</b> plays it faster. In private conversations voice messages are end-to-end encrypted like everything else.</p>
+  <div class="two">
+    <figure><img src="img/voice-recording.png"><figcaption>Recording: let go to send.</figcaption></figure>
+    <figure><img src="img/voice-message.png"><figcaption>A voice message in the chat.</figcaption></figure>
+  </div>
+  <h3>Stickers</h3>
+  <p>A space can have its own stickers: big pictures sent as a message of their own. Click <b>🖼️</b> next to the message box and pick one. Moderators add them (chapter 16).</p>
+  <figure class="half"><img src="img/sticker-pick.png"><figcaption>Picking a sticker.</figcaption></figure>
+  <h3>Forwarding</h3>
+  <p>Click <b>↪</b> in a message's tools to send it on to another channel or private conversation. Type to find the place and click it. The copy says <b>Forwarded from</b> who wrote it and where. Forwarding a private message into a channel lets everyone there (and the host) read it, so comms reminds you.</p>
+  <figure class="half"><img src="img/forward.png"><figcaption>Forwarding Cat's message.</figcaption></figure>
+  <h3>Link previews</h3>
+  <p>Links in messages show a small card with the page's title, a short description and its picture. The host fetches the page, so the website sees the host rather than you. <b>Settings → Chat</b> turns previews off, and has a separate choice for private conversations (off at first, as a preview asks the host to fetch the link).</p>
   <h3>The message tools</h3>
   <p>Point at a message to see its tools:</p>
   <figure><img src="img/message-tools.png"><figcaption>From left: react, reply, start a thread, pin, delete, and more. Your own messages also have ✎ edit.</figcaption></figure>
@@ -295,6 +326,8 @@
   <figure><img src="img/mention.png"><figcaption>Typing @c suggests Cat.</figcaption></figure>
   <h3>Unread messages</h3>
   <p>Channels with unread messages are bold; a red number counts mentions of you. comms remembers what you have read on the host, so your phone and computer agree.</p>
+  <h3>Reporting a message</h3>
+  <p>If a message breaks the rules, click <b>🚩</b> in its tools, say why, and send. The space's moderators see it in their list of reports; the person who wrote it isn't told who reported it.</p>
   <h3>Pins</h3>
   <p>Moderators and up can pin important messages (📌 in the message tools). Click <b>📌</b> at the top of a channel to see all its pins, and click one to jump to it.</p>
   <figure><img src="img/pins.png"><figcaption>The pinned messages of #lobby.</figcaption></figure>
@@ -349,6 +382,11 @@
   <h3>Safety numbers</h3>
   <p>To be completely sure nobody is listening in between you, open the ⋯ menu of the conversation and choose <b>Safety numbers</b>. Compare the numbers with the other person, face to face or on a call. If they match, your conversation is safe.</p>
   <figure class="half"><img src="img/safety.png"><figcaption>Safety numbers.</figcaption></figure>
+  <h3>Friends</h3>
+  <p>Click <b>👥 Friends</b> at the top of your conversations. <b>Add a friend</b> sends a request by name (<code>name@host</code> for other hosts); they accept it on their Requests tab. Friends see when you're online even without a shared space, and you can message them in one click. The tabs show who's online, all your friends, requests, and the people you blocked.</p>
+  <figure><img src="img/friends.png"><figcaption>The Friends page, with a request from Dan.</figcaption></figure>
+  <h3>Blocking</h3>
+  <p>Choose <b>Block</b> on someone's profile card or in their menu. A blocked person can't message you privately, call you or send you friend requests, and their messages in spaces are folded away (click <b>Show</b> to read one anyway). Unblock them on the Friends page's <b>Blocked</b> tab.</p>
   <div class="note"><b>Good to know:</b> messages in a space's channels are <i>not</i> end-to-end encrypted: the host can read them, like a forum, so new members can see the history. Use a private conversation for anything personal.</div>
 </section>
 
@@ -366,6 +404,7 @@
     <tr><td>📷 <b>Camera</b></td><td>Turns your camera on or off.</td></tr>
     <tr><td>📺 <b>Share screen</b></td><td>Shares your whole screen or one window, with its sound if you like (computers only).</td></tr>
     <tr><td>🎬 <b>Watch together</b></td><td>A shared video player (chapter 9).</td></tr>
+    <tr><td>🔉 <b>Sounds</b></td><td>The space's sound pad (below), when it has sounds.</td></tr>
     <tr><td>✆ <b>Leave</b></td><td>Leaves the call.</td></tr>
   </table>
   <p><b>Back to chat</b> at the top right shows the channel again while you stay in the call; the call keeps going in a small box at the bottom left.</p>
@@ -375,7 +414,20 @@
   <p>Click the 🔊 button on a person's tile (or right-click them in the channel list) to set <b>their volume</b> (up to 400%), the volume of their stream, a <b>noise filter</b> just for them, <b>mute for me</b>, and which speakers or headset they play on.</p>
   <h3>Push to talk</h3>
   <p>Normally your microphone sends sound when you speak. In <b>Settings → Voice &amp; audio</b> you can switch to <b>push to talk</b>: the microphone is on only while you hold a key or mouse side button of your choice. On Windows the key works even when another program is in front. Calls on phones get a <b>Hold to talk</b> button.</p>
-  <div class="tip"><b>Tip:</b> calls go straight between the people in them and are encrypted. They work best with up to about 8 people.</div>
+  <h3>The sound pad</h3>
+  <p>A space can have short sounds (an air horn, a drum roll, applause) that anyone in a call can play for everyone in it. Click <b>🔉 Sounds</b> in the call and pick one. <b>Hear sounds</b> and the slider in the same box turn them off or down just for you. To stop the noise, each person can play one sound every 3 seconds, and a sound stops after 15 seconds.</p>
+  <figure class="half"><img src="img/sound-pad.png"><figcaption>The sound pad in a call.</figcaption></figure>
+  <h3>The Podium</h3>
+  <p>A <b>🎤 Podium</b> is a call for an audience. Moderators (and anyone with the Podium permission) speak; everyone else joins as a listener with their microphone off.</p>
+  <ul>
+    <li>Listeners click <b>✋ Raise hand</b> to ask to speak.</li>
+    <li>Moderators see who's asking and click <b>⬆ Speak</b> to bring them up, or <b>⬇</b> to send a speaker back to listening.</li>
+    <li>Speakers can <b>⬇ Step down</b> by themselves.</li>
+  </ul>
+  <figure><img src="img/podium.png"><figcaption>A Podium: Ann speaks, Dan raised his hand.</figcaption></figure>
+  <h3>Bigger calls</h3>
+  <p>Calls go straight between the people in them and are end-to-end encrypted. With five or more people that gets heavy, so the call moves to the <b>host's relay</b>: everyone sends their sound and video to the host once, and the host passes it on. The top of the call then says <b>Through the host's relay</b>: it is still encrypted on the way, but the host can read it, so it isn't end-to-end encrypted. If the relay can't be reached, the call stays direct.</p>
+  <div class="tip"><b>Tip:</b> a voice channel can have a people limit (chapter 16), handy for a two-person game queue or a small study room.</div>
 </section>
 
 <!-- 9 -->
@@ -494,6 +546,7 @@
   <p><b>Custom status…</b> adds a short message under your name, such as "Raiding, back at 9".</p>
   <h3>Sounds and alerts</h3>
   <p><b>Settings → Sounds &amp; alerts</b> turns each sound on or off: new messages, mentions, people joining or leaving your call, mute and unmute. Set the sound volume and press <b>▶ Try</b> to hear them. Notifications on your computer or phone appear for mentions and private messages while comms is in the background.</p>
+  <p><b>Phones: alerts while comms is closed.</b> On Android, comms keeps a small, quiet connection to your hosts so you get alerts for mentions, replies, private messages and calls even when the app is closed (it shows as "Ready for messages" in the notification shade). It doesn't use Google's push service, so nothing about your messages goes through Google. Private messages only say who wrote; the text stays encrypted until you open comms. In <b>Settings → Sounds &amp; alerts</b>, <b>Alerts while comms is closed</b> turns this off, and <b>Let alerts arrive on time</b> asks Android not to delay them while the phone sleeps.</p>
   <figure><img src="img/settings-sounds.png"><figcaption>Settings → Sounds &amp; alerts.</figcaption></figure>
 </section>
 
@@ -581,6 +634,35 @@
     <li><b>Remove from space</b> (kick): they can come back with an invite code.</li>
     <li><b>Ban from space</b>: removes them and stops them from rejoining. You can give a reason that only moderators see. The space menu's <b>Banned people</b> lists them, with <b>Unban</b>.</li>
   </ul>
+  <h3>Time-outs</h3>
+  <p><b>⏸ Time-out…</b> in someone's menu gives them a break from 1 minute to a week, with a reason that goes in the activity log. During a time-out they can read but not write, react, attach files, join calls or play sounds, and they're taken out of any call they're in. <b>End the time-out</b> in the same box lifts it early.</p>
+  <figure class="half"><img src="img/timeout.png"><figcaption>A time-out for Dan.</figcaption></figure>
+  <h3>Nicknames</h3>
+  <p>Everyone can set a <b>nickname</b> for themselves in a space (their own menu → <b>✎ Nickname…</b>); moderators can change other people's. It shows instead of their display name in that space only.</p>
+  <figure class="half"><img src="img/nickname.png"><figcaption>Giving Dan a nickname in Game Night.</figcaption></figure>
+  <h3>Slow mode</h3>
+  <p>In a channel's ⚙ settings, <b>Slow mode</b> lets each person send one message every few seconds up to every hour. The top of the channel says so, and the message box counts down. Moderators aren't slowed down.</p>
+  <h3>Word and spam filters</h3>
+  <p><b>space menu → 🧹 Automatic filters</b> stops messages before they're posted, and tells the writer why:</p>
+  <ul>
+    <li><b>Words and phrases that aren't allowed</b>: one per line; <code>bad*</code> also catches "badly", and whole phrases work too.</li>
+    <li><b>No links</b>, <b>No invites to other chat apps</b>, <b>No shouting</b> (mostly capitals), <b>No flooding</b> (more than 5 messages in 10 seconds, or the same message again and again), and the most people one message may @mention.</li>
+    <li><b>When a message is stopped</b>: just don't send it, or also give a 10-minute time-out.</li>
+    <li><b>Roles the filters leave alone</b>. Moderators, admins and bots are never filtered. Every stopped message goes in the activity log.</li>
+  </ul>
+  <figure><img src="img/filters.png"><figcaption>The space's filters.</figcaption></figure>
+  <h3>Reports</h3>
+  <p>Messages people report with 🚩 go to <b>space menu → 🚩 Reports</b> (the menu shows how many are open). Each report keeps a copy of the message as it was, so it stays even if the writer deletes it. <b>Show it</b>, <b>Delete it</b>, <b>Time-out…</b> and <b>Ban…</b> are right there; then click <b>Done</b>, or <b>Nothing wrong</b>. <b>Handled ones</b> shows the old reports.</p>
+  <figure><img src="img/reports.png"><figcaption>An open report.</figcaption></figure>
+  <h3>The activity log</h3>
+  <p><b>space menu → 📜 Activity log</b> lists what moderators and admins did: deleted messages, kicks, bans, time-outs, role changes, channel changes, new invite codes and more, with who and when. Pick a kind of action to see only those.</p>
+  <figure><img src="img/audit.png"><figcaption>The activity log.</figcaption></figure>
+  <h3>Invite codes</h3>
+  <p><b>space menu → ✉ Invite people</b> shows the main code, which never runs out, and <b>codes that run out</b>: each works for an hour up to 30 days (or ever) and for a number of uses, with a note of who it's for. The list shows how often each was used; 🗑 stops one at once.</p>
+  <figure><img src="img/invites.png"><figcaption>Invite codes.</figcaption></figure>
+  <h3>People limits on voice channels</h3>
+  <p>In a voice channel's ⚙ settings, <b>Most people</b> sets how many can be in its call (0 means no limit). When it's full, the next person is told so. People who manage channels can still join.</p>
+  <figure class="half"><img src="img/people-limit.png"><figcaption>A voice channel for two.</figcaption></figure>
   <h3>Good habits</h3>
   <ul>
     <li>Put the rules in the wiki and pin a message pointing to them.</li>
@@ -590,6 +672,12 @@
   <h3>The space's own emojis</h3>
   <p><b>space menu → 😀 Emojis</b> adds pictures (PNG, GIF, WebP or JPEG, up to 512 KB, square looks best) as emojis everyone in the space can use as <code>:name:</code> and as reactions. Up to 200 per space.</p>
   <figure class="half"><img src="img/emojis.png"><figcaption>The space's emojis.</figcaption></figure>
+  <h3>Stickers and the sound pad</h3>
+  <p><b>space menu → 🖼 Stickers</b> adds stickers (PNG, GIF, WebP or JPEG up to 1 MB, up to 100 per space). <b>space menu → 🔉 Sound pad</b> adds short sounds (MP3, OGG, WAV, WebM or M4A up to 1 MB, up to 48 per space), each with an emoji and a loudness; click a sound's emoji to hear it. Both need the permission to manage emojis.</p>
+  <div class="two">
+    <figure><img src="img/stickers.png"><figcaption>The space's stickers.</figcaption></figure>
+    <figure><img src="img/sounds.png"><figcaption>The space's sound pad.</figcaption></figure>
+  </div>
   <h3>Webhooks: let other programs post</h3>
   <p>A webhook is a secret address that another program can post messages to, without an account: a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, GitHub, or a script of your own. Open <b>space menu → 🔌 Webhooks &amp; bots</b>, type a name, pick the channel and click <b>＋ Webhook</b>. <b>Copy</b> gives you the address to paste into the other program.</p>
   <ul>
@@ -624,7 +712,7 @@
     <li><b>Address people use:</b> leave empty to use this computer's address on your home network. For friends elsewhere, type your public address or domain name.</li>
     <li>Click <b>Apply</b>. When it says it is running, click <b>Sign in to it</b> and create your account there.</li>
   </ol>
-  <p>People on your home network can join straight away. For friends over the internet, forward <b>TCP port 8740</b> (and <b>UDP 3478</b> for calls) on your router to this computer. The host runs as long as comms is open (on Linux it keeps running after you close the window).</p>
+  <p>People on your home network can join straight away. For friends over the internet, forward <b>TCP port 8740</b> (and <b>UDP 3478 and 3479</b> for calls) on your router to this computer. The host runs as long as comms is open (on Linux it keeps running after you close the window).</p>
   <h3>Where files are kept</h3>
   <p>Open <b>Where files are kept</b> to store uploads somewhere other than comms' own folder:</p>
   <ul>

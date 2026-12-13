@@ -15,7 +15,8 @@ fs.rmSync(scratch, { recursive: true, force: true });
 fs.mkdirSync(scratch, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
-const IMG = new URL('./img/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+// COMMS_SHOTS_DIR sends them elsewhere, for a trial run that leaves the manual's pictures alone.
+const IMG = process.env.COMMS_SHOTS_DIR || new URL('./img/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 fs.mkdirSync(IMG, { recursive: true });
 const taken = [];
 const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
@@ -141,7 +142,8 @@ const rcon = net.createServer((sock) => {
 });
 await new Promise((r) => rcon.listen(25711, '127.0.0.1', r));
 
-const step = async (name, f) => { try { await f(); } catch (e) { console.log('  FAIL ' + name + ': ' + e.message); failed++; } };
+// a step that hangs (a dialog waiting for an answer) fails after 90 seconds instead of stopping the run
+const step = async (name, f) => { try { await Promise.race([f(), sleep(90000).then(() => { throw new Error('took too long'); })]); } catch (e) { console.log('  FAIL ' + name + ': ' + e.message); failed++; } };
 const H = 60 * 60 * 1000;
 try {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(HOST + '/api/info')).ok) break; } catch (e) {} await sleep(100); }
@@ -400,8 +402,95 @@ try {
     for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
   });
 
+  // people: profiles, friends, moderation
+  const close = `closeModal(); document.querySelectorAll('.menu, .toast').forEach((e) => e.remove()); return 1`;
+  await api(cat, 'PATCH', '/api/me', { about: 'Builder of longhouses. Usually on Fridays after 8.', banner: '#2f6f5e' }).catch(() => {});
+  await step('profile', async () => { await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(500); await A.eval(`await profileCard(accounts[0], ${cat.id}, ${sp.id}); return 1`); await sleep(700); await A.shot('profile.png'); await A.eval(close); });
+  await step('profile settings', async () => { await A.eval(`settingsDialog('profile'); return 1`); await sleep(700); await A.shot('settings-profile.png'); await A.eval(close); });
+  await step('friends', async () => {
+    await api(bob, 'POST', '/api/friends', { name: 'ann' }).catch(() => {});
+    await A.eval(`await accounts[0].api('POST', '/api/friends', { name: 'bob' }); return 1`).catch(() => {});
+    await api(dan, 'POST', '/api/friends', { name: 'ann' }).catch(() => {});
+    await A.eval(`document.querySelector('.rail [data-act=home]').click(); return 1`); await sleep(300);
+    await A.eval(`document.querySelector('[data-act=friends]').click(); return 1`); await sleep(600);
+    await A.eval(`document.querySelector('[data-act=friends-tab][data-tab=all], [data-act=friends-tab]')?.click(); return 1`); await sleep(500);
+    await A.shot('friends.png');
+    await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`);
+  });
+  await step('nickname', async () => { await A.eval(`const sp = accounts[0].space(${sp.id}); nickDialog(accounts[0], sp, sp.members.find((m) => m.id === ${dan.id})); return 1`); await sleep(500); await A.eval(`const i = document.querySelector('.modal input'); if (i) { i.value = 'Dan the Builder'; i.dispatchEvent(new Event('input', { bubbles: true })); } return 1`); await A.shot('nickname.png'); await A.eval(close); });
+  await step('time-out', async () => { await A.eval(`const sp = accounts[0].space(${sp.id}); await timeoutDialog(accounts[0], sp, sp.members.find((m) => m.id === ${dan.id})); return 1`); await sleep(500); await A.shot('timeout.png'); await A.eval(close); });
+  await step('invites', async () => {
+    await A.eval(`await accounts[0].api('POST', '/api/spaces/${sp.id}/invites', { max_uses: 10, hours: 24, note: 'Friday group' }); return 1`).catch(() => {});
+    await A.eval(`await invitesDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(600); await A.shot('invites.png'); await A.eval(close);
+  });
+  await step('filters', async () => { await A.eval(`await filtersDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(600); await A.shot('filters.png'); await A.eval(close); });
+  await step('reports', async () => {
+    const bad = await say(dan, lobby.id, 'buy cheap gold at my site, best prices!!!').catch(() => null);
+    if (bad) await api(bob, 'POST', `/api/messages/${bad.id}/report`, { reason: 'Spam' }).catch(() => {});
+    await A.eval(`await reportsDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(600); await A.shot('reports.png'); await A.eval(close);
+  });
+  await step('activity log', async () => { await A.eval(`await auditDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(600); await A.shot('audit.png'); await A.eval(close); });
+  await step('two-step', async () => { await A.eval(`twoStepDialog(accounts[0]); return 1`); await sleep(900); await A.shot('twostep.png'); await A.eval(close); });
+
+  // chat extras: a voice message, forwarding, stickers
+  await step('voice message', async () => {
+    await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`);
+    await A.until(`return !!document.querySelector('[data-vrec=main]')`);
+    await A.eval(`document.querySelector('[data-vrec=main]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return 1`);
+    await sleep(1500); await A.shot('voice-recording.png');
+    await sleep(1500);
+    await A.eval(`document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); return 1`);
+    await A.until(`return !!document.querySelector('.msg .voice-card')`, 15000); await sleep(800);
+    await A.eval(`const m = [...document.querySelectorAll('.msg .voice-card')].pop(); m.scrollIntoView({ block: 'center' }); return 1`); await sleep(400);
+    await A.shot('voice-message.png');
+  });
+  await step('forward', async () => { await A.eval(`[...document.querySelectorAll('.msg')].find((m) => m.textContent.includes('longhouse roof')).querySelector('[data-act=forward-msg]').click(); return 1`); await A.until(`return document.querySelectorAll('.fw-t').length > 0`); await A.shot('forward.png'); await A.eval(close); });
+  await step('stickers', async () => {
+    await A.eval(`const acc = accounts[0];
+      for (const [name, a, b, txt] of [['Nice build', '#f0a35e', '#c2410c', '👍'], ['GG', '#60a5fa', '#1d4ed8', 'GG'], ['On my way', '#4ade80', '#15803d', '⛵']]) {
+        const c = document.createElement('canvas'); c.width = c.height = 320; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 320, 320); gr.addColorStop(0, a); gr.addColorStop(1, b);
+        g.fillStyle = gr; g.beginPath(); g.arc(160, 160, 150, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 120px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, 160, 170);
+        const blob = await new Promise((r) => c.toBlob(r, 'image/png')); const up = await upload(acc, blob, name + '.png'); await acc.api('POST', '/api/spaces/${sp.id}/stickers', { name, file: up.id }); }
+      await freshSpace(acc, acc.space(${sp.id})); return 1`);
+    await A.eval(`stickersDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(800); await A.shot('stickers.png'); await A.eval(close);
+    await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(400);
+    await A.eval(`document.querySelector('[data-act=sticker-pick]').click(); return 1`); await sleep(500); await A.shot('sticker-pick.png');
+    await A.eval(`document.querySelector('.sticker-grid [data-st]').click(); return 1`); await sleep(1200);
+  });
+
+  // voice extras: the sound pad, the Podium, a people limit
+  await step('sound pad', async () => {
+    const wav = (freq) => { const n = 22050, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(22050, 24); b.writeUInt32LE(44100, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i * freq * 2 * Math.PI / 22050) * 8000 * (1 - i / n)), 44 + i * 2); return b; };
+    for (const [name, emoji, f] of [['Air horn', '📯', 440], ['Drum roll', '🥁', 180], ['Ding', '🔔', 880], ['Applause', '👏', 300]]) {
+      const up = await (await fetch(HOST + '/api/files?name=' + encodeURIComponent(name + '.wav'), { method: 'POST', headers: { Authorization: 'Bearer ' + ann.token, 'Content-Type': 'audio/wav' }, body: wav(f) })).json();
+      await api(ann, 'POST', `/api/spaces/${sp.id}/sounds`, { name, emoji, file: up.id, volume: 0.6 });
+    }
+    await A.eval(`await freshSpace(accounts[0], accounts[0].space(${sp.id})); soundsDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(700); await A.shot('sounds.png'); await A.eval(close);
+    await A.eval(click(`.ch[data-act=voice][data-id="${raid.id}"]`));
+    await A.until(`return Voice.call && !!document.querySelector('[data-act=sound-pad]')`, 15000);
+    await A.eval(`document.querySelector('[data-act=sound-pad]').click(); return 1`); await sleep(600); await A.shot('sound-pad.png');
+    await A.eval(`closeMenu(); leaveCall(); return 1`);
+  });
+  await step('podium', async () => {
+    await api(ann, 'POST', `/api/spaces/${sp.id}/channels`, { name: 'Town hall', kind: 'stage' });
+    await api(ann, 'POST', `/api/spaces/${sp.id}/channels`, { name: 'Duo queue', kind: 'voice', user_limit: 2 });
+    const v = await api(ann, 'GET', `/api/spaces/${sp.id}`); const town = (v.channels || v.space.channels).find((c) => c.name === 'Town hall');
+    await A.eval(`await freshSpace(accounts[0], accounts[0].space(${sp.id})); go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(500);
+    await A.eval(click(`.ch[data-act=voice][data-id="${town.id}"]`));
+    await A.until(`return !!document.querySelector('.stage.podium')`, 15000);
+    for (const u of [dan, cat]) u.ws.send(JSON.stringify({ t: 'voice_join', room: 'ch:' + town.id }));
+    await sleep(800);
+    cat.ws.send(JSON.stringify({ t: 'stage_speaker', room: 'ch:' + town.id, user: cat.id, speaker: false }));
+    await sleep(300);
+    dan.ws.send(JSON.stringify({ t: 'stage_hand', room: 'ch:' + town.id, up: true }));
+    await sleep(1200); await A.shot('podium.png');
+    for (const u of [dan, cat]) u.ws.send(JSON.stringify({ t: 'voice_leave' }));
+    await A.eval(`leaveCall(); return 1`);
+    await A.eval(`const sp = accounts[0].space(${sp.id}); channelDialog(accounts[0], sp, sp.channels.find((c) => c.name === 'Duo queue'), null); return 1`); await sleep(600); await A.shot('people-limit.png'); await A.eval(close);
+  });
+
   // settings
-  const sections = [['account', 'settings-account.png'], ['audio', 'settings-audio.png'], ['stream', 'settings-stream.png'], ['look', 'settings-look.png'], ['sounds', 'settings-sounds.png'], ['chat', 'settings-chat.png'], ['bots', 'settings-bots.png'], ['host', 'settings-host.png'], ['update', 'settings-update.png'], ['privacy', 'settings-privacy.png'], ['changes', 'settings-changes.png'], ['about', 'settings-about.png']];
+  const sections = [['account', 'settings-account.png'], ['profile', 'settings-profile.png'], ['audio', 'settings-audio.png'], ['stream', 'settings-stream.png'], ['look', 'settings-look.png'], ['sounds', 'settings-sounds.png'], ['chat', 'settings-chat.png'], ['bots', 'settings-bots.png'], ['host', 'settings-host.png'], ['update', 'settings-update.png'], ['privacy', 'settings-privacy.png'], ['changes', 'settings-changes.png'], ['about', 'settings-about.png']];
   for (const [sec, file] of sections) await step('settings ' + sec, async () => { await A.eval(`closeModal(); document.querySelectorAll('.toast').forEach(t => t.remove()); settingsDialog('${sec}'); return 1`); await sleep(900); await A.shot(file); });
   await step('theme light', async () => { await A.eval(`closeModal(); Theme.save({ ...Theme.get(), preset: 'light' }); Theme.apply(); go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(800); await A.shot('theme-light.png');
     await A.eval(`Theme.save({ ...Theme.get(), preset: 'forest' }); Theme.apply(); return 1`); await sleep(500); await A.shot('theme-forest.png'); await A.eval(`Theme.save({ ...Theme.get(), preset: 'dark' }); Theme.apply(); return 1`); });

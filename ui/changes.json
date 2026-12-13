@@ -1,5 +1,55 @@
 [
   {
+    "version": "0.1.9",
+    "groups": [
+      {
+        "title": "People",
+        "items": [
+          "Profiles: an About me and a banner (Settings → Profile). Click anyone's name to see their profile card",
+          "Friends: send and accept friend requests, and see when friends are online (👥 Friends above your conversations)",
+          "Nicknames per space, for yourself or (for moderators) for others",
+          "Block people: they can't message you privately, call you or send friend requests, and their messages in spaces are folded away",
+          "Two-step sign-in with an authenticator app, and recovery codes in case you lose your phone (Settings → Account)"
+        ]
+      },
+      {
+        "title": "Messages",
+        "items": [
+          "Voice messages: hold 🎙️ next to the message box and talk, let go to send",
+          "Forward a message (↪) to another channel or private conversation",
+          "Stickers of the space's own, sent with 🖼️",
+          "Link previews with the page's title, description and picture, fetched by the host (can be turned off in Settings → Chat)",
+          "Report a message to the space's moderators (🚩)"
+        ]
+      },
+      {
+        "title": "Calls",
+        "items": [
+          "A sound pad: short sounds of the space that anyone in a call can play for everyone (🔉 Sounds)",
+          "The Podium: a call where speakers talk and everyone else listens, with raised hands",
+          "Voice channels can have a people limit",
+          "Calls of five or more people go through the host's relay, so big calls work smoothly. The call says when it does, as the host can then hear it"
+        ]
+      },
+      {
+        "title": "Running a space",
+        "items": [
+          "Time-outs from a minute to a week",
+          "Slow mode for busy channels",
+          "Automatic filters: words, links, invites, shouting, flooding and too many mentions",
+          "Invite codes that run out after a while or a number of uses, next to the main code",
+          "Reports from members, and an activity log of what moderators did"
+        ]
+      },
+      {
+        "title": "Phones",
+        "items": [
+          "Android: alerts for mentions, replies, private messages and calls while comms is closed, without Google's push service"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.8",
     "date": "2026-12-13",
     "groups": [

@@ -213,7 +213,7 @@ async function auditDialog(acc, sp) {
     const extra = text.includes('{d}') ? '' : e.detail ? ` <span class="dim">${d}</span>` : '';
     return `<div class="audit"><span class="a-ico">${ico}</span><div class="grow"><b>${esc(e.by || '?')}</b> ${what}${extra}<div class="faint small">${new Date(e.created).toLocaleString()}</div></div></div>`;
   };
-  const draw = () => `<div class="row"><h3 class="grow" style="margin:0">📜 Activity log of ${esc(sp.name)}</h3><select id="au-f"><option value="">Everything</option>${Object.keys(AUDIT).map((k) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${AUDIT[k][1].replace(/ ?\{[td]\}/g, '').replace(/^./, (c) => c.toUpperCase())}</option>`).join('')}</select><button class="icon" data-x="c">✕</button></div>
+  const draw = () => `<div class="row"><h3 class="grow" style="margin:0">📜 Activity log of ${esc(sp.name)}</h3><select id="au-f" style="width:auto;max-width:220px;flex:none;margin:0"><option value="">Everything</option>${Object.keys(AUDIT).map((k) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${AUDIT[k][1].replace(/ ?\{[td]\}/g, '').replace(/^./, (c) => c.toUpperCase())}</option>`).join('')}</select><button class="icon" data-x="c">✕</button></div>
     <div class="audit-list">${entries.map(line).join('') || '<p class="dim">Nothing here yet.</p>'}</div>${done ? '' : '<div class="actions"><button data-x="more">Older</button></div>'}`;
   try { await more(); } catch (e) { toast(e.message, true); return; }
   const m = modal(draw(), 'wide');
