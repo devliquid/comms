@@ -657,11 +657,63 @@ function fileHtml(f, e2e, mid, i) {
   const back = `data-card="${esc(JSON.stringify({ url: f.url, name: f.name, size: f.size, type: f.type || '', key: f.key, iv: f.iv }))}" data-e2e="${e2e ? 1 : ''}"`;
   if (f.voice) return voiceCard(f, src, enc, back, type);
   if (f.sticker && !e2e) return stickerImg(f);
-  if (View3D.can(f.name)) return View3D.card(f, enc);
+  if (View3D.can(f.name)) return playLine(f, e2e, mid, i, '3d', type);
   if (type.startsWith('image/') && f.size < 30 * 1048576) return `<img class="media" ${src} ${enc} data-url="${esc(f.url)}" data-type="${esc(type)}" data-name="${esc(f.name)}" alt="${esc(f.name)}" data-act="open-media">`;
-  if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return `<div class="media-wrap"><video class="media" controls preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}"></video><div class="media-name small faint">🎬 ${esc(f.name)} · ${fmtSize(f.size)}</div></div>`;
-  if (type.startsWith('audio/') && (!e2e || f.size < 200 * 1048576)) return `<div class="audio-card"><div class="small"><span class="fi">🎵</span> ${esc(f.name)} <span class="faint">${fmtSize(f.size)}</span></div><audio controls preload="metadata" ${src} ${enc} ${back} data-url="${esc(f.url)}" data-type="${esc(type)}"></audio></div>`;
+  // Videos and sounds are a line with ▶ that opens the big player (encrypted ones are decrypted in
+  // memory, so very big ones are only offered as a download).
+  if (type.startsWith('video/') && (!e2e || f.size < 200 * 1048576)) return playLine(f, e2e, mid, i, 'video', type);
+  if (type.startsWith('audio/') && (!e2e || f.size < 200 * 1048576)) return playLine(f, e2e, mid, i, 'audio', type);
   return fileCard(f, e2e);
+}
+const PLAY_ICON = { video: '🎬', audio: '🎵', '3d': '🧊' };
+function playLine(f, e2e, mid, i, kind, type) {
+  const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
+  const card = esc(JSON.stringify({ url: f.url, name: f.name, size: f.size, type: type || '', key: f.key, iv: f.iv }));
+  const what = kind === '3d' ? 'Open in 3D' : kind === 'audio' ? 'Play' : 'Play';
+  return `<div class="file play-file" data-kind="${kind}" data-card="${card}" data-e2e="${e2e ? 1 : ''}" data-mid="${esc(String(mid ?? ''))}" data-i="${i ?? 0}"><span class="fi">${PLAY_ICON[kind]}</span><div class="grow" style="min-width:0"><div class="pf-name">${esc(f.name)}</div><div class="small faint">${fmtSize(f.size)}${e2e ? ' · encrypted' : ''}</div></div><button class="play-btn primary" data-act="play-file" title="${what}" aria-label="${what} ${esc(f.name)}">▶</button><button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(type)}" ${enc}>Download</button></div>`;
+}
+// ---------- the big player ----------
+// ▶ on a file in the chat opens it here, large, just for this person. In a call it can be handed to
+// Watch together so everyone in the call sees it in step.
+async function openPlayer(line) {
+  let f; try { f = JSON.parse(line.dataset.card); } catch (err) { return; }
+  const kind = line.dataset.kind, e2e = !!line.dataset.e2e, mid = line.dataset.mid, i = +line.dataset.i || 0;
+  const c = Voice.call;
+  // A private conversation's file only goes to Watch together in that conversation's own call, so it
+  // never reaches people outside it.
+  const together = kind !== '3d' && c && mid && (!e2e || (view.kind === 'home' && c.room === 'conv:' + view.convId));
+  const enc = e2e ? `data-key="${esc(f.key)}" data-iv="${esc(f.iv)}"` : '';
+  const m = modal(`<div class="row player-head"><span class="fi">${PLAY_ICON[kind]}</span><b class="grow pf-name">${esc(f.name)}</b><span class="faint small pl-info">${fmtSize(f.size)}</span>
+    ${together ? '<button data-x="w" title="Everyone in the call sees it at the same moment">🎬 Watch together</button>' : ''}<button data-act="download" data-url="${esc(f.url)}" data-name="${esc(f.name)}" data-type="${esc(f.type)}" ${enc}>Download</button><button class="icon" data-x="c" title="Close">✕</button></div>
+    ${kind === '3d' ? '<div class="small faint">Drag to turn · right-drag to move · scroll to zoom · double-click to reset</div>' : ''}
+    <div class="player-body player-${kind}"><div class="v3d-msg">Opening…</div></div>`, 'wide player-modal');
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  const body = m.querySelector('.player-body');
+  if (together) m.querySelector('[data-x=w]').onclick = () => {
+    watchSend({ src: { kind: 'msg', mid, i, name: f.name, url: e2e ? '' : f.url }, playing: true, pos: media ? media.currentTime : 0, rate: 1 });
+    closeModal(); view.stage = true; renderMain();
+  };
+  let media = null, stop = null;
+  $('#modal-layer')._cleanup = () => { if (media) { media.pause(); media.removeAttribute('src'); media.load(); } if (stop) stop(); };
+  const cant = (why) => { if (body.isConnected) body.innerHTML = `<div class="v3d-msg">${esc(why)}</div>`; };
+  if (kind === '3d') {
+    try { stop = await View3D.show(body, f, m.querySelector('.pl-info')); } catch (err) {
+      cant(err.message || 'Could not show this model');
+      // a sliced file has no model, only the slicer's pictures of its plates
+      if (err.pictures && body.isConnected) body.insertAdjacentHTML('afterbegin', `<div class="v3d-plates">${err.pictures.map((u, k) => `<img src="${u}" alt="Plate ${k + 1}" title="Plate ${k + 1}">`).join('')}</div>`);
+    }
+    return;
+  }
+  let src;
+  try { src = e2e ? await decryptedBlob(f.url, f.key, f.iv, f.type) : f.url; } catch (err) { cant('Could not open this file.'); return; }
+  if (!body.isConnected) return;
+  media = document.createElement(kind === 'video' ? 'video' : 'audio');
+  media.controls = true; media.autoplay = true; media.playsInline = true; media.className = 'player-media';
+  media.onerror = () => { const ext = String(f.name || '').split('.').pop().toUpperCase(); cant(`This file can't be played here${ext.length <= 4 ? ' (' + ext + ')' : ''}. Download it to play it.`); media = null; };
+  media.src = src;
+  body.innerHTML = kind === 'audio' ? `<div class="player-art">🎵</div>` : '';
+  body.appendChild(media);
+  media.play().catch(() => {});
 }
 
 // Android: plain files go to the phone's download manager; decrypted ones are written in parts.
@@ -1377,6 +1429,8 @@ async function watchUrl(src) {
       return f.key ? decryptedBlob(f.url, f.key, f.iv, f.type) : f.url;
     }
     for (const list of acc.msgs.values()) { const m = list.find((x) => String(x.id) === String(src.mid)); if (m && m.files[src.i]) return m.files[src.i].url; }
+    // a channel this person hasn't opened: the file is on the same host
+    if (src.url && src.url.startsWith('/api/')) return src.url;
     try { const m = await acc.api('GET', '/api/messages/' + src.mid); return m.files?.[src.i]?.url || null; } catch (e) { return null; }
   }
   return null;
@@ -2416,6 +2470,7 @@ document.addEventListener('click', async (e) => {
     case 'new-event': newEventDialog(acc); break;
     case 'rsvp': rsvpClick(acc, +el.dataset.eid, el.dataset.a); break;
     case 'ev-ics': { const m = findMsg(acc, el.dataset.mid); if (m && m.event) downloadIcs(m); break; }
+    case 'play-file': openPlayer(el.closest('.play-file')); break;
     case 'v3d-load': View3D.load(el.closest('.model3d')); break;
     case 'v3d-big': View3D.big(el.closest('.model3d')); break;
     case 'react-pick': { const r = el.getBoundingClientRect(); emojiPicker(r.left - 200, r.bottom + 4, (emo) => toggleReaction(acc, id, emo)); break; }

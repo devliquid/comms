@@ -235,10 +235,11 @@ try {
   await step('3d', async () => {
     await A.eval(`go({ channelId: ${builds.id} }); return 1`);
     await A.eval(`pending.main = [${asFile('bracket.stl')}]; ${set('textarea[data-draft=main]', 'Here is the shelf bracket, 40 mm wide. Spin it around!')} await send('main'); return 1`);
-    await A.until(`return !!document.querySelector('.model3d canvas') && !document.querySelector('.model3d').textContent.includes('Failed')`, 10000); await sleep(2500);
+    await A.until(`return !!document.querySelector('#msgs .play-file[data-kind="3d"]')`, 10000); await sleep(600);
     await A.shot('model.png');
-    await A.eval(`document.querySelector('.model3d [data-act=v3d-big], .model3d .big, .model3d button[title*="ull"]')?.click(); return 1`); await sleep(1200);
-    if (await A.eval(`return !!document.querySelector('.modal .model3d, .modal canvas')`)) await A.shot('model-big.png');
+    await A.eval(`[...document.querySelectorAll('#msgs .play-file[data-kind="3d"]')].pop().querySelector('[data-act=play-file]').click(); return 1`);
+    await A.until(`const b = document.querySelector('.player-modal .player-body'); return b && b._viewer && b._viewer.frames > 0`, 10000); await sleep(1200);
+    await A.shot('model-big.png');
     await A.eval(`closeModal(); return 1`);
   });
 
@@ -384,6 +385,12 @@ try {
       const iv = setInterval(draw, 33); draw(); rec.start(); await new Promise(r => setTimeout(r, 4000)); rec.stop(); await new Promise(r => rec.onstop = r); clearInterval(iv);
       pending.main = [new File([new Blob(parts, { type: 'video/webm' })], 'season-finale-trailer.webm', { type: 'video/webm' })]; ${set('textarea[data-draft=main]', 'Trailer for tonight')} await send('main'); return 1`);
     await sleep(1500);
+    // the big player
+    await A.eval(`[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes('trailer')).querySelector('[data-act=play-file]').click(); return 1`);
+    await A.until(`const v = document.querySelector('.player-modal video'); return v && v.currentTime > 1.2`, 10000);
+    await A.eval(`document.querySelector('.player-modal video').pause(); return 1`); await sleep(300);
+    await A.shot('player.png');
+    await A.eval(`closeModal(); return 1`);
     const hang = sp.channels.find((c) => c.kind === 'voice');
     await A.eval(click(`.ch[data-act=voice][data-id="${hang.id}"]`));
     await B.eval(`go({ kind: 'space', spaceId: ${sp.id} }); return 1`); await sleep(500);

@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.10",
+    "groups": [
+      {
+        "title": "Files",
+        "items": [
+          "Videos, sound files and 3D models show in the chat as one line with ▶. Click it to open the file in a big player over the chat",
+          "In a call, the big player has a Watch together button, so everyone in the call can watch the file at the same moment",
+          "A 3MF with several plates can be paged through in the big player"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.9",
     "date": "2026-12-13",
     "groups": [

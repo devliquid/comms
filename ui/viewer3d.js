@@ -374,5 +374,32 @@ const View3D = (() => {
     };
     run().catch((err) => toast(err.message, true));
   }
-  return { can, card, hydrate, load, big, parse, mount, live };
+  // The big player: the whole model in `host`, with plates; returns a function that frees it.
+  async function show(host, f, infoEl) {
+    const el = { dataset: { url: f.url, key: f.key || '', iv: f.iv || '' } };
+    if (!f.key) delete el.dataset.key;
+    const bytes = await bytesOf(el);
+    let viewer = null, model = await parse(bytes, f.name);
+    const put = () => {
+      if (viewer) viewer.destroy();
+      host.innerHTML = '';
+      viewer = mount(host, model, { spin: false });
+      if (!viewer.canvas.isConnected) host.prepend(viewer.canvas);
+      host._viewer = viewer; host._model = model;
+      const s = viewer.size;
+      if (infoEl) { infoEl.textContent = `${fmtSize(f.size)} · ${viewer.triangles.toLocaleString()} triangles · ${fmt(s[0])} × ${fmt(s[1])} × ${fmt(s[2])}`; infoEl.title = 'Width × depth × height, in the file\'s units (usually millimetres)'; }
+      if (model.plates > 1) {
+        const bar = document.createElement('div'); bar.className = 'v3d-plate';
+        bar.innerHTML = `<button title="Previous plate" ${model.plate <= 1 ? 'disabled' : ''}>◀</button><span>Plate ${model.plate} of ${model.plates}</span><button title="Next plate" ${model.plate >= model.plates ? 'disabled' : ''}>▶</button>`;
+        const [prev, next] = bar.querySelectorAll('button');
+        const go = async (k) => { try { model = await parse(bytes, f.name, k); put(); } catch (err) { toast(err.message, true); } };
+        prev.onclick = () => go(model.plate - 1); next.onclick = () => go(model.plate + 1);
+        host.appendChild(bar);
+      }
+    };
+    if (!host.isConnected) return () => {};
+    put();
+    return () => { if (viewer) viewer.destroy(); viewer = null; };
+  }
+  return { can, card, hydrate, load, big, parse, mount, live, show };
 })();

@@ -610,3 +610,19 @@ img.sticker { display: block; width: 160px; height: 160px; object-fit: contain; 
 .pad-grid.big { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); max-height: 50vh; }
 .pad-grid.big .pad-e { background: var(--bg3); border-radius: 50%; width: 48px; height: 48px; padding: 0; }
 .pad-opts { padding: 6px 8px; gap: 10px; border-top: 1px solid var(--line); }
+
+/* a video, sound or 3D model in the chat: one line, ▶ opens the big player */
+.play-file .pf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.play-file .play-btn { width: 38px; height: 38px; border-radius: 50%; padding: 0; font-size: 15px; display: grid; place-items: center; flex: none; }
+.player-modal { width: min(1100px, 96vw) !important; max-width: none !important; }
+.player-head { gap: 8px; }
+.player-head .fi { font-size: 20px; }
+.player-head .pf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.player-body { margin-top: 8px; border-radius: var(--radius); overflow: hidden; background: #000; display: grid; place-items: center; position: relative; }
+.player-video, .player-3d { height: min(72vh, 760px); }
+.player-video .player-media { width: 100%; height: 100%; object-fit: contain; display: block; }
+.player-3d { background: var(--bg1); }
+.player-audio { background: var(--bg1); padding: 28px 20px; gap: 16px; }
+.player-audio .player-art { font-size: 64px; line-height: 1; }
+.player-audio .player-media { width: min(640px, 100%); }
+.player-body .v3d-msg { color: var(--dim, #8693a0); padding: 20px; text-align: center; }

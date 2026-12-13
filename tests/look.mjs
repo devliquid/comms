@@ -156,24 +156,27 @@ try {
   await B.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
   await A.until(`return !!document.querySelector('textarea[data-draft=main]')`);
   for (const name of Object.keys(files)) await A.eval(`pending.main = [${asFile(name)}]; await send('main'); return 1`);
-  ok(await B.until(`return document.querySelectorAll('.model3d').length === 3`), 'Bob sees three 3D model cards');
-  ok(await B.until(`return document.querySelectorAll('.model3d canvas').length === 3`, 15000), 'small models open by themselves');
-  const stats = await B.until(`const out = {}; for (const [u, e] of View3D.live) if (e.viewer && e.viewer.frames > 0) out[[...document.querySelectorAll('.model3d')].find(c => c.dataset.url === u).dataset.name] = { t: e.viewer.triangles, s: e.viewer.size.map(v => Math.round(v)), col: !!e.model.col }; return Object.keys(out).length === 3 && out`, 15000);
-  ok(stats && stats['bracket.stl'].t === 12 && stats['bracket.stl'].s.join() === '40,20,10', 'STL: 12 triangles, 40 × 20 × 10');
-  ok(stats && stats['box.obj'].t === 12 && stats['box.obj'].s.join() === '10,10,10', 'OBJ: 12 triangles, 10 × 10 × 10');
-  ok(stats && stats['pair.3mf'].t === 24 && stats['pair.3mf'].s.join() === '50,20,20' && stats['pair.3mf'].col, '3MF: two placed parts (24 triangles, 50 × 20 × 20) with their colours');
-  ok(await B.eval(`return [...document.querySelectorAll('.v3d-info')].some(i => i.textContent.includes('40 × 20 × 10'))`), 'the card shows the size');
-  const painted = await B.eval(`const c = document.querySelector('.model3d canvas'); const gl = c.getContext('webgl'); const px = new Uint8Array(4); gl.readPixels(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]`);
-  ok(painted && (painted[0] + painted[1] + painted[2]) > 60, 'the model is drawn (centre pixel ' + painted + ')');
-  const before = await B.eval(`return [...View3D.live.values()][0].viewer.canvas`) === undefined;
-  await B.eval(`const c = document.querySelector('.model3d canvas'); window._c = c; const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 50, clientY: r.top + 50, pointerId: 1, bubbles: true })); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 120, clientY: r.top + 80, pointerId: 1, bubbles: true })); c.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, bubbles: true })); c.dispatchEvent(new WheelEvent('wheel', { deltaY: -200, bubbles: true, cancelable: true })); return 1`);
-  await post(A, 'nice parts');
-  ok(await B.until(`return document.querySelector('.model3d canvas') === window._c`), 'an open model stays open (not reloaded) when new messages arrive');
-  await B.eval(`document.querySelector('.model3d [data-act=v3d-big]').click(); return 1`);
-  ok(await B.until(`return !!document.querySelector('.v3d-modal canvas')`), 'the ⤢ button shows the model big');
-  await B.shot('model-big.png');
-  await B.eval(`closeModal(); return 1`);
-  ok(await B.eval(`return !document.querySelector('.v3d-modal')`), 'and closes again');
+  ok(await B.until(`return document.querySelectorAll('.play-file[data-kind="3d"] [data-act=play-file]').length === 3`), 'Bob sees three 3D models, each with ▶');
+  ok(await B.eval(`return !document.querySelector('#msgs canvas')`), 'nothing is drawn in the chat itself');
+  // ▶ opens each in the big player
+  const openModel = (p, name) => p.eval(`[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes(${JSON.stringify(name)})).querySelector('[data-act=play-file]').click(); return 1`);
+  const viewed = (p) => p.until(`const b = document.querySelector('.player-modal .player-body'); const v = b && b._viewer; return v && v.frames > 0 && { t: v.triangles, s: v.size.map(x => Math.round(x)), col: !!b._model.col, info: document.querySelector('.player-modal .pl-info').textContent }`, 15000);
+  const stats = {};
+  for (const name of ['bracket.stl', 'box.obj', 'pair.3mf']) {
+    await openModel(B, name);
+    stats[name] = await viewed(B);
+    if (name === 'bracket.stl') {
+      const painted = await B.eval(`const c = document.querySelector('.player-modal canvas'); const gl = c.getContext('webgl'); const px = new Uint8Array(4); gl.readPixels(Math.floor(c.width / 2), Math.floor(c.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]`);
+      ok(painted && (painted[0] + painted[1] + painted[2]) > 60, 'the model is drawn big (centre pixel ' + painted + ')');
+      await B.shot('model-big.png');
+    }
+    await B.eval(`closeModal(); return 1`);
+  }
+  ok(stats['bracket.stl'] && stats['bracket.stl'].t === 12 && stats['bracket.stl'].s.join() === '40,20,10', 'STL: 12 triangles, 40 × 20 × 10');
+  ok(stats['bracket.stl'] && stats['bracket.stl'].info.includes('40 × 20 × 10'), 'the player shows the size');
+  ok(stats['box.obj'] && stats['box.obj'].t === 12 && stats['box.obj'].s.join() === '10,10,10', 'OBJ: 12 triangles, 10 × 10 × 10');
+  ok(stats['pair.3mf'] && stats['pair.3mf'].t === 24 && stats['pair.3mf'].s.join() === '50,20,20' && stats['pair.3mf'].col, '3MF: two placed parts (24 triangles, 50 × 20 × 20) with their colours');
+  ok(await B.eval(`return !document.querySelector('.player-modal') && !document.querySelector('canvas')`), 'closing the player frees the 3D view');
   await B.shot('models.png');
 
   console.log('3D model in an encrypted conversation');
@@ -182,7 +185,11 @@ try {
   await A.eval(`pending.main = [${asFile('bracket.stl')}]; await send('main'); return 1`);
   await B.until(`return !!accounts[0].conv('${conv}')`);
   await B.eval(`go({ kind: 'home', convId: '${conv}' }); return 1`);
-  ok(await B.until(`const c = document.querySelector('#msgs .model3d'); const e = c && View3D.live.get(c.dataset.url); return e && e.viewer && e.viewer.triangles === 12`, 15000), 'an encrypted STL is decrypted and shown');
+  await B.until(`return !!document.querySelector('#msgs .play-file[data-kind="3d"]')`, 15000);
+  await openModel(B, 'bracket.stl');
+  const encd = await viewed(B);
+  ok(encd && encd.t === 12, 'an encrypted STL is decrypted and shown');
+  await B.eval(`closeModal(); return 1`);
 
   console.log('event cards');
   await B.cmd('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
@@ -218,6 +225,15 @@ try {
   for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
   await A.eval(`pending.main = [${asFile('movie night.wav')}]; await send('main'); return 1`);
   const mid = await A.until(`return accounts[0].msgs.get(${ch}).find(m => m.files?.[0]?.name === 'movie night.wav')?.id`);
+  console.log('the big player');
+  const playLine = (name) => `[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes(${JSON.stringify(name)}))`;
+  ok(await A.until(`const l = ${playLine('movie night.wav')}; return l && l.dataset.kind === 'audio' && !l.querySelector('audio')`), 'a sound file is one line with ▶, without a player in the chat');
+  await A.eval(`${playLine('movie night.wav')}.querySelector('[data-act=play-file]').click(); return 1`);
+  ok(await A.until(`const a = document.querySelector('.player-modal audio'); return a && !a.paused && a.currentTime > 0.3`, 10000), '▶ opens the big player and it plays');
+  ok(await A.eval(`return !document.querySelector('.player-modal [data-x=w]')`), 'outside a call there is no Watch together button');
+  await A.shot('player.png');
+  await A.eval(`window._pa = document.querySelector('.player-modal audio'); closeModal(); return 1`);
+  ok(await A.eval(`return !document.querySelector('.player-modal') && window._pa.paused`), 'closing it stops the sound');
   await A.eval(click('.ch[data-act=voice]'));
   await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 1`);
   await A.eval(click('[data-act=watch-start]'));
@@ -246,6 +262,16 @@ try {
   await B.shot('watch.png');
   await A.eval(click('[data-act=watch-stop]'));
   ok(await B.until(`return !commsWatch.state && !document.querySelector('.watch-frame')`), 'Stop for everyone ends it for Bob too');
+  // in a call, the big player hands the file to Watch together
+  await A.eval(`view.stage = false; renderMain(); return 1`);
+  await A.until(`return !!(${playLine('movie night.wav')})`);
+  await A.eval(`${playLine('movie night.wav')}.querySelector('[data-act=play-file]').click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('.player-modal [data-x=w]')`), 'in a call, the big player has a Watch together button');
+  await A.eval(`document.querySelector('.player-modal [data-x=w]').click(); return 1`);
+  ok(await B.until(`return commsWatch.state?.src.name === 'movie night.wav' && commsWatch.el?.readyState >= 1`), 'it starts Watch together, and Bob gets it');
+  ok(await A.eval(`return !document.querySelector('.player-modal') && !!document.querySelector('.watch-frame')`), 'the big player makes way for the shared one');
+  await A.eval(click('[data-act=watch-stop]'));
+  await B.until(`return !commsWatch.state`);
   ok(await B.until(`return !!document.querySelector('.stage .vtile')`), 'the call goes on as before');
   for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
 
