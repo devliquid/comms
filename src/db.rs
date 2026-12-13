@@ -49,6 +49,10 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
             query_port INTEGER NOT NULL DEFAULT 0, console TEXT NOT NULL DEFAULT 'none', console_port INTEGER NOT NULL DEFAULT 0,
             console_password TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS rsvps(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
+            answer TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(event_id, user_id));
+         CREATE TABLE IF NOT EXISTS ready_checks(event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, started INTEGER NOT NULL,
+            by_user INTEGER NOT NULL, pinged INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE IF NOT EXISTS ready_answers(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL,
             answer TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(event_id, user_id));",
     )?;
     // Columns added after the first release (older databases get them here).
@@ -336,6 +340,21 @@ pub fn event_json(c: &Connection, message: i64) -> Option<Value> {
         .flatten()
         .collect();
     ev["rsvps"] = json!(rs);
+    // a ready check from the last 3 hours, with who answered what
+    if let Some((started, by)) = c
+        .query_row("SELECT r.started, u.display FROM ready_checks r JOIN users u ON u.id=r.by_user WHERE r.event_id=?1 AND r.started > ?2", params![id, now() - 3 * 3600 * 1000], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .optional()
+        .ok()
+        .flatten()
+    {
+        let mut st = c.prepare("SELECT a.user_id, u.display, a.answer FROM ready_answers a JOIN users u ON u.id=a.user_id WHERE a.event_id=?1 ORDER BY a.at").ok()?;
+        let answers: Vec<Value> = st
+            .query_map([id], |r| Ok(json!({"user_id": r.get::<_, i64>(0)?, "display": r.get::<_, String>(1)?, "answer": r.get::<_, String>(2)?})))
+            .ok()?
+            .flatten()
+            .collect();
+        ev["ready"] = json!({"started": started, "by": by, "answers": answers});
+    }
     Some(ev)
 }
 

@@ -202,6 +202,7 @@ function onEvent(acc, ev) {
       refreshMain(); renderSide(); renderRail();
       break;
     }
+    case 'ready_check': onReadyCheck(acc, ev); break;
     case 'message_changed': {
       const m = ev.message;
       for (const list of [acc.msgs.get(m.channel_id), m.thread_root ? acc.threads.get(m.thread_root) : acc.threads.get(m.id)]) {
@@ -1292,8 +1293,37 @@ function eventCard(acc, m) {
       <div class="small faint">Shown in your time${zone ? ' (' + esc(zone.replace(/_/g, ' ')) + ')' : ''}${theirs ? ' · ' + esc(theirs) : ''}</div></div></div>
     ${e.about ? `<div class="ev-about">${md(e.about)}</div>` : ''}
     ${lists}
-    <div class="ev-acts">${Object.keys(RSVP).map((k) => `<button class="${mine === k ? 'on' : ''}" data-act="rsvp" data-eid="${e.id}" data-a="${k}" ${state === 'over' ? 'disabled' : ''}>${RSVP[k][0]} ${RSVP[k][1]}${k === 'going' ? ` <span class="faint">${going.length}${e.max ? '/' + e.max : ''}</span>` : ''}</button>`).join('')}<span class="grow"></span><button class="ghost" data-act="ev-ics" data-mid="${m.id}" title="Add it to your calendar">📆 Calendar</button></div>
+    ${readyHtml(acc, e, mine, state)}
+    <div class="ev-acts">${Object.keys(RSVP).map((k) => `<button class="${mine === k ? 'on' : ''}" data-act="rsvp" data-eid="${e.id}" data-a="${k}" ${state === 'over' ? 'disabled' : ''}>${RSVP[k][0]} ${RSVP[k][1]}${k === 'going' ? ` <span class="faint">${going.length}${e.max ? '/' + e.max : ''}</span>` : ''}</button>`).join('')}<span class="grow"></span>${state !== 'over' && !e.ready && (mine === 'going' || e.created_by === me) ? `<button class="ghost" data-act="ready-op" data-eid="${e.id}" data-op="start" title="Ask everyone going whether they're ready">🔔 Ready check</button>` : ''}<button class="ghost" data-act="ev-ics" data-mid="${m.id}" title="Add it to your calendar">📆 Calendar</button></div>
   </div>`;
+}
+// ---------- ready check ----------
+const READY = { ready: ['✅', 'Ready'], wait: ['⏳', 'Need a minute'], no: ['❌', "Can't"] };
+function readyHtml(acc, e, mine, state) {
+  const me = acc.state.user.id, r = e.ready;
+  const mayRun = state !== 'over' && (mine === 'going' || e.created_by === me);
+  if (!r) return '';
+  const asked = e.rsvps.filter((x) => x.answer === 'going' || x.answer === 'maybe');
+  const ans = new Map(r.answers.map((a) => [a.user_id, a]));
+  // everyone asked, plus anyone else who answered
+  const people = [...asked.map((x) => ({ user_id: x.user_id, display: x.display })), ...r.answers.filter((a) => !asked.some((x) => x.user_id === a.user_id))];
+  const ready = people.filter((p) => (ans.get(p.user_id) || {}).answer === 'ready').length;
+  const myAns = (ans.get(me) || {}).answer || '';
+  const asking = asked.some((x) => x.user_id === me) || ans.has(me);
+  return `<div class="ev-ready"><div class="row"><b class="grow">🔔 Ready check <span class="faint small">by ${esc(r.by)} · ${ready}/${people.length} ready</span></b>${mayRun ? `<button class="ghost small" data-act="ready-op" data-eid="${e.id}" data-op="ping" title="Ask the ones not ready yet again">📣 Ask again</button><button class="ghost small" data-act="ready-op" data-eid="${e.id}" data-op="stop" title="End the ready check">✕</button>` : ''}</div>
+    <div class="ev-ready-list">${people.map((p) => { const a = (ans.get(p.user_id) || {}).answer; return `<span class="rd ${a || 'none'}" title="${a ? READY[a][1] : 'No answer yet'}">${a ? READY[a][0] : '…'} ${esc(p.display)}</span>`; }).join('')}</div>
+    ${asking ? `<div class="ev-acts">${Object.keys(READY).map((k) => `<button class="${myAns === k ? 'on' : ''}" data-act="ready-op" data-eid="${e.id}" data-op="answer" data-a="${k}">${READY[k][0]} ${READY[k][1]}</button>`).join('')}</div>` : ''}</div>`;
+}
+async function readyOp(acc, eid, op, answer) {
+  try { await acc.api('POST', `/api/events/${eid}/ready`, { op, answer: answer || '' }); if (op === 'ping') toast('Asked the others again'); } catch (err) { toast(err.message, true); }
+}
+// someone started a ready check (or asked again) for an event this person said Going or Maybe to
+function onReadyCheck(acc, ev) {
+  notify(acc, `Ready for ${ev.title}?`, `${ev.by} is checking who's ready.`);
+  sfx('mention', acc);
+  // keep the card up to date even when its channel isn't open
+  const m = ev.message; if (m && acc.msgs.has(m.channel_id)) { const list = acc.msgs.get(m.channel_id); const k = list.findIndex((x) => x.id === m.id); if (k >= 0) list[k] = m; }
+  toast(`🔔 ${ev.by}: ready for ${ev.title}?`, false, [['✅ Ready', () => readyOp(acc, ev.event, 'answer', 'ready')], ['⏳ A minute', () => readyOp(acc, ev.event, 'answer', 'wait')], ["❌ Can't", () => readyOp(acc, ev.event, 'answer', 'no')]]);
 }
 async function rsvpClick(acc, eid, answer) {
   const m = (acc.msgs.get(view.channelId) || []).find((x) => x.event && x.event.id === eid);
@@ -1375,6 +1405,8 @@ function watchEl() {
   el.addEventListener('pause', () => { if (!el.ended) changed(); });
   el.addEventListener('ratechange', changed);
   el.addEventListener('seeked', () => { if (Watch.selfSeek) { Watch.selfSeek = false; return; } changed(); });
+  // at the end, the call goes on to the next one in Up next (the host takes only the first ask)
+  el.addEventListener('ended', () => { const st = Watch.state; if (st && (st.queue || []).length) queueSend({ op: 'next', n: st.n }); });
   Watch.el = el;
   return el;
 }
@@ -1450,8 +1482,19 @@ function renderWatch() {
   if (Watch.need) frame.insertAdjacentHTML('beforeend', `<div class="watch-over">${st.src.kind === 'own' ? `<p>Everyone plays their own copy of <b>${esc(st.src.name)}</b>.</p><button class="primary" data-act="watch-own">Pick your copy</button>` : '<p>This video can\'t be opened here.</p>'}</div>`);
   else if (Watch.blocked) frame.insertAdjacentHTML('beforeend', '<div class="watch-over"><button class="primary" data-act="watch-unblock">▶ Click to join the playback</button></div>');
   bar.innerHTML = `<span class="grow">🎬 <b>${esc(st.src.name || 'Video')}</b> <span class="faint small">started by ${esc(st.by)} · everyone's player follows play, pause, seek and speed</span></span><button data-act="watch-start" title="Watch something else">Change</button><button class="off" data-act="watch-stop">Stop for everyone</button>`;
+  host.querySelector('.watch-queue')?.remove();
+  host.insertAdjacentHTML('beforeend', queueHtml(st));
 }
-async function watchStartDialog() {
+// ---------- Up next ----------
+function queueSend(x) { const c = Voice.call; if (c) c.acc.send({ t: 'watch_queue', room: c.room, ...x }); }
+function queueAdd(src) { queueSend({ op: 'add', src }); }
+function queueHtml(st) {
+  const q = st.queue || [];
+  return `<div class="watch-queue"><div class="row wq-head"><b class="grow">Up next${q.length ? ' <span class="faint">(' + q.length + ')</span>' : ''}</b><button data-act="queue-add" title="Add something to play after this">＋ Add</button>${q.length ? '<button data-act="queue-skip" title="Play the next one now">⏭ Skip</button>' : ''}</div>
+    ${q.length ? `<ol class="wq-list">${q.map((s, k) => `<li><span class="grow">${esc(s.name || 'Video')} <span class="faint small">added by ${esc(s.added_by || '?')}</span></span>${k ? `<button class="icon" data-act="queue-up" data-k="${k}" title="Play it sooner">↑</button>` : ''}<button class="icon" data-act="queue-del" data-k="${k}" title="Take it off">✕</button></li>`).join('')}</ol>` : '<div class="small faint">Nothing yet. ＋ Add picks a video or sound from the chat, a link, or a file everyone has; it plays when this one ends.</div>'}</div>`;
+}
+async function watchStartDialog(mode) {
+  const queueing = mode === 'queue';
   const c = Voice.call; if (!c) return;
   const acc = c.acc;
   // videos posted where this call is
@@ -1460,14 +1503,14 @@ async function watchStartDialog() {
   const lists = c.room.startsWith('conv:') ? [acc.dmShown.get(c.room.slice(5)) || []] : [acc.msgs.get(+c.room.slice(3)) || [], ...(view.kind === 'space' && view.channelId ? [acc.msgs.get(view.channelId) || []] : [])];
   for (const list of lists) for (const m of list) (m.files || []).forEach((f, i) => { if (isVid(f) && !vids.some((v) => v.mid === m.id && v.i === i)) vids.push({ mid: m.id, i, name: f.name, who: m.author.display }); });
   vids.reverse();
-  const m = modal(`<h3>🎬 Watch together</h3><p class="small dim">Everyone in the call sees the same video at the same moment. Anyone can play, pause or skip and the others follow.</p>
+  const m = modal(`<h3>${queueing ? '＋ Add to Up next' : '🎬 Watch together'}</h3><p class="small dim">${queueing ? 'It plays for everyone in the call after what\'s on now.' : 'Everyone in the call sees the same video at the same moment. Anyone can play, pause or skip and the others follow.'}</p>
     ${vids.length ? `<label>A video from the chat</label><div class="watch-list">${vids.slice(0, 12).map((v, k) => `<button data-v="${k}">🎞 ${esc(v.name)} <span class="faint small">from ${esc(v.who)}</span></button>`).join('')}</div>` : ''}
     <label>A link to a video file</label><div class="row"><input id="w-url" placeholder="https://example.com/movie.mp4" class="grow"><button id="w-url-go">Watch</button></div>
     <label>A file everyone already has</label><div class="row"><span class="small dim grow">Each person picks their own copy (nothing is uploaded), and the players stay in step.</span><button id="w-own">Pick a file</button></div>
     <input type="file" id="w-file" accept="video/*,audio/*,.mkv" hidden>
     <div class="actions"><button data-x="c">Cancel</button></div>`);
   m.querySelector('[data-x=c]').onclick = closeModal;
-  const start = (src) => { watchSend({ src, playing: false, pos: 0, rate: 1 }); closeModal(); view.stage = true; renderMain(); };
+  const start = (src) => { if (queueing) { queueAdd(src); closeModal(); toast('Added to Up next: ' + src.name); return; } watchSend({ src, playing: false, pos: 0, rate: 1 }); closeModal(); view.stage = true; renderMain(); };
   m.querySelectorAll('[data-v]').forEach((b) => (b.onclick = () => { const v = vids[+b.dataset.v]; start({ kind: 'msg', mid: v.mid, i: v.i, name: v.name }); }));
   $('#w-url-go').onclick = () => { const u = $('#w-url').value.trim(); if (!/^https?:\/\//.test(u)) { toast('Use a link that starts with https://', true); return; } start({ kind: 'url', url: u, name: decodeURIComponent(u.split('/').pop().split('?')[0]) || 'Video' }); };
   $('#w-own').onclick = () => $('#w-file').click();
@@ -2425,11 +2468,16 @@ document.addEventListener('click', async (e) => {
     case 'server-copy': navigator.clipboard.writeText(el.dataset.addr).then(() => toast('Address copied'), () => toast(el.dataset.addr)); break;
     case 'server-jump': { showMain(true); const c = $(`.gsrv[data-gid="${el.dataset.gid}"]`); if (c) flash(c); break; }
     case 'watch-start': watchStartDialog(); break;
+    case 'queue-add': watchStartDialog('queue'); break;
+    case 'queue-skip': if (Watch.state) queueSend({ op: 'next', n: Watch.state.n }); break;
+    case 'queue-del': queueSend({ op: 'remove', k: +el.dataset.k }); break;
+    case 'queue-up': queueSend({ op: 'move', k: +el.dataset.k, to: +el.dataset.k - 1 }); break;
     case 'watch-stop': watchSend(null); break;
     case 'watch-own': watchPickOwn(); break;
     case 'watch-unblock': Watch.blocked = false; watchSync(); renderWatch(); break;
     case 'new-event': newEventDialog(acc); break;
     case 'rsvp': rsvpClick(acc, +el.dataset.eid, el.dataset.a); break;
+    case 'ready-op': readyOp(acc, +el.dataset.eid, el.dataset.op, el.dataset.a); break;
     case 'ev-ics': { const m = findMsg(acc, el.dataset.mid); if (m && m.event) downloadIcs(m); break; }
     case 'play-file': openPlayer(el.closest('.play-file')); break;
     case 'v3d-load': View3D.load(el.closest('.model3d')); break;

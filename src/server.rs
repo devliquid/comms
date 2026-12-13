@@ -379,6 +379,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/servers/{id}/console", post(game_console))
         .route("/api/channels/{id}/events", post(create_event))
         .route("/api/events/{id}/rsvp", post(rsvp))
+        .route("/api/events/{id}/ready", post(ready_check))
         .route("/api/mutes/{target}", put(mute).delete(unmute))
         .route("/api/spaces/{id}/wiki", get(list_wiki))
         .route("/api/spaces/{id}/wiki/{slug}", put(save_wiki).delete(delete_wiki))
@@ -1717,6 +1718,86 @@ async fn rsvp(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<Rsvp
     Ok(Json(msg))
 }
 
+#[derive(Deserialize)]
+struct ReadyReq {
+    /// "start" (a new check), "answer" (ready, wait or no), "ping" (ask the ones not ready again) or "stop"
+    op: String,
+    #[serde(default)]
+    answer: String,
+}
+/// A ready check before an event starts: the people who said Going or Maybe are asked whether they're
+/// ready; the card shows who is. The one who made the event, anyone going, and moderators may start it.
+async fn ready_check(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Json<ReadyReq>) -> R {
+    let u = s.auth(&h)?;
+    let (mid, title, creator): (i64, String, i64) = s.db.lock().unwrap().query_row("SELECT message_id, title, created_by FROM events WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
+    let (channel, px) = message_place(&s, mid, u.id)?;
+    let now = db::now();
+    let (msg, members, ask) = {
+        let c = s.db.lock().unwrap();
+        let mine: Option<String> = c.query_row("SELECT answer FROM rsvps WHERE event_id=?1 AND user_id=?2", params![id, u.id], |r| r.get(0)).optional().map_err(dberr)?;
+        let may_run = u.id == creator || mine.as_deref() == Some("going") || px.can(u.id, "manage_messages");
+        let live: Option<i64> = c.query_row("SELECT pinged FROM ready_checks WHERE event_id=?1 AND started > ?2", params![id, now - 3 * 3600 * 1000], |r| r.get(0)).optional().map_err(dberr)?;
+        // who is asked: everyone going or maybe, but not the one asking
+        let invited = |c: &rusqlite::Connection, only_unready: bool| -> Result<Vec<i64>, ApiErr> {
+            let sql = if only_unready {
+                "SELECT user_id FROM rsvps WHERE event_id=?1 AND answer IN ('going','maybe') AND user_id<>?2 AND user_id NOT IN (SELECT user_id FROM ready_answers WHERE event_id=?1 AND answer='ready')"
+            } else {
+                "SELECT user_id FROM rsvps WHERE event_id=?1 AND answer IN ('going','maybe') AND user_id<>?2"
+            };
+            let mut st = c.prepare(sql).map_err(dberr)?;
+            let v: Vec<i64> = st.query_map(params![id, u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
+            Ok(v)
+        };
+        let ask: Vec<i64> = match r.op.as_str() {
+            "start" => {
+                if !may_run {
+                    return Err(ApiErr(StatusCode::FORBIDDEN, "only people going (or the one who planned it) can start a ready check".into()));
+                }
+                c.execute("INSERT INTO ready_checks(event_id, started, by_user, pinged) VALUES(?1,?2,?3,?2) ON CONFLICT(event_id) DO UPDATE SET started=excluded.started, by_user=excluded.by_user, pinged=excluded.pinged", params![id, now, u.id]).map_err(dberr)?;
+                c.execute("DELETE FROM ready_answers WHERE event_id=?1", [id]).map_err(dberr)?;
+                c.execute("INSERT INTO ready_answers(event_id, user_id, answer, at) VALUES(?1,?2,'ready',?3)", params![id, u.id, now]).map_err(dberr)?;
+                invited(&c, false)?
+            }
+            "answer" => {
+                if live.is_none() {
+                    return Err(bad("there is no ready check right now"));
+                }
+                if !["ready", "wait", "no"].contains(&r.answer.as_str()) {
+                    return Err(bad("answer ready, wait or no"));
+                }
+                c.execute("INSERT INTO ready_answers(event_id, user_id, answer, at) VALUES(?1,?2,?3,?4) ON CONFLICT(event_id, user_id) DO UPDATE SET answer=excluded.answer, at=excluded.at", params![id, u.id, r.answer, now]).map_err(dberr)?;
+                vec![]
+            }
+            "ping" => {
+                let Some(pinged) = live else { return Err(bad("there is no ready check right now")) };
+                if !may_run {
+                    return Err(ApiErr(StatusCode::FORBIDDEN, "only people going can ask again".into()));
+                }
+                if now - pinged < 20_000 {
+                    return Err(bad("wait a few seconds before asking again"));
+                }
+                c.execute("UPDATE ready_checks SET pinged=?2 WHERE event_id=?1", params![id, now]).map_err(dberr)?;
+                invited(&c, true)?
+            }
+            "stop" => {
+                if !may_run {
+                    return Err(ApiErr(StatusCode::FORBIDDEN, "only people going can end the ready check".into()));
+                }
+                c.execute("DELETE FROM ready_checks WHERE event_id=?1", [id]).map_err(dberr)?;
+                c.execute("DELETE FROM ready_answers WHERE event_id=?1", [id]).map_err(dberr)?;
+                vec![]
+            }
+            _ => return Err(bad("op start, answer, ping or stop")),
+        };
+        (db::message_json(&c, mid).unwrap_or_default(), px.viewers(channel), ask)
+    };
+    s.push(&members, &json!({"t": "message_changed", "message": msg}));
+    if !ask.is_empty() {
+        s.push(&ask, &json!({"t": "ready_check", "event": id, "title": title, "by": u.display, "message": msg}));
+    }
+    Ok(Json(msg))
+}
+
 // ---------- game servers ----------
 
 #[derive(Deserialize)]
@@ -2560,46 +2641,94 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
         // The host stamps the time so everyone can line up with the same clock.
         "watch" => {
             let room = v["room"].as_str().unwrap_or("").to_string();
-            let (here, audience) = {
-                let voice = s.voice.lock().unwrap();
-                let list = voice.get(&room).cloned().unwrap_or_default();
-                (list.iter().any(|u| u.user_id == user.id && u.conn == conn), list)
-            };
-            if !here {
-                return;
-            }
+            let Some(audience) = watch_audience(&s, &room, user.id, conn) else { return };
             let st = &v["state"];
             let state = if st.is_null() {
                 None
             } else {
-                let src = &st["src"];
-                let kind = src["kind"].as_str().unwrap_or("");
-                let ok = match kind {
-                    "url" => src["url"].as_str().map(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() < 2000).unwrap_or(false),
-                    "msg" => src["mid"].is_string() || src["mid"].is_i64(),
-                    "own" => true,
-                    _ => false,
-                };
-                if !ok {
-                    return;
-                }
-                let txt = |k: &str, n: usize| src[k].as_str().unwrap_or("").chars().take(n).collect::<String>();
+                let Some(src) = clean_watch_src(&st["src"]) else { return };
+                let old = s.watch.lock().unwrap().get(&room).cloned();
+                // the Up next list stays unless this change brings its own (older apps send none)
+                let queue = if st["queue"].is_array() { clean_watch_queue(&st["queue"]) } else { old.as_ref().map(|o| o["queue"].clone()).unwrap_or(json!([])) };
+                let same = old.as_ref().map(|o| o["src"] == src).unwrap_or(false);
+                let n = old.as_ref().and_then(|o| o["n"].as_i64()).unwrap_or(0) + if same { 0 } else { 1 };
                 Some(json!({
-                    "src": {"kind": kind, "url": txt("url", 2000), "mid": src["mid"], "i": src["i"].as_u64().unwrap_or(0), "name": txt("name", 200), "duration": src["duration"].as_f64().unwrap_or(0.0)},
+                    "src": src,
                     "playing": st["playing"].as_bool().unwrap_or(false),
                     "pos": st["pos"].as_f64().unwrap_or(0.0).max(0.0),
                     "rate": st["rate"].as_f64().unwrap_or(1.0).clamp(0.25, 4.0),
                     "at": db::now(),
                     "by": user.display,
+                    "queue": queue,
+                    "n": n,
                 }))
             };
-            match &state {
-                Some(x) => s.watch.lock().unwrap().insert(room.clone(), x.clone()),
-                None => s.watch.lock().unwrap().remove(&room),
+            watch_publish(&s, &room, state, &audience);
+        }
+        // The Up next list: add, remove, or go on to the next one. "next" with the number of what's
+        // playing only goes on if that's still playing, so when every player reaches the end at
+        // once, only one of them moves the call on.
+        "watch_queue" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let Some(audience) = watch_audience(&s, &room, user.id, conn) else { return };
+            let old = s.watch.lock().unwrap().get(&room).cloned();
+            let mut st = match old {
+                Some(o) => o,
+                None => {
+                    // adding with nothing on starts it
+                    if v["op"].as_str() != Some("add") {
+                        return;
+                    }
+                    let Some(src) = clean_watch_src(&v["src"]) else { return };
+                    let state = json!({"src": src, "playing": true, "pos": 0.0, "rate": 1.0, "at": db::now(), "by": user.display, "queue": [], "n": 1});
+                    watch_publish(&s, &room, Some(state), &audience);
+                    return;
+                }
             };
-            for u in audience {
-                s.push_conn(u.user_id, u.conn, &json!({"t": "watch", "room": room, "state": state, "now": db::now()}));
+            let mut queue: Vec<Value> = st["queue"].as_array().cloned().unwrap_or_default();
+            match v["op"].as_str().unwrap_or("") {
+                "add" => {
+                    let Some(mut src) = clean_watch_src(&v["src"]) else { return };
+                    if queue.len() >= 30 {
+                        return;
+                    }
+                    src["added_by"] = json!(user.display);
+                    queue.push(src);
+                }
+                "remove" => {
+                    let k = v["k"].as_u64().unwrap_or(u64::MAX) as usize;
+                    if k >= queue.len() {
+                        return;
+                    }
+                    queue.remove(k);
+                }
+                "move" => {
+                    let (k, to) = (v["k"].as_u64().unwrap_or(u64::MAX) as usize, v["to"].as_u64().unwrap_or(u64::MAX) as usize);
+                    if k >= queue.len() || to >= queue.len() {
+                        return;
+                    }
+                    let x = queue.remove(k);
+                    queue.insert(to, x);
+                }
+                "next" => {
+                    if v["n"].as_i64().is_some_and(|n| Some(n) != st["n"].as_i64()) || queue.is_empty() {
+                        return;
+                    }
+                    let mut src = queue.remove(0);
+                    if let Some(o) = src.as_object_mut() {
+                        o.remove("added_by");
+                    }
+                    st["src"] = src;
+                    st["playing"] = json!(true);
+                    st["pos"] = json!(0.0);
+                    st["at"] = json!(db::now());
+                    st["by"] = json!(user.display);
+                    st["n"] = json!(st["n"].as_i64().unwrap_or(0) + 1);
+                }
+                _ => return,
             }
+            st["queue"] = json!(queue);
+            watch_publish(&s, &room, Some(st), &audience);
         }
         "voice_state" => {
             let mut rooms = vec![];
@@ -2647,5 +2776,45 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             }
         }
         _ => {}
+    }
+}
+
+/// The people in a call, if this connection is one of them (only they may change what it watches).
+fn watch_audience(s: &AppState, room: &str, user: i64, conn: u64) -> Option<Vec<VoiceUser>> {
+    let voice = s.voice.lock().unwrap();
+    let list = voice.get(room).cloned().unwrap_or_default();
+    list.iter().any(|u| u.user_id == user && u.conn == conn).then_some(list)
+}
+/// What to watch: a link, a file in a message, or everyone's own copy.
+fn clean_watch_src(src: &Value) -> Option<Value> {
+    let kind = src["kind"].as_str().unwrap_or("");
+    let ok = match kind {
+        "url" => src["url"].as_str().map(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() < 2000).unwrap_or(false),
+        "msg" => src["mid"].is_string() || src["mid"].is_i64(),
+        "own" => true,
+        _ => false,
+    };
+    if !ok {
+        return None;
+    }
+    let txt = |k: &str, n: usize| src[k].as_str().unwrap_or("").chars().take(n).collect::<String>();
+    let mid = if src["mid"].is_string() { json!(txt("mid", 80)) } else { src["mid"].clone() };
+    Some(json!({"kind": kind, "url": txt("url", 2000), "mid": mid, "i": src["i"].as_u64().unwrap_or(0).min(64), "name": txt("name", 200), "duration": src["duration"].as_f64().unwrap_or(0.0)}))
+}
+fn clean_watch_queue(q: &Value) -> Value {
+    let list: Vec<Value> = q.as_array().map(|a| a.iter().take(30).filter_map(|x| {
+        let mut c = clean_watch_src(x)?;
+        c["added_by"] = json!(x["added_by"].as_str().unwrap_or("").chars().take(60).collect::<String>());
+        Some(c)
+    }).collect()).unwrap_or_default();
+    json!(list)
+}
+fn watch_publish(s: &AppState, room: &str, state: Option<Value>, audience: &[VoiceUser]) {
+    match &state {
+        Some(x) => s.watch.lock().unwrap().insert(room.to_string(), x.clone()),
+        None => s.watch.lock().unwrap().remove(room),
+    };
+    for u in audience {
+        s.push_conn(u.user_id, u.conn, &json!({"t": "watch", "room": room, "state": state, "now": db::now()}));
     }
 }

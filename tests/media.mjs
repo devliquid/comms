@@ -195,6 +195,72 @@ try {
   await B.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
   ok(await B.until(`return !!document.querySelector('#msgs') && !document.querySelector('.shelf')`), 'going to another place shows its chat again');
 
+  console.log('Up next');
+  const playLine = (name) => `[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes(${JSON.stringify(name)}))`;
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.until(`return !!(${playLine('song two')})`, 10000);
+  await A.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 2`, 15000);
+  await A.eval(`view.stage = false; renderMain(); return 1`);
+  await A.until(`return !!(${playLine('song two')})`);
+  await A.eval(`${playLine('song two')}.querySelector('[data-act=play-file]').click(); return 1`);
+  await A.until(`return !!document.querySelector('.player-modal [data-x=w]')`);
+  await A.eval(`document.querySelector('.player-modal [data-x=w]').click(); return 1`);
+  ok(await B.until(`return commsWatch.state?.src.name === 'song two.wav' && commsWatch.el?.readyState >= 1`, 10000), 'Ann starts Watch together with song two');
+  ok(await A.until(`return !!document.querySelector('.watch-queue') && document.querySelector('.watch-queue').textContent.includes('Nothing yet')`), 'the shared player shows an empty Up next');
+  // Bob adds song one from the player, Ann adds the red picture? only sounds and videos: Ann adds song one through ＋ Add
+  await B.eval(`view.stage = false; renderMain(); return 1`);
+  await B.until(`return !!(${playLine('song one')})`);
+  await B.eval(`${playLine('song one')}.querySelector('[data-act=play-file]').click(); return 1`);
+  ok(await B.until(`return !!document.querySelector('.player-modal [data-x=q]')`), 'while something plays, the big player offers ＋ Up next');
+  await B.eval(`document.querySelector('.player-modal [data-x=q]').click(); closeModal(); return 1`);
+  ok(await A.until(`return commsWatch.state.queue?.length === 1 && commsWatch.state.queue[0].name === 'song one.wav' && commsWatch.state.queue[0].added_by === 'Bob'`), 'Bob\'s song is in Up next for Ann too');
+  await A.eval(`view.stage = true; renderMain(); return 1`);
+  await A.eval(click('[data-act=queue-add]'));
+  await A.until(`return [...document.querySelectorAll('.watch-list button')].some(b => b.textContent.includes('song two'))`);
+  await A.eval(`[...document.querySelectorAll('.watch-list button')].find(b => b.textContent.includes('song two')).click(); return 1`);
+  ok(await B.until(`return commsWatch.state.queue?.length === 2`), '＋ Add puts another one in the list');
+  await A.until(`return document.querySelectorAll('.wq-list li').length === 2`);
+  await A.eval(`document.querySelector('.wq-list [data-act=queue-up]').click(); return 1`);
+  ok(await B.until(`return commsWatch.state.queue[0].name === 'song two.wav' && commsWatch.state.queue[1].name === 'song one.wav'`), '↑ moves it up');
+  await A.shot('up-next.png');
+  // song two is 6 s long: when it ends, the next one starts for both
+  await A.eval(`commsWatch.el.currentTime = 5.5; commsWatch.el.play(); return 1`);
+  ok(await B.until(`return commsWatch.state.src.name === 'song two.wav' && commsWatch.state.queue.length === 1 && commsWatch.state.n === 2`, 15000), 'at the end, the call goes on to the next one by itself (just once)');
+  ok(await A.until(`return commsWatch.el.readyState >= 1 && !commsWatch.el.paused`, 10000), 'and it plays');
+  await sleep(800);
+  ok(await A.eval(`return commsWatch.state.n === 2`), 'both players reaching the end move it on only once');
+  await B.eval(`view.stage = true; renderMain(); return 1`);
+  await B.until(`return !!document.querySelector('[data-act=queue-skip]')`);
+  await B.eval(click('[data-act=queue-skip]'));
+  ok(await A.until(`return commsWatch.state.src.name === 'song one.wav' && commsWatch.state.queue.length === 0`), '⏭ Skip plays the next one now');
+  await A.eval(click('[data-act=watch-stop]'));
+  await B.until(`return !commsWatch.state`);
+  for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
+  console.log('ready check');
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  const evm = await A.eval(`return (await accounts[0].api('POST', '/api/channels/${ch}/events', { title: 'Movie night', game: '', about: '', starts: Date.now() + 3600000, minutes: 120, max: 0, tz: 'UTC' })).id`);
+  await B.until(`return !!document.querySelector('.event')`, 10000);
+  const eid = await B.eval(`return +document.querySelector('.event').dataset.eid`);
+  await B.eval(`document.querySelector('[data-act=rsvp][data-a=going]').click(); return 1`);
+  await A.until(`return document.querySelector('.event .ev-who')?.textContent.includes('Bob')`);
+  ok(await A.until(`return document.querySelector('.event [data-op=start]')`, 8000), 'the one who planned it sees 🔔 Ready check');
+  await A.eval(`document.querySelector('.event [data-op=start]').click(); return 1`);
+  ok(await B.until(`return [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('ready for Movie night'))`), 'Bob is asked whether he\'s ready');
+  ok(await A.until(`const r = document.querySelector('.event .ev-ready'); return r && r.textContent.includes('1/2 ready')`), 'the card shows 1 of 2 ready (Ann, who asked)');
+  await B.eval(`[...document.querySelectorAll('.toast button')].find(b => b.textContent.includes('A minute')).click(); return 1`);
+  ok(await A.until(`return [...document.querySelectorAll('.event .rd.wait')].some(r => r.textContent.includes('Bob'))`), 'Bob needs a minute, and Ann sees it');
+  await sleep(100);
+  ok(await A.eval(`try { await accounts[0].api('POST', '/api/events/${eid}/ready', { op: 'ping' }); return false; } catch (e) { return /wait/.test(e.message); }`), 'asking again right away is refused');
+  await B.eval(`document.querySelector('.event [data-op=answer][data-a=ready]').click(); return 1`);
+  ok(await A.until(`return document.querySelector('.event .ev-ready').textContent.includes('2/2 ready')`), 'Bob is ready: 2/2');
+  await A.shot('ready-check.png');
+  ok(await A.eval(`try { await accounts[0].api('POST', '/api/events/${eid}/ready', { op: 'answer', answer: 'maybe' }); return false; } catch (e) { return true; }`), 'other answers are refused');
+  await A.eval(`document.querySelector('.event [data-op=stop]').click(); return 1`);
+  ok(await B.until(`return !document.querySelector('.event .ev-ready') && !!document.querySelector('.event [data-op=start]')`), '✕ ends it for everyone');
+
   //@@MORE@@
 
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
