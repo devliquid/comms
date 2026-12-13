@@ -26,7 +26,7 @@ function tgApply(app, data, keep, ev) {
   else if (keep === 'remove') k.list = k.list.filter((x) => !(x && data && x.id === data.id));
   else if (keep === 'clear') { k.list = []; k.state = null; }
   const h = Together.handlers[app];
-  if (h) h(data, { ...ev, keep });
+  if (h) try { h(data, { ...ev, keep }); } catch (e) { console.error('together', app, e); }
 }
 // a new call (or none): forget what the last one did
 function tgCheckRoom() {

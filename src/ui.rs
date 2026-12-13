@@ -14,6 +14,7 @@ const MORE_JS: &str = include_str!("../ui/more.js");
 const SOCIAL_JS: &str = include_str!("../ui/social.js");
 const MEDIA_JS: &str = include_str!("../ui/media.js");
 const TOGETHER_JS: &str = include_str!("../ui/together.js");
+const PARTY_JS: &str = include_str!("../ui/party.js");
 const CODE_JS: &str = include_str!("../ui/code.js");
 const SANDBOX: &str = include_str!("../ui/sandbox.html");
 const CHANGES: &str = include_str!("../ui/changes.json");
@@ -57,6 +58,9 @@ pub async fn viewer3d_js() -> impl IntoResponse {
 }
 pub async fn more_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", MORE_JS)
+}
+pub async fn party_js() -> impl IntoResponse {
+    page("text/javascript; charset=utf-8", PARTY_JS)
 }
 pub async fn together_js() -> impl IntoResponse {
     page("text/javascript; charset=utf-8", TOGETHER_JS)

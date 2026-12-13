@@ -713,3 +713,33 @@ canvas.board { width: min(100%, calc(52vh * 16 / 9)); aspect-ratio: 16 / 9; bord
 .look-notes:empty { display: none; }
 .look-note { background: var(--bg1); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; cursor: pointer; font-size: 13px; }
 .look-note:hover { border-color: var(--accent); }
+
+/* party games */
+.party-pick { display: grid; gap: 8px; margin: 10px 0; }
+.party-pick button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 10px 14px; height: auto; }
+.party .pg-main { display: flex; gap: 12px; align-items: stretch; }
+.party .pg-left { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.party .pg-left canvas.board { width: 100%; cursor: default; }
+.party .pg-left canvas.board.mine { cursor: crosshair; box-shadow: 0 0 0 2px var(--accent); }
+.party .pg-side { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 10px; max-height: 56vh; overflow: auto; }
+.party.pg-sketch .pg-side { flex: 0 0 280px; }
+.party .pg-drawtools { gap: 6px; min-height: 28px; }
+.party .pg-drawtools .swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--line); }
+.party .pg-drawtools .swatch.on { box-shadow: 0 0 0 2px var(--accent); }
+.pg-word { font-size: 20px; color: var(--accent); }
+.pg-hint { font-family: monospace; font-size: 22px; letter-spacing: 2px; margin-top: 4px; }
+.pg-timer { font-variant-numeric: tabular-nums; font-weight: 600; }
+.pg-timer.low { color: var(--danger); }
+.pg-feed { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.ok-t { color: var(--ok, #4caf50); }
+.pg-q { font-size: 20px; font-weight: 600; margin-top: 4px; }
+.pg-options { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.pg-options button { height: auto; min-height: 48px; font-size: 15px; white-space: normal; }
+.pg-options button.picked { box-shadow: 0 0 0 2px var(--accent); }
+.pg-options button.right { background: #2e7d32; color: #fff; opacity: 1; }
+.pg-options button.wrong { opacity: .45; }
+.pg-score { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.pg-log { display: flex; flex-direction: column; gap: 4px; }
+.pg-card { display: inline-block; background: #fff; color: #111; border-radius: 4px; padding: 1px 6px; font-weight: 700; }
+.pg-card.red { color: #c62828; }
+.party .pg-guess[hidden] { display: none; }

@@ -353,6 +353,69 @@ try {
   ok(await B.until(`return commsReplay.recs.length === 0`, 15000), 'when the share ends, nothing more is recorded');
   for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
 
+  console.log('party games');
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 2`, 15000);
+  for (const p of [A, B]) await p.eval(`view.stage = true; renderMain(); return 1`);
+  await A.eval(click('[data-act=tg-menu]'));
+  await A.eval(`[...document.querySelectorAll('#menu button')].find(b => b.textContent.includes('Party games')).click(); return 1`);
+  ok(await A.until(`return document.querySelectorAll('.party-pick [data-g]').length === 3`), 'Party games offers Sketch It, Quick Quiz and Dice Table');
+  // Sketch It: short rounds for the test
+  await A.eval(`commsParty.roundMs = 20000; document.querySelector('.party-pick [data-g=sketch]').click(); return 1`);
+  ok(await B.until(`return !!document.querySelector('.together-host .pg-sketch canvas.pg-board')`), 'Bob sees Sketch It start');
+  await A.until(`return !!document.querySelector('.together-host .pg-sketch')`);
+  const sk = await A.eval(`const s = commsTogether.kept.game.state; return { drawer: s.drawerName, word: commsParty.hd.word }`);
+  const [drawer, guesser] = sk.drawer === 'Ann' ? [A, B] : [B, A];
+  ok(await drawer.until(`return document.querySelector('.pg-word')?.textContent === ${JSON.stringify(sk.word)}`), 'only the drawer is shown the word');
+  ok(await guesser.eval(`return !document.body.innerHTML.includes('>' + ${JSON.stringify(sk.word)} + '<') && !JSON.stringify(commsTogether.kept).includes(${JSON.stringify('"' + sk.word + '"')}) && /^[_ ]+$/.test(commsTogether.kept.game.state.hint)`), 'the guesser sees only blanks, and the word never reaches them');
+  await drawer.eval(`const c = document.querySelector('canvas.pg-board'); const r = c.getBoundingClientRect(); const ev = (t, x) => c.dispatchEvent(new PointerEvent(t, { clientX: r.left + r.width * x, clientY: r.top + r.height * 0.5, pointerId: 5, bubbles: true })); ev('pointerdown', 0.2); for (let x = 0.22; x <= 0.8; x += 0.03) ev('pointermove', x); ev('pointerup', 0.8); return 1`);
+  ok(await guesser.until(`return (commsTogether.kept.gboard?.list.length || 0) > 0`, 6000), 'the guesser sees the drawing');
+  await guesser.eval(`const c = document.querySelector('canvas.pg-board'); const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 50, clientY: r.top + 50, pointerId: 6, bubbles: true })); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 200, clientY: r.top + 80, pointerId: 6, bubbles: true })); c.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 200, clientY: r.top + 80, pointerId: 6, bubbles: true })); return 1`);
+  await sleep(400);
+  ok(await drawer.eval(`return commsTogether.kept.gboard.list.every(s => s.p.length > 4)`), 'the guesser can\'t draw');
+  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = 'definitely wrong'; document.querySelector('.pg-guess').requestSubmit(); return 1`);
+  ok(await drawer.until(`return [...document.querySelectorAll('.pg-feed div')].some(d => d.textContent.includes('definitely wrong'))`), 'a wrong guess shows for everyone');
+  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = ${JSON.stringify(sk.word.toUpperCase() + ' ')}; document.querySelector('.pg-guess').requestSubmit(); return 1`);
+  ok(await A.until(`const s = commsTogether.kept.game.state; return s.phase === 'reveal' && s.word === ${JSON.stringify(sk.word)}`, 6000), 'the right guess (any case) ends the round and shows the word');
+  ok(await B.until(`const s = commsTogether.kept.game.state.scores; return s.length === 2 && s.every(x => x.pts > 0)`), 'both the guesser and the drawer score');
+  await A.shot('party-sketch.png');
+  ok(await A.until(`const s = commsTogether.kept.game.state; return s.phase === 'draw' && s.round === 2 && s.drawerName !== ${JSON.stringify(sk.drawer)}`, 10000), 'next round, the other one draws');
+
+  // Quick Quiz, started over the sketch game
+  await B.eval(`commsParty.questionMs = 8000; commsParty.quizCount = 2; gamesDialog(); return 1`);
+  await B.until(`return !!document.querySelector('.party-pick [data-g=quiz]')`);
+  await B.eval(`document.querySelector('.party-pick [data-g=quiz]').click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('.together-host .pg-quiz .pg-options button')`), 'Bob starts Quick Quiz and Ann gets the question');
+  await sleep(500);
+  ok(await A.eval(`return !commsParty.hd`), 'Ann\'s sketch game stopped when the quiz began');
+  const qz = await B.eval(`return { right: commsParty.hd.right, n: commsParty.hd.options.length }`);
+  ok(await A.eval(`return commsTogether.kept.game.state.right === -1`), 'the right answer isn\'t sent before the end');
+  await A.eval(`document.querySelectorAll('.pg-options button')[${qz.right}].click(); return 1`);
+  await B.eval(`document.querySelectorAll('.pg-options button')[${(qz.right + 1) % qz.n}].click(); return 1`);
+  ok(await A.until(`const s = commsTogether.kept.game.state; return s.phase === 'reveal' && s.right === ${qz.right}`, 6000), 'when both have answered, the right answer shows');
+  ok(await A.eval(`const s = commsTogether.kept.game.state.scores; return s[0].name === 'Ann' && s[0].pts > 100 && s[1].pts === 0`), 'Ann scored and Bob did not');
+  await A.shot('party-quiz.png');
+  ok(await B.until(`return commsTogether.kept.game.state.phase === 'q' && commsTogether.kept.game.state.n === 2`, 8000), 'it moves on to the next question');
+  ok(await A.until(`return commsTogether.kept.game.state.phase === 'over'`, 20000), 'no answers: the time runs out and the game ends');
+  ok(await A.until(`return /Game over/.test(document.querySelector('.pg-status')?.textContent || '')`), 'Game over shows the winner');
+
+  // Dice Table
+  await A.eval(`gamesDialog(); return 1`);
+  await A.until(`return !!document.querySelector('.party-pick [data-g=dice]')`);
+  await A.eval(`document.querySelector('.party-pick [data-g=dice]').click(); return 1`);
+  await B.until(`return !!document.querySelector('.together-host .pg-dice [data-roll]')`);
+  await B.eval(`document.querySelector('[data-roll="2d6"]').click(); return 1`);
+  ok(await A.until(`return /Bob rolled 2d6: \\d \\+ \\d = \\d+/.test(document.querySelector('.pg-log')?.textContent || '')`), 'Bob rolls two dice and Ann sees it');
+  await B.eval(`document.querySelector('[data-card]').click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('.pg-log .pg-card') && commsTogether.kept.game.state.left === 51`), 'Bob draws a card from the 52');
+  await A.shot('party-dice.png');
+  // the one running a game leaves: it ends
+  await A.eval(`leaveCall(); return 1`);
+  ok(await B.until(`return !commsTogether.act && !document.querySelector('.together-host')`, 10000), 'Ann, who runs it, leaves: the game ends for Bob');
+  await B.eval(`leaveCall(); return 1`);
+
   //@@MORE@@
 
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));

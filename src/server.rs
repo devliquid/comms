@@ -353,6 +353,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/social.js", get(crate::ui::social_js))
         .route("/media.js", get(crate::ui::media_js))
         .route("/together.js", get(crate::ui::together_js))
+        .route("/party.js", get(crate::ui::party_js))
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))
