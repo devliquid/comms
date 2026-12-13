@@ -13,6 +13,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function hue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
 // The public comms host (a DigitalOcean server since 0.1.18; Render before).
 const PUBLIC_HOST = 'comms.kb3dprints.com';
+// The old public host (Render, up to 0.1.17) is switched off. The sign-in form remembers the last
+// host even across a reinstall (the app's storage stays), so point those memories at the new one.
+const OLD_PUBLIC_HOSTS = ['comms-host.onrender.com', 'https://comms-host.onrender.com'];
+(() => {
+  if (OLD_PUBLIC_HOSTS.includes(store.get('lastHost', ''))) store.set('lastHost', PUBLIC_HOST);
+  const si = store.get('signin', null);
+  if (si && OLD_PUBLIC_HOSTS.includes(si.host)) store.set('signin', { ...si, host: PUBLIC_HOST, name: '' });
+})();
 const UpdateNote = { latest: null }; // a newer comms, when one is available (see checkUpdateQuietly)
 // A round icon: the person's own picture when they chose one (uid given), otherwise their initials.
 function avatar(name, cls = '', extra = '', uid = null, acc = null) {
