@@ -277,6 +277,7 @@ async function reportsDialog(acc, sp, closed = false) {
 // ---------- events from the host ----------
 function socialEvent(acc, ev) {
   switch (ev.t) {
+    case 'hello': setTimeout(() => { syncAlerts(); takeAlertOpen(); }, 0); return false; // app.js handles it too
     case 'friends':
       reloadFriends(acc);
       if (ev.request) { toast(`${ev.request.display} wants to be your friend`); if (typeof notify === 'function') notify(acc, 'Friend request', ev.request.display + ' wants to be your friend'); }
@@ -393,4 +394,57 @@ function hydratePreviews(box, acc) {
       if (near) box.scrollTop = box.scrollHeight;
     });
   }
+}
+
+// ---------- alerts while comms is closed (Android) ----------
+// The phone's AlertService waits at each host for mentions, replies, private messages, calls and
+// friend requests, and shows them while comms is closed. Here: the setting, and the accounts it uses.
+function phoneAlertsOn() { return store.get('phoneAlerts', true); }
+function syncAlerts() {
+  if (!Android || !Android.alertsSet) return;
+  const list = accounts.filter((a) => a.token && !a.signedOut).map((a) => ({ url: a.url, token: a.token, name: a.name }));
+  try { Android.alertsSet(phoneAlertsOn() && list.length > 0, JSON.stringify(list)); } catch (e) {}
+}
+if (typeof saveAccounts === 'function') {
+  const keepAccounts = saveAccounts;
+  saveAccounts = function (...a) { const r = keepAccounts.apply(this, a); syncAlerts(); return r; };
+}
+function phoneAlertsSettings(sec) {
+  if (!Android || !Android.alertsSet) return;
+  const draw = () => {
+    const box = sec.querySelector('#pa-box') || sec.appendChild(Object.assign(document.createElement('div'), { id: 'pa-box' }));
+    const free = Android.batteryFree && Android.batteryFree();
+    box.innerHTML = `<hr><label class="check"><input type="checkbox" id="pa-on" ${phoneAlertsOn() ? 'checked' : ''}> Alerts while comms is closed</label>
+      <p class="small dim">Mentions, replies to you, private messages, calls and friend requests, even when comms isn't open. Android shows a small "Ready for messages" note while this is on; you can hide it in the phone's notification settings for comms ("Waiting for messages"). Do not disturb and muted channels are respected.</p>
+      ${phoneAlertsOn() ? (free ? '<p class="small ok-t">✓ comms may use the network while the phone sleeps, so alerts arrive on time.</p>' : `<p class="small warn-t">The phone may hold alerts back while it sleeps to save battery.</p><button id="pa-bat">Let alerts arrive on time</button>`) : ''}`;
+    $('#pa-on').onchange = (e) => { store.set('phoneAlerts', e.target.checked); syncAlerts(); draw(); };
+    const b = $('#pa-bat'); if (b) b.onclick = () => { Android.askBattery(); setTimeout(draw, 4000); };
+  };
+  draw();
+}
+// A tapped alert: open what it is about. Returns false while comms is still starting.
+window.commsOpen = (tag, url) => {
+  const i = accounts.findIndex((a) => a.url === url);
+  const acc = accounts[i >= 0 ? i : 0];
+  if (!acc || !acc.state) return false;
+  const ai = accounts.indexOf(acc);
+  const [kind, id] = String(tag).split(/:(.*)/s);
+  showMain(true);
+  if (kind === 'ch') {
+    const sp = acc.state.spaces.find((s) => s.channels.some((c) => c.id === +id));
+    if (sp) go({ acc: ai, kind: 'space', spaceId: sp.id, channelId: +id, tab: 'channels' });
+  } else if (kind === 'conv' || kind === 'call') {
+    go({ acc: ai, kind: 'home', convId: id, stage: false });
+  } else if (kind === 'friends') {
+    view.acc = ai; view.friends = true; go({ kind: 'home', convId: null, friends: true });
+  }
+  return true;
+};
+function takeAlertOpen() {
+  if (!Android || !Android.takeOpen) return;
+  const raw = Android.takeOpen(); if (!raw) return;
+  let o; try { o = JSON.parse(raw); } catch (e) { return; }
+  let tries = 0;
+  const attempt = () => { if (!window.commsOpen(o.tag, o.account) && ++tries < 20) setTimeout(attempt, 500); };
+  setTimeout(attempt, 200);
 }

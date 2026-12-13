@@ -109,6 +109,9 @@ pub async fn add_friend(State(s): S, h: HeaderMap, Json(r): Json<FriendReq>) -> 
                 "out"
             }
         };
+        if state == "out" {
+            crate::alerts::add(&s, &c, other.id, &format!("{} wants to be your friend", u.display), "Open comms to answer", "friends");
+        }
         (state, other)
     };
     let (state, other) = state;

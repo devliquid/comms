@@ -151,6 +151,23 @@ class MainActivity : ComponentActivity() {
         })
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl("https://$ORIGIN_HOST/ui/index.html")
         checkUpdates(quiet = true)
+        AlertService.start(this)
+        openFrom(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    /** A tapped alert opens what it is about (a channel, a conversation, Friends). */
+    private fun openFrom(intent: Intent?) {
+        val tag = intent?.getStringExtra("open") ?: return
+        val acc = intent.getStringExtra("account") ?: ""
+        intent.removeExtra("open")
+        // the page may still be starting: it also asks for this once it is ready (Bridge.takeOpen)
+        pendingOpen = org.json.JSONObject().put("tag", tag).put("account", acc).toString()
+        web.evaluateJavascript("window.commsOpen && window.commsOpen(${org.json.JSONObject.quote(tag)}, ${org.json.JSONObject.quote(acc)})") { r -> if (r == "true") pendingOpen = null }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -184,6 +201,9 @@ class MainActivity : ComponentActivity() {
         nm.createNotificationChannel(NotificationChannel(CH_MESSAGES, "Messages and mentions", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_CALL, "Ongoing call", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_UPDATE, "Updates", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_RING, "Calls", NotificationManager.IMPORTANCE_HIGH))
+        // the ongoing "ready for messages" note: as quiet and small as Android allows
+        nm.createNotificationChannel(NotificationChannel(CH_WAITING, "Waiting for messages (while comms is closed)", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
     }
 
     /** Looks for a newer release; [quiet] skips the "you are up to date" and error messages. */
@@ -232,7 +252,10 @@ class MainActivity : ComponentActivity() {
         const val CH_MESSAGES = "messages"
         const val CH_CALL = "call"
         const val CH_UPDATE = "update"
+        const val CH_WAITING = "waiting"
+        const val CH_RING = "ring"
         @Volatile var foreground = false
         @Volatile var instance: MainActivity? = null
+        @Volatile var pendingOpen: String? = null
     }
 }

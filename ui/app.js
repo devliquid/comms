@@ -281,7 +281,12 @@ function mentions(acc, body) { return new RegExp('(^|\\s)@(' + acc.name + '|' + 
 function notify(acc, title, body, quietly) {
   if (acc && acc.state && acc.state.status === 'dnd') return; // do not disturb
   if (quietly && !store.get('notifyAll', false)) return; // ordinary channel messages only when asked for
-  if (Android) { if (store.get('notify', true)) Android.notify(String(title), String(body).slice(0, 140)); return; }
+  if (Android) {
+    // with alerts while closed on, the phone's alert service shows mentions and private messages
+    if (!quietly && Android.alertsOn && Android.alertsOn()) return;
+    if (store.get('notify', true)) Android.notify(String(title), String(body).slice(0, 140));
+    return;
+  }
   if (!document.hidden && document.hasFocus()) return;
   if (store.get('notify', true) && 'Notification' in window) {
     if (Notification.permission === 'granted') new Notification(title, { body: String(body).slice(0, 140), icon: 'icon.svg', silent: false });
@@ -2110,6 +2115,7 @@ async function settingsDialog(section = 'account') {
     $('#s-vol').onchange = () => sfx('mention');
     $('#s-try').onclick = () => { const k = ['join', 'leave', 'mute', 'unmute', 'message', 'mention']; sfx(k[(Sfx.count || 0) % k.length]); };
     $('#s-away').onchange = (e) => store.set('awayMinutes', +e.target.value);
+    phoneAlertsSettings(sec);
   } else if (section === 'host') {
     const i = (await localInfo()).hosting;
     sec.innerHTML = `<p>Run a comms host on this computer for your friends. People on your network can use it right away; for the internet, forward TCP port <b>${i.port}</b> (and UDP 3478 for calls) on your router, or run the host on an always-on server instead (see the README).</p>

@@ -4,6 +4,7 @@
 //! `comms`          opens the app.
 //! `comms serve`    runs a host (see README.md for every option).
 
+mod alerts;
 mod app;
 mod db;
 mod features;

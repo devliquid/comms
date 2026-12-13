@@ -287,6 +287,60 @@ try {
   ok(await status(() => api(ann, 'GET', '/api/preview?url=' + encodeURIComponent('file:///etc/passwd'))) === 400, 'only web links');
   ok(await status(() => api({}, 'GET', '/api/preview?url=' + encodeURIComponent(SITE + '/page'))) === 401, 'only for people signed in');
 
+  console.log('alerts while comms is closed');
+  const first = await api(cat, 'GET', '/api/alerts');
+  ok(Array.isArray(first.alerts) && first.alerts.length === 0 && first.last >= 0, 'the first look starts from now (nothing old)');
+  let last = first.last;
+  const t0 = Date.now();
+  const waiting = api(cat, 'GET', `/api/alerts?after=${last}&wait=20`);
+  await sleep(300);
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'hey @cat, look' });
+  let got = await waiting;
+  ok(got.alerts.length === 1 && /Dan mentioned you in #lobby/.test(got.alerts[0].title) && got.alerts[0].body === 'hey @cat, look' && got.alerts[0].tag === 'ch:' + lobby.id && Date.now() - t0 < 5000, 'a waiting phone hears about a mention at once');
+  last = got.last;
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'hey @catherine' });
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'nothing for anyone' });
+  const myMsg = await api(cat, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'my thought' });
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: 'I agree', reply_to: myMsg.id });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 1 && /replied to you/.test(got.alerts[0].title), 'replies alert; other names and plain messages don\'t');
+  last = got.last;
+  await api(cat, 'PUT', '/api/mutes/' + encodeURIComponent('ch:' + lobby.id));
+  await api(ann, 'POST', `/api/channels/${lobby.id}/messages`, { body: '@everyone meeting' });
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: '@cat still you' });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 1 && /still you/.test(got.alerts[0].body), 'a muted channel: @everyone is quiet, your name still comes through');
+  last = got.last;
+  await api(cat, 'DELETE', '/api/mutes/' + encodeURIComponent('ch:' + lobby.id));
+  await api(cat, 'PATCH', '/api/me', { status: 'dnd' });
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: '@cat are you there' });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 0, 'Do not disturb: no alerts');
+  await api(cat, 'PATCH', '/api/me', { status: '' });
+  const dmc = await api(dan, 'POST', '/api/convs', { members: ['cat'] });
+  await api(dan, 'POST', `/api/convs/${dmc.id}/messages`, { id: 'ef'.repeat(12), envelope: { secret: 1 } });
+  await api(dan, 'POST', `/api/convs/${dmc.id}/messages`, { id: 'fe'.repeat(12), envelope: { r: 1 }, quiet: true });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 1 && /Dan sent you a private message/.test(got.alerts[0].title) && !/secret/.test(JSON.stringify(got.alerts)) && got.alerts[0].tag === 'conv:' + dmc.id, 'a private message alerts without what it says (reactions don\'t)');
+  last = got.last;
+  await api(dan, 'PUT', '/api/blocks/cat', null); await api(dan, 'DELETE', '/api/blocks/cat');
+  await api(eve, 'POST', '/api/friends', { name: 'cat' });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 1 && /Eve wants to be your friend/.test(got.alerts[0].title) && got.alerts[0].tag === 'friends', 'friend requests alert');
+  last = got.last;
+  await api(cat, 'PUT', '/api/blocks/dan', null);
+  await api(dan, 'POST', `/api/channels/${lobby.id}/messages`, { body: '@cat blocked?' });
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=1`);
+  ok(got.alerts.length === 0, 'nothing from blocked people');
+  await api(cat, 'DELETE', '/api/blocks/dan');
+  const ringConv = await api(ann, 'POST', '/api/convs', { members: ['cat'] });
+  ann.ws.send(JSON.stringify({ t: 'voice_join', room: 'conv:' + ringConv.id }));
+  await sleep(400);
+  ann.ws.send(JSON.stringify({ t: 'voice_leave' }));
+  got = await api(cat, 'GET', `/api/alerts?after=${last}&wait=2`);
+  ok(got.alerts.some((a) => /Ann is calling you/.test(a.title) && a.tag === 'call:' + ringConv.id), 'a call alerts');
+  ok(await status(() => api({}, 'GET', '/api/alerts')) === 401, 'alerts need signing in');
+
   // ---------- the app ----------
   if (!browser) { console.log('  (no Chrome or Edge found: skipping the app checks)'); }
   else {

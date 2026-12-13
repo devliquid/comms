@@ -1,6 +1,6 @@
 // Drives the Android app (a debug build on an emulator or phone, through adb) together with one
 // headless Chrome against a host on this computer: sign-up, joining a space, chat both ways, the
-// phone's back key, an encrypted conversation, and a voice call with audio both ways.
+// phone's back key, an encrypted conversation, a voice call with audio both ways, and alerts while comms is not on screen.
 // Usage: node tests/android.mjs <comms binary> <scratch folder> [browser exe]
 // The emulator reaches this computer at 10.0.2.2.
 import { spawn, execFileSync } from 'node:child_process';
@@ -164,6 +164,32 @@ try {
   await sleep(500); phoneShot('p07-settings.png');
   ok(await P.eval(`return !!document.querySelector('[data-sec=update]')`), 'settings offer Updates on Android');
   await P.eval(`closeModal();`);
+
+  // alerts while comms is not on screen
+  const svcs = () => adb('shell', 'dumpsys', 'activity', 'services', 'com.devliquid.comms');
+  ok(/AlertService[\s\S]*isForeground=true/.test(svcs()), 'the alert service runs (on by default)');
+  await P.eval(`settingsDialog('sounds'); return 1`);
+  ok(await P.until(`return !!document.querySelector('#pa-on') && document.querySelector('#pa-on').checked`), 'Sounds & alerts has "Alerts while comms is closed"');
+  await sleep(400); phoneShot('p08-alerts-setting.png');
+  await P.eval(`closeModal(); return 1`);
+  const chId = await A.eval(`return accounts[0].state.spaces[0].channels.find((c) => c.kind === 'text').id`);
+  adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
+  await sleep(1500);
+  await A.eval(`await accounts[0].api('POST', '/api/channels/${chId}/messages', { body: '@pat are you coming tonight?' }); return 1`);
+  let note = '';
+  for (let i = 0; i < 40 && !/mentioned you/.test(note); i++) { await sleep(500); note = adb('shell', 'dumpsys', 'notification', '--noredact'); }
+  ok(/Ann mentioned you in #/.test(note) && /are you coming tonight/.test(note), 'with comms in the background, a mention shows as a phone notification');
+  const count = (note.match(/mentioned you in #/g) || []).length;
+  ok(count === 1, `only one notification for it, not one from the page too (${count})`);
+  adb('shell', 'cmd', 'statusbar', 'expand-notifications'); await sleep(1200); phoneShot('p09-alert.png'); adb('shell', 'cmd', 'statusbar', 'collapse');
+  // tapping it opens the channel (the same intent the notification carries)
+  await P.eval(`go({ kind: 'home', convId: null }); return 1`);
+  adb('shell', 'am', 'start', '-n', 'com.devliquid.comms/.MainActivity', '--es', 'open', 'ch:' + chId, '--es', 'account', 'http://' + PHONE_HOST);
+  ok(await P.until(`return view.kind === 'space' && view.channelId === ${chId}`), 'opening the alert goes to the channel');
+  await P.eval(`store.set('phoneAlerts', false); syncAlerts(); return 1`);
+  await sleep(1500);
+  ok(!svcs().includes('AlertService'), 'turning the setting off stops the service');
+  await P.eval(`store.set('phoneAlerts', true); syncAlerts(); return 1`);
 
   for (const p of [P, A]) ok(p.errors.length === 0, `${p.name}: no script errors${p.errors.length ? ' — ' + p.errors.slice(0, 3).join(' | ') : ''}`);
 } catch (e) {

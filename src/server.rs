@@ -71,6 +71,8 @@ pub(crate) struct AppState {
     pub(crate) fails: Mutex<HashMap<String, (u32, i64)>>,
     pub(crate) next_conn: AtomicU64,
     pub(crate) http: reqwest::Client,
+    /// user id -> wakes phones waiting for alerts (see alerts.rs)
+    pub(crate) alert_wake: Mutex<HashMap<i64, Arc<tokio::sync::Notify>>>,
 }
 
 pub(crate) type S = State<Arc<AppState>>;
@@ -238,6 +240,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         game_status: Mutex::new(HashMap::new()),
         fails: Mutex::new(HashMap::new()),
         next_conn: AtomicU64::new(1),
+        alert_wake: Mutex::new(HashMap::new()),
         http: reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("comms-host").build().map_err(|e| e.to_string())?,
         cfg,
     });
@@ -322,6 +325,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/sdk/{name}", get(F::sdk_file))
         .route("/api/users/{id}/profile", get(crate::social::profile))
         .route("/api/preview", get(crate::preview::preview))
+        .route("/api/alerts", get(crate::alerts::wait))
         .route("/api/preview/img/{key}", get(crate::preview::image))
         .route("/api/me/two-step", post(crate::twostep::start))
         .route("/api/me/two-step/confirm", post(crate::twostep::confirm))
@@ -1192,6 +1196,7 @@ pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_nam
         (db::message_json(&c, mid).unwrap_or_default(), px.viewers(id))
     };
     s.push(&audience, &json!({"t": "message", "message": msg}));
+    crate::alerts::for_message(s, &msg, &audience);
     if let Some(root) = r.thread_root {
         let rm = db::message_json(&s.db.lock().unwrap(), root);
         if let Some(rm) = rm {
@@ -1958,6 +1963,9 @@ fn store_dm(s: &AppState, conv: &str, id: &str, sender: &str, envelope: &Value, 
         let locals: Vec<i64> = st.query_map([conv], |r| r.get(0)).map_err(dberr)?.flatten().collect();
         drop(st);
         let conv_v = db::conv_json(&c, conv, 0);
+        if !quiet {
+            crate::alerts::for_dm(s, &c, conv, sender, &locals);
+        }
         drop(c);
         s.push(&locals, &json!({"t": "dm", "message": msg, "conv": conv_v}));
     }
@@ -2337,6 +2345,12 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 if others.is_empty() {
                     let audience: Vec<i64> = s.room_audience(&room).into_iter().filter(|u| *u != user.id).collect();
                     s.push(&audience, &json!({"t": "ring", "conv": conv, "from": user.json()}));
+                    let c = s.db.lock().unwrap();
+                    for a in &audience {
+                        if !c.query_row("SELECT 1 FROM mutes WHERE user_id=?1 AND target=?2", params![a, format!("conv:{conv}")], |_| Ok(())).is_ok() {
+                            crate::alerts::add(s, &c, *a, &format!("📞 {} is calling you", user.display), "Open comms to answer", &format!("call:{conv}"));
+                        }
+                    }
                 }
             }
         }

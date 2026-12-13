@@ -35,6 +35,18 @@ class Bridge(private val activity: MainActivity) {
         runCatching { ctx.getSystemService(NotificationManager::class.java).notify(nextId.incrementAndGet(), n) }
     }
 
+    /** Alerts while comms is closed (AlertService): on or off, and the accounts to wait for. */
+    @JavascriptInterface fun alertsSet(on: Boolean, accountsJson: String) = AlertService.set(ctx, on, accountsJson)
+    @JavascriptInterface fun alertsOn(): Boolean = AlertService.enabled(ctx)
+    /** Whether Android lets comms use the network while the phone sleeps (needed for alerts on time). */
+    @JavascriptInterface fun batteryFree(): Boolean = ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+    @JavascriptInterface fun askBattery() = activity.runOnUiThread {
+        runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
+            .onFailure { runCatching { activity.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+    }
+    /** The page is ready: what a tapped alert asked to open, as {"tag","account"}, or "". */
+    @JavascriptInterface fun takeOpen(): String { val js = MainActivity.pendingOpen ?: ""; MainActivity.pendingOpen = null; return js }
+
     /** Keeps the microphone and connection alive while a call runs with the screen off. */
     @JavascriptInterface fun callStarted(label: String) = CallService.start(ctx, label)
     @JavascriptInterface fun callEnded() = CallService.stop(ctx)
