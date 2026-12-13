@@ -112,6 +112,7 @@ try {
   const bobHearsAnn = (ms = 6000) => B.until(`return Voice.call && Voice.call.speaking.has(${JSON.stringify(annKey)})`, ms);
   const bobHearsNothing = async () => { await sleep(1500); for (let i = 0; i < 10; i++) { if (await B.eval(`return Voice.call.speaking.has(${JSON.stringify(annKey)})`)) return false; await sleep(150); } return true; };
   ok(await bobHearsAnn(10000), 'Bob hears Ann on the call screen');
+  ok(await B.until(`return !!document.querySelector('.vtile .avatar.speaking')`, 4000) && await B.eval(`return [...document.querySelectorAll('.vtile')].every(t => !t.classList.contains('speaking') && getComputedStyle(t).borderColor === getComputedStyle(document.querySelector('.vtile')).borderColor)`), 'on the call screen only the round avatar lights up, not the tile around it');
 
   console.log('voice activity (talk by speaking)');
   const clickText = (p, id) => p.eval(`document.querySelector('.ch[data-act=channel][data-id="${id}"]').click(); return 1`);
@@ -119,6 +120,11 @@ try {
   await A.until(`return !!document.querySelector('#msgs')`);
   ok(await A.eval(`return !!Voice.call && !view.stage`), 'Ann clicks a text channel: she sees the chat and is still in the call');
   ok(await bobHearsAnn(), 'Bob still hears Ann while she reads a text channel');
+  ok(await A.until(`return [...document.querySelectorAll('.avatar.speaking')].some(a => a.dataset.speak === Voice.call.myKey)`, 4000), 'and her round avatar in the channel list lights up while she is in the text channel');
+  await A.eval(`Voice.call.setMute(true); return 1`);
+  ok(await A.until(`return /muted: nobody hears you/.test(document.querySelector('.voice-box').textContent)`, 4000), 'muted: the voice box says nobody hears her');
+  await A.eval(`Voice.call.setMute(false); return 1`);
+  ok(await A.until(`return !/muted/.test(document.querySelector('.voice-box').textContent)`, 4000), 'unmuted: the note goes away');
   await A.eval(`document.querySelector('textarea[data-draft=main]').focus(); return 1`);
   await post(A, 'typing while talking');
   ok(await bobHearsAnn(), 'and while she writes a message');

@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.13",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Calls",
+        "items": [
+          "The call window no longer flashes a coloured frame while someone talks: only the round picture of whoever is talking lights up, in the call and next to their name in the channel list",
+          "While you are muted, the Voice connected box says so: nobody hears you",
+          "Your voice keeps going to the call while you read or write in any channel; the light around your picture in the channel list shows when you are heard"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.12",
     "date": "2026-12-13",
     "groups": [

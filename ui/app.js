@@ -452,8 +452,8 @@ function meBar(acc) {
     const peers = [...c.peers.values()];
     const bad = peers.some((p) => ['failed', 'disconnected'].includes(p.pc.connectionState));
     const connecting = peers.some((p) => ['new', 'connecting'].includes(p.pc.connectionState));
-    h += `<div class="voice-box"><div class="row"><div class="grow"><div class="status ${bad || connecting ? 'warn' : ''}">${bad ? 'Connection trouble' : connecting ? 'Connecting…' : 'Voice connected'}</div><div class="small dim" style="cursor:pointer" data-act="show-stage">${esc(c.label)}</div></div>
-      ${canShareScreen() ? `<button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button>` : ''}<button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : ''}</div>`;
+    h += `<div class="voice-box" title="Your voice keeps going to the call while you read or write in any channel"><div class="row"><div class="grow"><div class="status ${bad || connecting ? 'warn' : ''}">${bad ? 'Connection trouble' : connecting ? 'Connecting…' : 'Voice connected'}</div><div class="small dim" style="cursor:pointer" data-act="show-stage">${esc(c.label)}</div></div>
+      ${canShareScreen() ? `<button class="icon ${c.screen ? 'on' : ''}" data-act="share" title="Share your screen">📺</button>` : ''}<button class="icon red" data-act="hangup" title="Leave the call">✆</button></div>${c.micError ? `<div class="small" style="color:var(--warm)">${esc(c.micError)}</div>` : c.muted ? `<div class="small" style="color:var(--warm)">You're muted: nobody hears you</div>` : ''}</div>`;
   }
   const u = acc.state?.user;
   const stv = acc.state?.status || '', stt = acc.state?.status_text || '';
@@ -1817,7 +1817,7 @@ function androidDictate(cid) {
 function renderSpeaking() {
   const c = Voice.call; if (!c) return;
   for (const el of $$('[data-speak]')) el.classList.toggle('speaking', c.speaking.has(el.dataset.speak));
-  for (const el of $$('.vtile[data-key]')) el.classList.toggle('speaking', c.speaking.has(el.dataset.key));
+  // Only the round avatars light up (the video tiles stay still: a flashing frame is hard on the eyes).
   const m = $('#mic-level'); if (m && c.micLevel != null) m.style.width = Math.max(0, Math.min(100, (c.micLevel + 80) * 1.6)) + '%';
 }
 
