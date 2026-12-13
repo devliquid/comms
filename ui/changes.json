@@ -1,5 +1,29 @@
 [
   {
+    "version": "0.1.14",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Friends",
+        "items": [
+          "Friends → Online now lists everyone on your host who is on right now, not just your friends, with Add friend next to each: find people and ask them to be friends without knowing their names",
+          "Friends you have show up under Online as they come and go (before, a friend who came on after you opened comms didn't show)",
+          "Settings → Privacy: Show me in Online, for anyone who'd rather not be listed",
+          "When a host is too old for something (like friends on a host that hasn't been updated), comms says the host needs updating instead of \"Not Found\""
+        ]
+      },
+      {
+        "title": "Spaces",
+        "items": [
+          "Right-click a space on the left bar → Invite people…: your friends first, then everyone online",
+          "A friend you add goes straight in: the space pops up on their left bar and stays there",
+          "Anyone else gets the space on their left bar as an invitation (dashed outline) to join with one click, or turn down; it's also under Friends → Requests",
+          "Invite codes moved to their own menu item, 🔗 Invite codes"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.13",
     "date": "2026-12-13",
     "groups": [

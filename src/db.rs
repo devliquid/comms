@@ -63,6 +63,8 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
     add_column(&c, "messages", "pinned_by", "INTEGER")?;
     add_column(&c, "users", "status", "TEXT NOT NULL DEFAULT ''")?;
     add_column(&c, "users", "status_text", "TEXT NOT NULL DEFAULT ''")?;
+    // 1: shown in Friends → Online to everyone on this host, so people can find you and ask to be friends
+    add_column(&c, "users", "listed", "INTEGER NOT NULL DEFAULT 1")?;
     add_column(&c, "dms", "quiet", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(&c, "members", "last_seen", "INTEGER")?;
     c.execute_batch("CREATE INDEX IF NOT EXISTS reactions_by_message ON reactions(message_id);")?;
@@ -134,7 +136,10 @@ pub fn open(dir: &Path) -> rusqlite::Result<Connection> {
          CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS alerts_by_user ON alerts(user_id, id);
-         CREATE TABLE IF NOT EXISTS previews(url TEXT PRIMARY KEY, data TEXT NOT NULL, fetched INTEGER NOT NULL);",
+         CREATE TABLE IF NOT EXISTS previews(url TEXT PRIMARY KEY, data TEXT NOT NULL, fetched INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS space_invites(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE, from_id INTEGER NOT NULL, created INTEGER NOT NULL,
+            PRIMARY KEY(user_id, space_id));",
     )?;
     // Moderators of spaces made before 0.1.9 get the new moderation permissions once.
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;

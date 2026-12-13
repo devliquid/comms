@@ -146,11 +146,11 @@ impl AppState {
     fn online(&self, id: i64) -> bool {
         self.clients.lock().unwrap().get(&id).map(|l| !l.is_empty()).unwrap_or(false)
     }
-    fn status(&self, id: i64) -> (String, String) {
+    pub(crate) fn status(&self, id: i64) -> (String, String) {
         self.db.lock().unwrap().query_row("SELECT status, status_text FROM users WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or_default()
     }
     /// Online as others see it: connected and not invisible.
-    fn visible(&self, id: i64) -> bool {
+    pub(crate) fn visible(&self, id: i64) -> bool {
         self.online(id) && self.status(id).0 != "invisible"
     }
     /// Tells everyone who shares a space with this person how they look now.
@@ -440,6 +440,11 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/spaces/{id}/members/{uid}/nick", put(crate::social::set_nick))
         .route("/api/friends", get(crate::social::list_friends).post(crate::social::add_friend))
         .route("/api/friends/{id}", delete(crate::social::remove_friend))
+        .route("/api/people/online", get(crate::social::online_people))
+        .route("/api/spaces/{id}/add-person", post(crate::social::add_to_space))
+        .route("/api/space-invites", get(crate::social::list_space_invites))
+        .route("/api/space-invites/{id}", delete(crate::social::decline_space_invite))
+        .route("/api/space-invites/{id}/accept", post(crate::social::accept_space_invite))
         .route("/api/blocks", get(crate::social::list_blocks))
         .route("/api/blocks/{addr}", put(crate::social::block).delete(crate::social::unblock))
         .route("/api/spaces/{id}/audit", get(crate::moderation::audit))
@@ -610,6 +615,8 @@ struct UpdateMe {
     about: Option<String>,
     /// Your profile banner: a colour (#rrggbb), a picture uploaded here (/files/...), or "" for none.
     banner: Option<String>,
+    /// Whether everyone on this host sees you in Friends → Online.
+    listed: Option<bool>,
     /// Changing the password: new auth key and the identity key sealed with the new password.
     old_auth_key: Option<String>,
     auth_key: Option<String>,
@@ -636,6 +643,9 @@ async fn update_me(State(s): S, h: HeaderMap, Json(r): Json<UpdateMe>) -> R {
     let c = s.db.lock().unwrap();
     if let Some(d) = r.display.map(|d| d.trim().chars().take(40).collect::<String>()).filter(|d| !d.is_empty()) {
         c.execute("UPDATE users SET display=?1 WHERE id=?2", params![d, u.id]).map_err(dberr)?;
+    }
+    if let Some(l) = r.listed {
+        c.execute("UPDATE users SET listed=?1 WHERE id=?2", params![l as i64, u.id]).map_err(dberr)?;
     }
     if let Some(a) = &r.about {
         c.execute("UPDATE users SET about=?1 WHERE id=?2", params![crate::social::clean_about(a), u.id]).map_err(dberr)?;
@@ -689,14 +699,14 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     };
-    let (mutes, friends, blocks, about, banner, two_step) = {
+    let (mutes, friends, blocks, about, banner, two_step, listed) = {
         let c = s.db.lock().unwrap();
         let mut st = c.prepare("SELECT target FROM mutes WHERE user_id=?1").map_err(dberr)?;
         let m: Vec<String> = st.query_map([u.id], |r| r.get(0)).map_err(dberr)?.flatten().collect();
         drop(st);
-        let (about, banner, totp): (String, String, String) =
-            c.query_row("SELECT about, banner, totp FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(dberr)?;
-        (m, crate::social::friends_json(&s, &c, u.id), crate::social::blocks_json(&c, u.id), about, banner, totp.starts_with("on:"))
+        let (about, banner, totp, listed): (String, String, String, i64) =
+            c.query_row("SELECT about, banner, totp, listed FROM users WHERE id=?1", [u.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(dberr)?;
+        (m, crate::social::friends_json(&s, &c, u.id), crate::social::blocks_json(&c, u.id), about, banner, totp.starts_with("on:"), listed != 0)
     };
     // friends who are online, though they share no space
     for f in friends.as_array().into_iter().flatten() {
@@ -706,9 +716,10 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
         }
     }
     let (status, status_text) = s.status(u.id);
-    Ok(Json(json!({"user": u.json(), "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
+    let space_invites = crate::social::space_invites_json(&s.db.lock().unwrap(), u.id);
+    Ok(Json(json!({"user": u.json(), "space_invites": space_invites, "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
                    "mutes": mutes, "status": status, "status_text": status_text, "friends": friends, "blocks": blocks,
-                   "about": about, "banner": banner, "two_step": two_step})))
+                   "about": about, "banner": banner, "two_step": two_step, "listed": listed})))
 }
 
 #[derive(Deserialize)]

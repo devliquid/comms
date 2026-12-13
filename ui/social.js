@@ -100,22 +100,89 @@ function friendRequests(acc) { return friendsOf(acc).filter((f) => f.state === '
 function renderFriends(main, acc) {
   const all = friendsOf(acc);
   const tab = view.friendsTab || 'all';
-  const online = (f) => (acc.state.online || []).includes(f.id);
+  const online = (f) => acc.online.has(f.id);
   const list = tab === 'online' ? all.filter((f) => f.state === 'yes' && online(f)) : tab === 'requests' ? all.filter((f) => f.state !== 'yes') : tab === 'blocked' ? [] : all.filter((f) => f.state === 'yes');
   const row = (f) => `<div class="friend" data-act="profile" data-uid="${f.id}"><div style="position:relative">${avatar(f.display)}${f.state === 'yes' ? `<span class="sdot ${statusClass(f.status, online(f))}"></span>` : ''}</div><div class="grow" style="min-width:0"><b>${esc(f.display)}</b> <span class="faint small">${esc(f.name)}</span><div class="small dim">${f.state === 'in' ? 'Wants to be your friend' : f.state === 'out' ? 'Request sent' : esc(f.status_text || (online(f) ? STATUS[f.status || ''] : 'Offline'))}</div></div>
     ${f.state === 'in' ? `<button class="primary" data-act="friend-accept" data-name="${esc(f.name)}">Accept</button><button data-act="friend-remove" data-uid="${f.id}">Not now</button>` : f.state === 'out' ? `<button data-act="friend-remove" data-uid="${f.id}">Cancel</button>` : `<button class="icon" data-act="friend-msg" data-name="${esc(f.name)}" title="Message">✉</button><button class="icon" data-act="friend-remove" data-uid="${f.id}" data-confirm="1" title="Remove friend">✕</button>`}</div>`;
   const blocks = (acc.state.blocks || []);
-  const reqs = friendRequests(acc);
+  const reqs = friendRequests(acc) + (acc.state.space_invites || []).length;
+  // Online: also everyone else on this host who is on now, so you can ask them to be friends
+  let others = '';
+  if (tab === 'online') {
+    if (!acc.onlinePeople || Date.now() - (acc.onlineAt || 0) > 15000) loadOnline(acc);
+    const mine = new Set(all.filter((f) => f.state === 'yes').map((f) => f.id));
+    const ppl = (acc.onlinePeople || []).filter((p) => !mine.has(p.id));
+    const btn = (p) => p.friend === 'out' ? '<button disabled>Request sent</button>' : p.friend === 'in' ? `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Accept</button>` : `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Add friend</button>`;
+    others = `<h4 class="online-head">On ${esc(acc.host)} right now${acc.onlinePeople ? ` · ${ppl.length}` : ''}</h4>` + (!acc.onlinePeople ? '<p class="dim">Looking…</p>' : ppl.length ? ppl.map((p) => `<div class="friend online-person" data-act="profile" data-uid="${p.id}"><div style="position:relative">${avatar(p.display)}<span class="sdot ${statusClass(p.status, true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${esc(p.status_text || STATUS[p.status || ''] || 'Online')}</div></div>${btn(p)}</div>`).join('') : '<p class="dim">Nobody else is on right now.</p>') + `<p class="small faint">People can hide themselves from this list in Settings → Privacy.</p>`;
+  }
+  const invites = tab === 'requests' ? (acc.state.space_invites || []).map((iv) => `<div class="friend"><div class="tile-mini">${esc(initials(iv.name))}</div><div class="grow" style="min-width:0"><b>${esc(iv.name)}</b><div class="small dim">${esc(iv.from.display)} invited you to this space</div></div><button class="primary" data-act="space-invite-join" data-id="${iv.space_id}">Join</button><button data-act="space-invite-no" data-id="${iv.space_id}">No thanks</button></div>`).join('') : '';
   main.innerHTML = `<div class="main-head"><span class="title">👥 Friends</span><div class="subtabs inline">${[['online', 'Online'], ['all', 'All'], ['requests', 'Requests' + (reqs ? ` <span class="badge sm">${reqs}</span>` : '')], ['blocked', 'Blocked']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="friends-tab" data-tab="${k}">${l}</button>`).join('')}</div></div>
     <div class="friends-page"><div class="row" style="gap:8px"><input id="fr-name" class="grow" placeholder="Add a friend by their name on ${esc(acc.host)}"><button class="primary" data-act="friend-new">Send request</button></div>
     ${tab === 'blocked' ? (blocks.length ? blocks.map((b) => `<div class="friend"><span class="grow mono">${esc(b.addr)}</span><button data-act="unblock" data-addr="${esc(b.addr)}">Unblock</button></div>`).join('') : '<p class="dim">You haven\'t blocked anyone.</p>')
-      : list.length ? list.map(row).join('') : `<p class="dim">${tab === 'online' ? 'None of your friends are on right now.' : tab === 'requests' ? 'No friend requests.' : 'No friends yet. Add people by their name, or from their profile card (click a name in any space).'}</p>`}</div>`;
+      : (tab === 'online' ? '<h4 class="online-head">Friends</h4>' : '') + invites + (list.length ? list.map(row).join('') : invites ? '' : `<p class="dim">${tab === 'online' ? 'None of your friends are on right now.' : tab === 'requests' ? 'No friend requests or invitations.' : 'No friends yet. Add people by their name, from Online, or from their profile card (click a name in any space).'}</p>`) + others}</div>`;
   $('#right').innerHTML = '';
   const inp = $('#fr-name'); if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') addFriend(acc, inp.value); };
 }
 async function addFriend(acc, name) {
   name = (name || '').trim(); if (!name) return;
-  try { const r = await acc.api('POST', '/api/friends', { name }); toast(r.state === 'yes' ? 'You are friends now' : 'Friend request sent'); const i = $('#fr-name'); if (i) i.value = ''; } catch (e) { toast(e.message, true); }
+  try {
+    const r = await acc.api('POST', '/api/friends', { name }); toast(r.state === 'yes' ? 'You are friends now' : 'Friend request sent'); const i = $('#fr-name'); if (i) i.value = '';
+    const p = (acc.onlinePeople || []).find((x) => x.name === name.toLowerCase().replace(/^@/, '')); if (p) { p.friend = r.state; if (view.friends) renderMain(); }
+  } catch (e) { toast(e.message, true); }
+}
+// everyone on this host who is on right now (Friends → Online, and Invite people)
+async function loadOnline(acc) {
+  if (acc.onlineLoading) return acc.onlineLoading;
+  acc.onlineAt = Date.now();
+  acc.onlineLoading = acc.api('GET', '/api/people/online').then((v) => { acc.onlinePeople = v.people; }).catch((e) => { acc.onlinePeople = []; acc.onlineError = e.message; }).finally(() => { acc.onlineLoading = null; });
+  await acc.onlineLoading;
+  if (acc === curAcc() && view.kind === 'home' && view.friends && view.friendsTab === 'online') renderMain();
+}
+setInterval(() => { const acc = curAcc(); if (acc && view.kind === 'home' && view.friends && view.friendsTab === 'online' && document.visibilityState === 'visible') loadOnline(acc); }, 15000);
+async function reloadSpaceInvites(acc) {
+  try { acc.state.space_invites = (await acc.api('GET', '/api/space-invites')).invites; } catch (e) { return; }
+  renderRail(); if (acc === curAcc() && view.kind === 'home' && view.friends) renderMain();
+}
+async function joinInvite(acc, id) {
+  try { const sp = await acc.api('POST', `/api/space-invites/${id}/accept`); if (!acc.space(sp.id)) acc.state.spaces.push(sp); acc.state.space_invites = (acc.state.space_invites || []).filter((x) => x.space_id !== id); closeModal(); go({ acc: accounts.indexOf(acc), kind: 'space', spaceId: sp.id, channelId: null, tab: 'channels' }); } catch (e) { toast(e.message, true); }
+}
+async function declineInvite(acc, id) {
+  try { await acc.api('DELETE', '/api/space-invites/' + id); acc.state.space_invites = (acc.state.space_invites || []).filter((x) => x.space_id !== id); closeModal(); renderRail(); if (view.friends) renderMain(); } catch (e) { toast(e.message, true); }
+}
+function spaceInviteCard(acc, id) {
+  const iv = (acc.state.space_invites || []).find((x) => x.space_id === id); if (!iv) return;
+  const m = modal(`<h3>Join ${esc(iv.name)}?</h3><p><b>${esc(iv.from.display)}</b> <span class="faint">${esc(iv.from.name)}</span> invited you to this space on ${esc(acc.host)}. Once you join, it stays on your left bar.</p>
+    <div class="actions"><button data-x="no" style="margin-right:auto">No thanks</button><button data-x="later">Later</button><button class="primary" data-x="join">Join</button></div>`);
+  m.querySelector('[data-x=join]').onclick = () => joinInvite(acc, id);
+  m.querySelector('[data-x=no]').onclick = () => declineInvite(acc, id);
+  m.querySelector('[data-x=later]').onclick = closeModal;
+}
+// Invite people (right-click a space): your friends first, then everyone on now, then the code
+async function invitePeopleDialog(acc, sp) {
+  const members = new Set((sp.members || []).map((u) => u.id));
+  const done = {};
+  const draw = () => {
+    const friends = friendsOf(acc).filter((f) => f.state === 'yes' && !members.has(f.id));
+    const fids = new Set(friends.map((f) => f.id));
+    const others = (acc.onlinePeople || []).filter((p) => !members.has(p.id) && !fids.has(p.id));
+    const on = (id) => acc.online.has(id);
+    const row = (p, friend) => `<div class="friend"><div style="position:relative">${avatar(p.display)}<span class="sdot ${statusClass(p.status, friend ? on(p.id) : true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${friend ? (on(p.id) ? 'Friend · online' : 'Friend') : 'Online now'}</div></div>${done[p.id] ? `<button disabled>${esc(done[p.id])}</button>` : `<button class="primary" data-add="${p.id}" title="${friend ? 'Adds them straight in: the space shows up on their left bar' : 'The space shows up on their left bar as an invitation they can join'}">${friend ? 'Add' : 'Invite'}</button>`}</div>`;
+    return `<h4 class="online-head">Your friends</h4>${friends.length ? friends.map((f) => row(f, true)).join('') : '<p class="dim small">No friends to add. Make friends in 👥 Friends.</p>'}
+      <h4 class="online-head">Online on ${esc(acc.host)}</h4>${!acc.onlinePeople ? '<p class="dim small">Looking…</p>' : others.length ? others.map((p) => row(p, false)).join('') : '<p class="dim small">Nobody else is on right now.</p>'}`;
+  };
+  const m = modal(`<h3>Invite people to ${esc(sp.name)}</h3><div class="invite-people">${draw()}</div>
+    <div class="actions"><button data-x="codes" style="margin-right:auto" title="For people who aren't on yet, or are on another host">🔗 Invite codes…</button><button class="primary" data-x="c">Done</button></div>`);
+  const box = m.querySelector('.invite-people');
+  const wire = () => box.querySelectorAll('[data-add]').forEach((b) => (b.onclick = async () => {
+    const id = +b.dataset.add; b.disabled = true;
+    try { const r = await acc.api('POST', `/api/spaces/${sp.id}/add-person`, { user_id: id }); done[id] = r.added ? 'Added ✓' : 'Invited ✓'; toast(r.added ? `${r.display} is in ${sp.name} now` : `${r.display} is invited: ${sp.name} is on their left bar`); } catch (e) { toast(e.message, true); b.disabled = false; }
+    box.innerHTML = draw(); wire();
+  }));
+  wire();
+  m.querySelector('[data-x=c]').onclick = closeModal;
+  m.querySelector('[data-x=codes]').onclick = () => { closeModal(); invitesDialog(acc, sp); };
+  await loadOnline(acc);
+  if (box.isConnected) { box.innerHTML = draw(); wire(); }
 }
 async function reloadFriends(acc) {
   try { acc.state.friends = (await acc.api('GET', '/api/friends')).friends; } catch (e) { return; }
@@ -156,7 +223,8 @@ function socialMemberItems(acc, sp, m, items) {
 }
 function socialSpaceItems(acc, sp, items) {
   const at = items.findIndex((i) => /Invite people/.test(i.label));
-  if (can(sp, 'invite')) { const it = { label: '✉ Invite people', fn: () => invitesDialog(acc, sp) }; if (at >= 0) items[at] = it; else items.splice(2, 0, it); }
+  // Invite people… (friends and people online) comes first; the codes to share sit right after it
+  if (can(sp, 'invite')) items.splice(at >= 0 ? at + 1 : 2, 0, { label: '🔗 Invite codes', fn: () => invitesDialog(acc, sp) });
   const mod = [];
   if (can(sp, 'handle_reports')) mod.push({ label: `🚩 Reports${sp.open_reports ? ' (' + sp.open_reports + ')' : ''}`, fn: () => reportsDialog(acc, sp) });
   if (can(sp, 'view_audit')) mod.push({ label: '📜 Activity log', fn: () => auditDialog(acc, sp) });
@@ -283,6 +351,10 @@ function socialEvent(acc, ev) {
       if (ev.request) { toast(`${ev.request.display} wants to be your friend`); if (typeof notify === 'function') notify(acc, 'Friend request', ev.request.display + ' wants to be your friend'); }
       if (ev.accepted) toast(`${ev.accepted.display} is your friend now`);
       return true;
+    case 'space_invites':
+      reloadSpaceInvites(acc);
+      if (ev.from) { toast(`${ev.from} invited you to ${ev.space}: it's on your left bar`); if (typeof notify === 'function') notify(acc, 'Space invitation', `${ev.from} invited you to ${ev.space}`); }
+      return true;
     case 'blocks':
       acc.api('GET', '/api/blocks').then((v) => { acc.state.blocks = v.blocks; if (acc === curAcc()) { renderMain(); } }).catch(() => {});
       return true;
@@ -309,6 +381,9 @@ document.addEventListener('click', async (e) => {
     case 'friend-msg': messageTo(acc, el.dataset.name); break;
     case 'friend-remove': if (el.dataset.confirm && !confirm('Remove this friend?')) break; acc.api('DELETE', '/api/friends/' + el.dataset.uid).catch((err) => toast(err.message, true)); break;
     case 'report-msg': reportMsg(acc, el.dataset.id); break;
+    case 'space-invite': { const a = el.dataset.acc != null ? accounts[+el.dataset.acc] : acc; spaceInviteCard(a, +el.dataset.id); break; }
+    case 'space-invite-join': joinInvite(acc, +el.dataset.id); break;
+    case 'space-invite-no': declineInvite(acc, +el.dataset.id); break;
   }
 });
 

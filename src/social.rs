@@ -125,6 +125,144 @@ pub async fn add_friend(State(s): S, h: HeaderMap, Json(r): Json<FriendReq>) -> 
     Ok(Json(json!({"state": state})))
 }
 
+/// Everyone on this host who is on right now and lets themselves be found (Friends → Online), so
+/// you can ask them to be friends. Invisible people, bots, people who turned it off in Settings →
+/// Privacy, and anyone who blocked you or whom you blocked are left out.
+pub async fn online_people(State(s): S, h: HeaderMap) -> R {
+    let u = s.auth(&h)?;
+    let ids: Vec<i64> = s.clients.lock().unwrap().iter().filter(|(id, l)| **id != u.id && !l.is_empty()).map(|(id, _)| *id).collect();
+    let ids: Vec<i64> = ids.into_iter().filter(|id| s.visible(*id)).collect();
+    let c = s.db.lock().unwrap();
+    let me = s.addr(&u.name);
+    let mut people = vec![];
+    for id in ids {
+        let row = c
+            .query_row("SELECT name, display, kind, status, status_text, listed FROM users WHERE id=?1", [id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?))
+            })
+            .optional()
+            .map_err(dberr)?;
+        let Some((name, display, kind, status, status_text, listed)) = row else { continue };
+        if !kind.is_empty() || listed == 0 || blocked(&c, id, &me) || blocked(&c, u.id, &s.addr(&name)) {
+            continue;
+        }
+        people.push(json!({"id": id, "name": name, "display": display, "status": status, "status_text": status_text, "friend": friend_state(&c, u.id, id)}));
+    }
+    people.sort_by_key(|p| p["display"].as_str().unwrap_or("").to_lowercase());
+    people.truncate(300);
+    Ok(Json(json!({"people": people})))
+}
+
+// ---------- adding people to a space ----------
+
+/// Invitations to spaces waiting for this person (shown on their left bar until they join or say no).
+pub fn space_invites_json(c: &Connection, me: i64) -> Value {
+    let mut st = c
+        .prepare("SELECT i.space_id, s.name, u.name, u.display FROM space_invites i JOIN spaces s ON s.id=i.space_id JOIN users u ON u.id=i.from_id WHERE i.user_id=?1 ORDER BY i.created")
+        .unwrap();
+    let rows = st.query_map([me], |r| Ok(json!({"space_id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "from": {"name": r.get::<_, String>(2)?, "display": r.get::<_, String>(3)?}})));
+    Value::Array(rows.map(|r| r.flatten().collect()).unwrap_or_default())
+}
+
+/// Makes this person a member and tells everyone: the space shows up on their left bar and stays.
+fn put_in_space(s: &AppState, space: i64, user: i64, by: i64) -> Result<(), ApiErr> {
+    let audience = {
+        let c = s.db.lock().unwrap();
+        if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![space, user], |_| Ok(())).is_ok() {
+            return Err(ApiErr(StatusCode::FORBIDDEN, "they are banned from this space".into()));
+        }
+        let n = c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![space, user, db::now()]).map_err(dberr)?;
+        c.execute("DELETE FROM space_invites WHERE user_id=?1 AND space_id=?2", params![user, space]).map_err(dberr)?;
+        if n == 1 {
+            crate::moderation::log_with(&c, space, by, "join", Some(user), if by == user { "invited" } else { "added" });
+        }
+        db::space_members(&c, space)
+    };
+    s.push(&audience, &json!({"t": "space_changed", "space": space}));
+    s.push(&[user], &json!({"t": "space_invites"}));
+    s.push_presence(user);
+    for m in audience.iter().filter(|m| **m != user) {
+        if s.visible(*m) {
+            let (status, text) = s.status(*m);
+            s.push(&[user], &json!({"t": "presence", "user": m, "online": true, "status": status, "status_text": text}));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct AddPerson {
+    user_id: i64,
+}
+
+/// Adds someone to a space from Invite people: a friend goes straight in, anyone else gets the
+/// space on their left bar as an invitation they can join with one click (or turn down).
+pub async fn add_to_space(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json(r): Json<AddPerson>) -> R {
+    let u = s.auth(&h)?;
+    if u.is_bot() {
+        return Err(forbidden());
+    }
+    crate::server::need(&s, space, u.id, "invite")?;
+    let (friend, other, space_name) = {
+        let c = s.db.lock().unwrap();
+        let other: Option<(String, String, String)> =
+            c.query_row("SELECT name, display, kind FROM users WHERE id=?1", [r.user_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(dberr)?;
+        let (name, display, kind) = other.ok_or_else(not_found)?;
+        if !kind.is_empty() || r.user_id == u.id {
+            return Err(bad("you can't add them"));
+        }
+        if blocked(&c, r.user_id, &s.addr(&u.name)) || blocked(&c, u.id, &s.addr(&name)) {
+            return Err(ApiErr(StatusCode::FORBIDDEN, "you can't add this person".into()));
+        }
+        if c.query_row("SELECT 1 FROM members WHERE space_id=?1 AND user_id=?2", params![space, r.user_id], |_| Ok(())).is_ok() {
+            return Err(bad(&format!("{display} is already in this space")));
+        }
+        if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![space, r.user_id], |_| Ok(())).is_ok() {
+            return Err(ApiErr(StatusCode::FORBIDDEN, format!("{display} is banned from this space")));
+        }
+        let space_name: String = c.query_row("SELECT name FROM spaces WHERE id=?1", [space], |r| r.get(0)).map_err(dberr)?;
+        (friend_state(&c, u.id, r.user_id) == "yes", display, space_name)
+    };
+    if friend {
+        put_in_space(&s, space, r.user_id, u.id)?;
+        let c = s.db.lock().unwrap();
+        crate::alerts::add(&s, &c, r.user_id, &format!("{} added you to {}", u.display, space_name), "It's on your left bar now", "space");
+        return Ok(Json(json!({"added": true, "display": other})));
+    }
+    {
+        let c = s.db.lock().unwrap();
+        c.execute("INSERT OR REPLACE INTO space_invites(user_id, space_id, from_id, created) VALUES(?1,?2,?3,?4)", params![r.user_id, space, u.id, db::now()]).map_err(dberr)?;
+        crate::alerts::add(&s, &c, r.user_id, &format!("{} invited you to {}", u.display, space_name), "Open comms to join", "space");
+    }
+    s.push(&[r.user_id], &json!({"t": "space_invites", "from": u.display, "space": space_name}));
+    Ok(Json(json!({"invited": true, "display": other})))
+}
+
+pub async fn list_space_invites(State(s): S, h: HeaderMap) -> R {
+    let u = s.auth(&h)?;
+    Ok(Json(json!({"invites": space_invites_json(&s.db.lock().unwrap(), u.id)})))
+}
+
+/// Joins a space someone invited you to.
+pub async fn accept_space_invite(State(s): S, h: HeaderMap, Path(space): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    let ok = s.db.lock().unwrap().query_row("SELECT 1 FROM space_invites WHERE user_id=?1 AND space_id=?2", params![u.id, space], |_| Ok(())).is_ok();
+    if !ok {
+        return Err(not_found());
+    }
+    put_in_space(&s, space, u.id, u.id)?;
+    let c = s.db.lock().unwrap();
+    db::space_json(&c, space, u.id).map(Json).ok_or_else(not_found)
+}
+
+/// Says no to an invitation (it leaves the left bar).
+pub async fn decline_space_invite(State(s): S, h: HeaderMap, Path(space): Path<i64>) -> R {
+    let u = s.auth(&h)?;
+    s.db.lock().unwrap().execute("DELETE FROM space_invites WHERE user_id=?1 AND space_id=?2", params![u.id, space]).map_err(dberr)?;
+    s.push(&[u.id], &json!({"t": "space_invites"}));
+    Ok(Json(json!({"ok": true})))
+}
+
 /// Removes a friend, cancels your request or turns theirs down.
 pub async fn remove_friend(State(s): S, h: HeaderMap, Path(other): Path<i64>) -> R {
     let u = s.auth(&h)?;
@@ -193,12 +331,16 @@ pub struct ProfileQ {
 /// Someone's profile card: about me, banner, when they joined, spaces you share, friendship.
 pub async fn profile(State(s): S, h: HeaderMap, Path(id): Path<i64>, Query(q): Query<ProfileQ>) -> R {
     let u = s.auth(&h)?;
+    // on now and not invisible (worked out before taking the database lock, which this needs too)
+    let on_now = s.visible(id);
     let c = s.db.lock().unwrap();
     // you can see people you share a space or conversation with, your friends and requests, and yourself
     let shares: bool = id == u.id
         || c.query_row("SELECT 1 FROM members a JOIN members b ON a.space_id=b.space_id WHERE a.user_id=?1 AND b.user_id=?2", params![u.id, id], |_| Ok(())).is_ok()
         || c.query_row("SELECT 1 FROM friends WHERE user_id=?1 AND other_id=?2", params![u.id, id], |_| Ok(())).is_ok()
-        || c.query_row("SELECT 1 FROM conv_local a JOIN conv_local b ON a.conv_id=b.conv_id WHERE a.user_id=?1 AND b.user_id=?2", params![u.id, id], |_| Ok(())).is_ok();
+        || c.query_row("SELECT 1 FROM conv_local a JOIN conv_local b ON a.conv_id=b.conv_id WHERE a.user_id=?1 AND b.user_id=?2", params![u.id, id], |_| Ok(())).is_ok()
+        // people in Friends → Online right now (on, and letting everyone here find them), so you can look before asking
+        || (on_now && c.query_row("SELECT 1 FROM users WHERE id=?1 AND listed=1 AND kind=''", [id], |_| Ok(())).is_ok() && !blocked(&c, id, &s.addr(&u.name)));
     if !shares {
         return Err(not_found());
     }

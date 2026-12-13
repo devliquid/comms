@@ -117,7 +117,10 @@ try {
   ok(prof.about === 'I like **boats**.\nAnd cats.' && prof.banner === '#3366ff', 'about me and a banner colour are saved and shown');
   ok(prof.mutual.length === 1 && prof.here && prof.here.joined > 0, 'the profile lists shared spaces and when they joined this one');
   ok(await status(() => api(cat, 'PATCH', '/api/me', { banner: 'https://evil.example/x.png' })) === 400, 'a banner from another site is refused');
-  ok(await status(() => api(dan, 'GET', `/api/users/${cat.id}/profile`)) === 404, 'strangers can\'t see a profile');
+  await api(cat, 'PATCH', '/api/me', { listed: false });
+  ok(await status(() => api(dan, 'GET', `/api/users/${cat.id}/profile`)) === 404, 'strangers can\'t see a profile (of someone hidden from Online)');
+  await api(cat, 'PATCH', '/api/me', { listed: true });
+  ok(await status(() => api(dan, 'GET', `/api/users/${cat.id}/profile`)) === 200, 'but can see the card of someone in Online right now, to look before asking to be friends');
   await api(cat, 'PUT', `/api/spaces/${sp.id}/members/${cat.id}/nick`, { nick: 'Captain Cat' });
   let s = await api(ann, 'GET', '/api/spaces/' + sp.id);
   const cm = s.members.find((m) => m.id === cat.id);

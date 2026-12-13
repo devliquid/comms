@@ -222,7 +222,12 @@ try {
   await step('pins', async () => { await A.eval(click('[data-act=pins]')); await A.until(`return document.querySelectorAll('#right .msg, #right .pin, #right .hit').length > 0`); await A.shot('pins.png'); await A.eval(click('[data-act=close-panel]')); });
   await step('status menu', async () => { await A.eval(`document.querySelector('[data-act=status-menu]').click(); return 1`); await sleep(300); await A.shot('status.png'); await A.eval(`document.querySelectorAll('.menu').forEach(e => e.remove()); return 1`); });
   await step('new channel', async () => { await A.eval(`channelDialog(accounts[0], accounts[0].space(${sp.id}), null, null); return 1`); await A.until(`return !!document.querySelector('#cd-name')`); await A.eval(`${set('#cd-name', 'clips')} return 1`); await A.shot('new-channel.png'); await A.eval(`closeModal(); return 1`); });
-  await step('invite', async () => { await A.eval(`inviteDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(500); await A.shot('invite.png'); await A.eval(`closeModal(); return 1`); });
+  // a new space nobody else is in yet, so the list shows people to add; deleted again after the picture
+  await step('invite', async () => {
+    await A.eval(`const s = await accounts[0].api('POST', '/api/spaces', { name: 'Movie Club' }); if (!accounts[0].space(s.id)) accounts[0].state.spaces.push(s); window.__mc = s.id; await invitePeopleDialog(accounts[0], accounts[0].space(s.id)); return 1`);
+    await sleep(700); await A.shot('invite.png');
+    await A.eval(`closeModal(); await accounts[0].api('DELETE', '/api/spaces/' + window.__mc); go({ kind: 'space', spaceId: ${sp.id} }); return 1`); await sleep(400);
+  });
   await step('space menu', async () => { await A.eval(`const b = document.querySelector('[data-act=space-menu]'); const r = b.getBoundingClientRect(); spaceMenu(r.left, r.bottom + 4); return 1`); await A.shot('space-menu.png'); await A.eval(`document.querySelectorAll('.menu').forEach(e => e.remove()); return 1`); });
   await step('member menu', async () => { await A.eval(`[...document.querySelectorAll('#right .member')].find(m => m.textContent.includes('Dan')).click(); return 1`); await sleep(400); await A.shot('member-menu.png'); await A.eval(`document.querySelectorAll('.menu').forEach(e => e.remove()); return 1`); });
   await step('wiki', async () => { await A.eval(`go({ tab: 'wiki' }); return 1`); await A.until(`return document.querySelectorAll('.side [data-act=wiki-page]').length >= 2`); await A.eval(`document.querySelector('.side [data-act=wiki-page][data-slug=rules]').click(); return 1`); await sleep(500); await A.shot('wiki.png'); await A.eval(`go({ tab: 'channels' }); return 1`); });

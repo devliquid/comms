@@ -117,6 +117,8 @@ class Account {
     const r = await fetch(this.url + path, { method, headers: { Authorization: 'Bearer ' + this.token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     let v = {}; try { v = await r.json(); } catch (e) {}
     if (r.status === 401) { this.signedOut = true; render(); }
+    // A host on an older comms doesn't have newer features: say so instead of a bare "Not Found".
+    if (r.status === 404 && !v.error) throw new Error(`${this.host} runs comms ${(this.info && this.info.version) || '(an older version)'}, which doesn't have this yet. Whoever runs the host needs to update it.`);
     if (!r.ok) throw new Error(v.error || r.statusText);
     return v;
   }
@@ -252,7 +254,11 @@ function onEvent(acc, ev) {
     case 'presence':
       if (ev.online) acc.online.add(ev.user); else acc.online.delete(ev.user);
       if ('status' in ev) for (const sp of st.spaces) for (const mb of sp.members) if (mb.id === ev.user) { mb.status = ev.status; mb.status_text = ev.status_text; }
-      renderSide(); renderMembers(); break;
+      if ('status' in ev) for (const f of st.friends || []) if (f.id === ev.user) { f.status = ev.status; f.status_text = ev.status_text; }
+      renderSide(); renderMembers();
+      // the Friends page shows who is on: keep it current
+      if (acc === curAcc() && view.kind === 'home' && view.friends) renderMain();
+      break;
     case 'typing': {
       const k = ev.channel + ':' + ev.user.id;
       acc.typing.set(k, { name: ev.user.display, until: Date.now() + 6000, channel: ev.channel });
@@ -354,6 +360,8 @@ function renderRail() {
       const un = sp.channels.some((c) => c.unread && !chMuted(a, sp, c));
       h += `<div class="tile ${on ? 'on' : ''} ${isMuted(a, 'sp:' + sp.id) ? 'muted' : ''}" data-act="space" data-acc="${i}" data-id="${sp.id}" title="${esc(sp.name)} (${esc(a.host)})">${esc(initials(sp.name))}${ment ? `<span class="badge">${ment}</span>` : un && !on ? '<span class="badge" style="padding:0;min-width:8px;height:8px;background:var(--text)"></span>' : ''}</div>`;
     }
+    // spaces someone invited you to: they wait here until you join or say no
+    for (const iv of a.state?.space_invites || []) h += `<div class="tile invite" data-act="space-invite" data-acc="${i}" data-id="${iv.space_id}" title="${esc(iv.from.display)} invited you to ${esc(iv.name)}: click to join">${esc(initials(iv.name))}<span class="badge">✉</span></div>`;
   });
   h += `<div class="tile add" data-act="new-space" title="Create or join a space">+</div>`;
   h += `<div style="flex:1"></div><div class="tile" data-act="add-account" title="Sign in to another host">⇄</div><div class="tile" data-act="settings" title="Settings">⚙</div>`;
@@ -2050,15 +2058,15 @@ async function channelDialog(acc, sp, ch, parentId) {
   };
 }
 
-function spaceMenu(x, y) {
-  const acc = curAcc(); const sp = acc.space(view.spaceId); if (!sp) return;
+function spaceMenu(x, y, acc = curAcc(), sp = acc && acc.space(view.spaceId)) {
+  if (!sp) return;
   const admin = rank(sp.role) >= 2, mch = can(sp, 'manage_channels');
   const items = [];
   const sm = isMuted(acc, 'sp:' + sp.id);
   items.push({ label: sm ? '🔔 Unmute space' : '🔕 Mute space', fn: () => setMute(acc, 'sp:' + sp.id, !sm) });
   items.push({ label: '✓ Mark all as read', fn: () => { for (const c of sp.channels) if (c.unread || c.mentions) markRead(acc, c.id); } });
   if (can(sp, 'ban')) items.push({ label: '⛔ Banned people', fn: () => bansDialog(acc, sp) });
-  if (sp.invite) items.push({ label: '✉ Invite people', fn: () => inviteDialog(acc, sp) });
+  if (can(sp, 'invite')) items.push({ label: '✉ Invite people…', fn: () => invitePeopleDialog(acc, sp) });
   if (mch) items.push({ label: '＋ New channel', fn: () => channelDialog(acc, sp, null, null) });
   if (can(sp, 'manage_roles')) items.push({ label: '🛡 Roles & permissions', fn: () => rolesDialog(acc, sp) });
   if (can(sp, 'manage_emojis')) items.push({ label: '😀 Emojis', fn: () => emojisDialog(acc, sp) });
@@ -2260,13 +2268,19 @@ async function settingsDialog(section = 'account') {
       $('#u-go').onclick = async () => { const x = await localPost('/local/update'); if (x.error) toast(x.error, true); else $('#u-res').textContent = 'Installing… comms will restart.'; };
     };
   } else if (section === 'privacy') {
-    sec.innerHTML = `<h3>No tracking. No ads. No data sales.</h3><ul>
+    sec.innerHTML = `<h3>Who can find you</h3>${accounts.map((a, i) => `<label class="check"><input type="checkbox" data-listed="${i}" ${a.state && a.state.listed === false ? '' : 'checked'}> Show me in <b>Friends → Online</b> to everyone on ${esc(a.host)} while I'm on, so people can ask to be friends or invite me to spaces</label>`).join('')}
+      <p class="small dim">Friends and people in your spaces still see when you're on. To hide from everyone, set your status to Invisible.</p>
+      <h3>No tracking. No ads. No data sales.</h3><ul>
       <li>comms has no analytics, no trackers and makes no requests to anyone but the hosts you sign in to (and GitHub, only when you check for updates).</li>
       <li>Private conversations (✉) are end-to-end encrypted on your device. The host stores sealed messages it cannot open, including files.</li>
       <li>Calls and screen shares go straight between the people in them, encrypted by WebRTC. The host only helps the call connect.</li>
       <li>Your password never leaves your device: the host receives a key derived from it, and your encryption key is stored on the host sealed with a second key it never sees.</li>
       <li>Messages in a space's channels are readable by the host, like a forum, so it can show history to new members. Use a private conversation for anything personal.</li>
       <li>Anyone can run their own host and still talk to people on other hosts.</li></ul>`;
+    sec.querySelectorAll('[data-listed]').forEach((cb) => (cb.onchange = async () => {
+      const a = accounts[+cb.dataset.listed];
+      try { await a.api('PATCH', '/api/me', { listed: cb.checked }); a.state.listed = cb.checked; toast(cb.checked ? `People on ${a.host} can find you in Online` : `You're hidden from Online on ${a.host}`); } catch (e) { cb.checked = !cb.checked; toast(e.message, true); }
+    }));
   } else if (section === 'changes') {
     sec.innerHTML = '<div class="dim">Loading…</div>';
     Changes.load().then((list) => { sec.innerHTML = `<p>Everything each version of comms added or fixed, newest first.</p>${changesHtml(list, appVersion())}`; });
@@ -2592,6 +2606,9 @@ document.addEventListener('contextmenu', (e) => {
     menu(e.clientX, e.clientY, items);
     return;
   }
+  // right-click a space on the left bar: the same menu as ▾ (Invite people…, Mute, …)
+  const tile = e.target.closest('.rail .tile[data-act=space]');
+  if (tile) { e.preventDefault(); const a = accounts[+tile.dataset.acc]; const sp = a && a.space(+tile.dataset.id); if (sp) spaceMenu(e.clientX, e.clientY, a, sp); return; }
   const vu = e.target.closest('.vu[data-uid]');
   if (vu && Voice.call) { e.preventDefault(); const k = vu.dataset.uid + ':' + vu.dataset.conn; if (Voice.call.peers.has(k)) userMenu(e.clientX, e.clientY, k); }
 });
