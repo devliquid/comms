@@ -7,6 +7,8 @@ COPY ui ui
 # the bot kit, its guide and the example bots are built into the host (served at /sdk/)
 COPY sdk sdk
 COPY docs/bot-api.md docs/bot-api.md
+# the license and the list of parts made by others are shown in Settings → About
+COPY LICENSE.txt THIRD-PARTY-NOTICES.txt build.rs ./
 RUN cargo build --release --locked --no-default-features && strip target/release/comms
 
 FROM debian:bookworm-slim
