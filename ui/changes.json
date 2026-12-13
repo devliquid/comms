@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.7",
+    "date": null,
+    "groups": [
+      {
+        "title": "3D models",
+        "items": [
+          "3MF files from slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Elegoo) open in the 3D viewer. Before, most of them said they had no triangles",
+          "Projects with several plates open on the plate with the most on it, with ◀ ▶ to switch plates",
+          "Sliced print files (.gcode.3mf) show the pictures of their plates",
+          "A channel with many models no longer shows blank white boxes: models you've scrolled past rest as a picture and wake up when you come back"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.6",
     "date": "2026-12-12",
     "groups": [

@@ -35,46 +35,84 @@ const View3D = (() => {
     if (!out.length) throw new Error('This OBJ file has no faces');
     return { pos: new Float32Array(out), col: null, zUp: false };
   }
-  // 3MF is a zip file with the model in XML.
+  // 3MF is a zip file with the model in XML. Zip64 archives (some slicers write them) are read too.
   async function unzip(buf) {
     const dv = new DataView(buf), u8 = new Uint8Array(buf), files = new Map();
+    const big = (o) => Number(dv.getBigUint64(o, true));
     let eocd = -1;
     for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     if (eocd < 0) throw new Error('This 3MF file is damaged');
-    let p = dv.getUint32(eocd + 16, true);
-    const count = dv.getUint16(eocd + 10, true);
-    for (let k = 0; k < count; k++) {
+    let p = dv.getUint32(eocd + 16, true), count = dv.getUint16(eocd + 10, true);
+    if ((p === 0xffffffff || count === 0xffff) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
+      const z = big(eocd - 12);
+      if (dv.getUint32(z, true) === 0x06064b50) { count = big(z + 32); p = big(z + 48); }
+    }
+    for (let k = 0; k < count && p + 46 <= buf.byteLength; k++) {
       if (dv.getUint32(p, true) !== 0x02014b50) break;
-      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+      const method = dv.getUint16(p + 10, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      let csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true), off = dv.getUint32(p + 42, true);
       const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+      // zip64: the real sizes and offset are in an extra field, for each one marked 0xffffffff
+      for (let x = p + 46 + nlen, end = x + xlen; x + 4 <= end;) {
+        const id = dv.getUint16(x, true), len = dv.getUint16(x + 2, true);
+        if (id === 1) { let q = x + 4; if (usize === 0xffffffff) { usize = big(q); q += 8; } if (csize === 0xffffffff) { csize = big(q); q += 8; } if (off === 0xffffffff) off = big(q); }
+        x += 4 + len;
+      }
       files.set(name.replace(/^\//, '').toLowerCase(), { method, csize, off });
       p += 46 + nlen + xlen + clen;
     }
-    return async (name) => {
+    const bytes = async (name) => {
       const e = files.get(name.replace(/^\//, '').toLowerCase()); if (!e) return null;
       const start = e.off + 30 + dv.getUint16(e.off + 26, true) + dv.getUint16(e.off + 28, true);
       const data = u8.subarray(start, start + e.csize);
-      if (e.method === 0) return new TextDecoder().decode(data);
+      if (e.method === 0) return data;
       if (e.method !== 8) throw new Error('This 3MF file uses a compression comms can\'t read');
       const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      return new Response(s).text();
+      return new Uint8Array(await new Response(s).arrayBuffer());
     };
+    const text = async (name) => { const b = await bytes(name); return b && new TextDecoder().decode(b); };
+    return { text, bytes, names: () => [...files.keys()] };
   }
-  async function parse3mf(buf) {
-    const read = await unzip(buf);
-    let path = '3D/3dmodel.model';
-    const rels = await read('_rels/.rels');
-    if (rels) { const m = /Target="([^"]+\.model)"/i.exec(rels); if (m) path = m[1]; }
-    const xml = await read(path);
-    if (!xml) throw new Error('No model found in this 3MF file');
-    const doc = new DOMParser().parseFromString(xml, 'application/xml');
-    const all = (el, tag) => [...el.getElementsByTagNameNS('*', tag)];
-    const hex = (s) => { const m = /^#?([0-9a-f]{6})/i.exec(s || ''); if (!m) return null; const n = parseInt(m[1], 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
-    const mats = new Map();
-    for (const g of all(doc, 'basematerials')) mats.set(g.getAttribute('id'), all(g, 'base').map((b) => hex(b.getAttribute('displaycolor'))));
-    for (const g of all(doc, 'colorgroup')) mats.set(g.getAttribute('id'), all(g, 'color').map((b) => hex(b.getAttribute('color'))));
-    const objects = new Map();
-    for (const o of all(doc, 'object')) objects.set(o.getAttribute('id'), o);
+  const hex = (s) => { const m = /^#?([0-9a-f]{6})/i.exec(s || ''); if (!m) return null; const n = parseInt(m[1], 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+  const attr = (a, name) => { const m = new RegExp('(?:^|\\s)(?:\\w+:)?' + name + '="([^"]*)"').exec(a); return m ? m[1] : null; };
+  // One .model file, read with a quick tag scanner (slicer files can hold millions of vertices).
+  function scanModel(xml) {
+    const objects = new Map(), items = [], mats = new Map();
+    let cur = null, group = null;
+    const re = /<(\/?)(?:\w+:)?(\w+)([^>]*?)(\/?)>/g; let m;
+    while ((m = re.exec(xml))) {
+      const [, close, tag, a] = m;
+      if (tag === 'vertex' && cur) { const v = /x="([^"]*)"[^]*?y="([^"]*)"[^]*?z="([^"]*)"/.exec(a); if (v) cur.verts.push(+v[1], +v[2], +v[3]); else cur.verts.push(+attr(a, 'x'), +attr(a, 'y'), +attr(a, 'z')); }
+      else if (tag === 'triangle' && cur) cur.tris.push(+attr(a, 'v1'), +attr(a, 'v2'), +attr(a, 'v3'), attr(a, 'pid'), attr(a, 'p1'));
+      else if (tag === 'object') {
+        if (close) { if (cur) objects.set(cur.id, cur); cur = null; }
+        else { cur = { id: attr(a, 'id'), pid: attr(a, 'pid'), pindex: +(attr(a, 'pindex') || 0), verts: [], tris: [], comps: [] }; if (m[4]) { objects.set(cur.id, cur); cur = null; } }
+      } else if (tag === 'component' && cur) cur.comps.push({ id: attr(a, 'objectid'), path: attr(a, 'path'), transform: attr(a, 'transform') });
+      else if (tag === 'item' && !close) items.push({ id: attr(a, 'objectid'), path: attr(a, 'path'), transform: attr(a, 'transform') });
+      else if (tag === 'basematerials' || tag === 'colorgroup') { if (close) { if (group) mats.set(group.id, group.list); group = null; } else group = { id: attr(a, 'id'), list: [] }; }
+      else if (tag === 'base' && group) group.list.push(hex(attr(a, 'displaycolor')));
+      else if (tag === 'color' && group) group.list.push(hex(attr(a, 'color')));
+    }
+    return { objects, items, mats };
+  }
+  async function parse3mf(buf, plateNo) {
+    const zip = await unzip(buf);
+    // Bambu Studio and OrcaSlicer projects list which parts are on which plate
+    let plates = null;
+    const cfg = await zip.text('Metadata/model_settings.config').catch(() => null);
+    if (cfg) {
+      plates = [...cfg.matchAll(/<plate>([^]*?)<\/plate>/g)].map((m) => [...m[1].matchAll(/key="object_id" value="([^"]+)"/g)].map((x) => x[1])).filter((l) => l.length);
+      if (plates.length < 2) plates = null;
+    }
+    let root = '3D/3dmodel.model';
+    const rels = await zip.text('_rels/.rels');
+    if (rels) { const m = /Target="([^"]+\.model)"/i.exec(rels); if (m) root = m[1]; }
+    const docs = new Map();
+    const doc = async (path) => {
+      const key = path.replace(/^\//, '').toLowerCase();
+      if (!docs.has(key)) { const xml = await zip.text(key); docs.set(key, xml ? scanModel(xml) : null); }
+      return docs.get(key);
+    };
     const mat = (t) => { const a = (t || '').trim().split(/\s+/).map(Number); return a.length === 12 ? a : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; };
     const mul = (a, b) => { // 3MF matrices are 4x3 row-major: x' = x*m0 + y*m3 + z*m6 + m9
       const r = []; for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) r.push((i < 3 ? 0 : b[9 + j]) + a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]);
@@ -82,34 +120,57 @@ const View3D = (() => {
     };
     const pos = [], col = [];
     let hasColor = false;
-    const emit = (o, m, depth) => {
+    // an object, in the file `d`, placed with matrix `m`; components may live in other files of the 3MF
+    const emit = async (d, id, m, depth) => {
+      const o = d && d.objects.get(id);
       if (!o || depth > 8) return;
-      for (const c of all(o, 'component')) emit(objects.get(c.getAttribute('objectid')), mul(mat(c.getAttribute('transform')), m), depth + 1);
-      const mesh = all(o, 'mesh')[0]; if (!mesh || mesh.parentNode !== o) return;
-      const vs = all(mesh, 'vertex').map((v) => [+v.getAttribute('x'), +v.getAttribute('y'), +v.getAttribute('z')]);
-      const opid = o.getAttribute('pid'), opi = +(o.getAttribute('pindex') || 0);
-      for (const t of all(mesh, 'triangle')) {
-        const pid = t.getAttribute('pid') || opid, pi = t.hasAttribute('p1') ? +t.getAttribute('p1') : opi;
-        const c = (pid && mats.get(pid) && mats.get(pid)[pi]) || null;
+      for (const c of o.comps) await emit(c.path ? await doc(c.path) : d, c.id, mul(mat(c.transform), m), depth + 1);
+      const vs = o.verts, ts = o.tris;
+      for (let t = 0; t < ts.length; t += 5) {
+        const pid = ts[t + 3] || o.pid, pi = ts[t + 4] != null ? +ts[t + 4] : o.pindex;
+        const c = (pid && d.mats.get(pid) && d.mats.get(pid)[pi]) || null;
         if (c) hasColor = true;
-        for (const a of ['v1', 'v2', 'v3']) {
-          const v = vs[+t.getAttribute(a)]; if (!v) continue;
-          pos.push(v[0] * m[0] + v[1] * m[3] + v[2] * m[6] + m[9], v[0] * m[1] + v[1] * m[4] + v[2] * m[7] + m[10], v[0] * m[2] + v[1] * m[5] + v[2] * m[8] + m[11]);
-          col.push(...(c || [-1, -1, -1]));
+        for (let k = 0; k < 3; k++) {
+          const v = ts[t + k] * 3; if (!(v >= 0 && v + 2 < vs.length)) continue;
+          const x = vs[v], y = vs[v + 1], z = vs[v + 2];
+          pos.push(x * m[0] + y * m[3] + z * m[6] + m[9], x * m[1] + y * m[4] + z * m[7] + m[10], x * m[2] + y * m[5] + z * m[8] + m[11]);
+          if (c) col.push(c[0], c[1], c[2]); else col.push(-1, -1, -1);
         }
       }
     };
-    const items = all(doc, 'item');
-    if (items.length) for (const it of items) emit(objects.get(it.getAttribute('objectid')), mat(it.getAttribute('transform')), 0);
-    else for (const o of objects.values()) emit(o, mat(''), 0);
-    if (!pos.length) throw new Error('This 3MF file has no triangles');
-    return { pos: new Float32Array(pos), col: hasColor ? new Float32Array(col) : null, zUp: true };
+    const main = await doc(root);
+    // with no plate asked for, open the plate with the most in it
+    const count = async (d, id, depth) => { const o = d && d.objects.get(id); if (!o || depth > 8) return 0; let n = o.tris.length / 5; for (const c of o.comps) n += await count(c.path ? await doc(c.path) : d, c.id, depth + 1); return n; };
+    if (plates && main && !plateNo) {
+      let best = 0;
+      for (let k = 0; k < plates.length; k++) { let n = 0; for (const id of plates[k]) n += await count(main, id, 0); if (n > best) { best = n; plateNo = k + 1; } }
+    }
+    plateNo = plates ? Math.min(Math.max(1, plateNo || 1), plates.length) : 1;
+    const onPlate = plates ? new Set(plates[plateNo - 1]) : null;
+    if (main) {
+      if (main.items.length) {
+        for (const it of main.items) if (!onPlate || onPlate.has(it.id)) await emit(it.path ? await doc(it.path) : main, it.id, mat(it.transform), 0);
+      } else {
+        for (const id of main.objects.keys()) await emit(main, id, mat(''), 0);
+      }
+    }
+    if (!pos.length) {
+      // a sliced print file (.gcode.3mf) has no model, only the plates' pictures
+      const plates = zip.names().filter((n) => /^metadata\/plate_\d+\.png$/.test(n)).sort((a, b) => parseInt(a.slice(15), 10) - parseInt(b.slice(15), 10));
+      if (plates.length) {
+        const err = new Error(zip.names().some((n) => n.endsWith('.gcode')) ? 'A sliced print file: it holds the print, not the model. These are its plates.' : 'No model in this 3MF file. These are its plates.');
+        err.pictures = await Promise.all(plates.slice(0, 8).map(async (n) => URL.createObjectURL(new Blob([await zip.bytes(n)], { type: 'image/png' }))));
+        throw err;
+      }
+      throw new Error(main ? 'This 3MF file has no triangles' : 'No model found in this 3MF file');
+    }
+    return { pos: new Float32Array(pos), col: hasColor ? new Float32Array(col) : null, zUp: true, plates: plates ? plates.length : 0, plate: plateNo };
   }
-  async function parse(buf, name) {
+  async function parse(buf, name, plate) {
     const ext = (EXT.exec(name || '') || [])[1]?.toLowerCase();
     if (ext === 'stl') return parseStl(buf);
     if (ext === 'obj') return parseObj(buf);
-    if (ext === '3mf') return parse3mf(buf);
+    if (ext === '3mf') return parse3mf(buf, plate);
     throw new Error('Not a 3D model');
   }
 
@@ -220,26 +281,78 @@ const View3D = (() => {
     return r.arrayBuffer();
   }
   const fmt = (v) => String(+v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2));
+  // Browsers allow only about 16 live 3D views; past that the oldest go blank. So at most MAX views
+  // are live: the rest become a still picture of their last view, and come back when scrolled to.
+  const MAX = 8, active = [];
+  const seen = new IntersectionObserver((list) => {
+    for (const o of list) { const e = o.target._entry; if (!e) continue; e.visible = o.isIntersecting; if (e.visible && !e.viewer && e.model) activate(e); }
+  });
+  function freeze(e) {
+    const i = active.indexOf(e); if (i >= 0) active.splice(i, 1);
+    if (!e.viewer) return;
+    let still = ''; try { still = e.viewer.canvas.toDataURL('image/png'); } catch (err) {}
+    e.viewer.destroy(); e.viewer = null;
+    for (const c of [...e.wrap.querySelectorAll('canvas')]) c.remove();
+    if (still) e.wrap.insertAdjacentHTML('afterbegin', `<img class="v3d-still" src="${still}" alt="">`);
+  }
+  function activate(e) {
+    if (e.viewer) { active.splice(active.indexOf(e), 1); active.push(e); return; }
+    while (active.length >= MAX) freeze(active.find((x) => !x.visible) || active[0]);
+    e.wrap.querySelector('.v3d-still')?.remove();
+    e.viewer = mount(e.wrap, e.model);
+    e.wrap.prepend(e.viewer.canvas);
+    e.stats = { triangles: e.viewer.triangles, size: e.viewer.size };
+    active.push(e);
+  }
+  function plateBar(e, el) {
+    e.wrap.querySelector('.v3d-plate')?.remove();
+    if (!(e.model && e.model.plates > 1)) return;
+    const n = e.model.plates, k = e.model.plate;
+    const bar = document.createElement('div'); bar.className = 'v3d-plate';
+    bar.innerHTML = `<button title="Previous plate" ${k <= 1 ? 'disabled' : ''}>◀</button><span>Plate ${k} of ${n}</span><button title="Next plate" ${k >= n ? 'disabled' : ''}>▶</button>`;
+    const [prev, next] = bar.querySelectorAll('button');
+    prev.onclick = (ev) => { ev.stopPropagation(); showPlate(e, el, k - 1); };
+    next.onclick = (ev) => { ev.stopPropagation(); showPlate(e, el, k + 1); };
+    e.wrap.appendChild(bar);
+  }
+  async function showPlate(e, el, k) {
+    try {
+      e.model = await parse(e.bytes, el.dataset.name, k);
+      freeze(e); e.wrap.querySelector('.v3d-still')?.remove();
+      activate(e); plateBar(e, el);
+      for (const card of document.querySelectorAll('.model3d')) if (card.dataset.url === el.dataset.url) info(card, e);
+    } catch (err) { toast(err.message, true); }
+  }
   async function load(el) {
     const url = el.dataset.url, view = el.querySelector('.v3d-view');
     if (live.has(url)) { const v = live.get(url); if (v.wrap && v.wrap.parentNode !== view) { view.innerHTML = ''; view.appendChild(v.wrap); v.viewer?.redraw(); } info(el, v); return; }
-    const entry = { wrap: document.createElement('div'), viewer: null, error: null };
+    const entry = { wrap: document.createElement('div'), viewer: null, error: null, visible: true };
     entry.wrap.className = 'v3d-wrap';
+    entry.wrap._entry = entry;
     entry.wrap.innerHTML = '<div class="v3d-msg">Opening the model…</div>';
     live.set(url, entry);
     view.innerHTML = ''; view.appendChild(entry.wrap);
     try {
-      const model = await parse(await bytesOf(el), el.dataset.name);
+      const bytes = await bytesOf(el);
+      const model = await parse(bytes, el.dataset.name);
       entry.model = model;
+      if (model.plates > 1) entry.bytes = bytes;
       entry.wrap.innerHTML = '';
-      entry.viewer = mount(entry.wrap, model);
-    } catch (e) { entry.error = e.message || 'Could not show this model'; entry.wrap.innerHTML = `<div class="v3d-msg">${esc(entry.error)}</div>`; }
+      activate(entry);
+      plateBar(entry, el);
+      seen.observe(entry.wrap);
+    } catch (e) {
+      entry.error = e.message || 'Could not show this model';
+      entry.wrap.innerHTML = e.pictures
+        ? `<div class="v3d-plates">${e.pictures.map((u, i) => `<img src="${u}" alt="Plate ${i + 1}" title="Plate ${i + 1}">`).join('')}</div><div class="v3d-msg small">${esc(entry.error)}</div>`
+        : `<div class="v3d-msg">${esc(entry.error)}</div>`;
+    }
     for (const card of document.querySelectorAll('.model3d')) if (card.dataset.url === url) info(card, entry);
   }
   function info(el, entry) {
-    const i = el.querySelector('.v3d-info'); if (!i || !entry.viewer) return;
-    const s = entry.viewer.size;
-    i.textContent = `${fmtSize(+el.dataset.size)} · ${entry.viewer.triangles.toLocaleString()} triangles · ${fmt(s[0])} × ${fmt(s[1])} × ${fmt(s[2])}`;
+    const i = el.querySelector('.v3d-info'), st = entry.stats; if (!i || !st) return;
+    const s = st.size;
+    i.textContent = `${fmtSize(+el.dataset.size)} · ${st.triangles.toLocaleString()} triangles · ${fmt(s[0])} × ${fmt(s[1])} × ${fmt(s[2])}${entry.model && entry.model.plates > 1 ? ' · plate ' + entry.model.plate : ''}`;
     i.title = 'Width × depth × height, in the file\'s units (usually millimetres)';
   }
   // After messages are drawn: keep models that were open, and open small ones by themselves.
