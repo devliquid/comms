@@ -416,6 +416,47 @@ try {
   ok(await B.until(`return !commsTogether.act && !document.querySelector('.together-host')`, 10000), 'Ann, who runs it, leaves: the game ends for Bob');
   await B.eval(`leaveCall(); return 1`);
 
+  console.log('live captions and call notes');
+  for (const p of [A, B]) await p.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  // the speech model is stood in for: each piece of speech becomes "piece N (S s)"
+  await A.eval(`let n = 0; commsCaptions.maxMs = 2500; commsCaptions.pauseMs = 500; commsCaptions.transcribe = async (s) => 'piece ' + (++n) + ' (' + (s.length / 16000).toFixed(1) + ' s)'; return 1`);
+  await A.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await B.eval(click(`.ch[data-act=voice][data-id="${voiceCh}"]`));
+  await A.until(`return Voice.call && accounts[0].state.voice[Voice.call.room]?.length === 2`, 15000);
+  for (const p of [A, B]) await p.eval(`view.stage = true; renderMain(); return 1`);
+  await A.eval(click('[data-act=tg-menu]'));
+  await A.eval(`[...document.querySelectorAll('#menu button')].find(b => b.textContent.includes('Live captions')).click(); return 1`);
+  ok(await A.until(`return !!document.querySelector('#cap-mine') && !document.querySelector('#cap-mine').disabled`), 'Live captions asks each person about their own voice');
+  ok(await B.eval(`return !canCaption()`) && true, 'Bob, in a browser with no speech model, can only read them');
+  await A.eval(`document.querySelector('#cap-mine').click(); return 1`);
+  ok(await B.until(`return /Written out: Ann/.test(document.querySelector('.captions')?.textContent || '')`, 6000), 'everyone sees that Ann\'s voice is written out');
+  ok(await B.eval(`return !commsCaptions.on && !document.querySelector('.cap-line')`), 'Bob doesn\'t see the words until he turns captions on');
+  await B.eval(`document.querySelector('.captions').click(); return 1`);
+  await B.until(`return !!document.querySelector('#cap-show')`);
+  await B.eval(`document.querySelector('#cap-show').click(); closeModal(); return 1`);
+  ok(await B.until(`return [...document.querySelectorAll('.cap-line')].some(l => /Ann\\s*piece \\d/.test(l.textContent))`, 15000), 'Ann talks and Bob reads her words');
+  const piece = await B.eval(`return commsTogether.kept.cap.list[0].text`);
+  ok(/\((\d+\.\d) s\)/.test(piece) && +piece.match(/\((\d+\.\d)/)[1] <= 3.2, 'speech goes in short pieces (' + piece + ')');
+  await A.eval(`Voice.call.setMute(true); return 1`);
+  await sleep(1500);
+  const n1 = await B.eval(`return commsTogether.kept.cap.list.length`);
+  await sleep(3500);
+  ok(await B.eval(`return commsTogether.kept.cap.list.length`) === n1, 'muted, nothing of Ann is written out');
+  await A.eval(`Voice.call.setMute(false); return 1`);
+  await B.shot('captions.png');
+  await B.eval(`document.querySelector('.captions').click(); return 1`);
+  await B.until(`return !!document.querySelector('[data-x=notes]') && !document.querySelector('[data-x=notes]').disabled`);
+  await B.eval(`document.querySelector('[data-x=notes]').click(); return 1`);
+  ok(await B.until(`return (pending.main || []).some(f => /^call notes .*\\.txt$/.test(f.name)) && /Ann: piece 1/.test(window.lastNotes) && /Only the people who chose/.test(window.lastNotes)`), '📝 Call notes puts what was said in the message box');
+  ok(await A.until(`return [...document.querySelectorAll('.toast')].some(t => /Bob saved notes of this call/.test(t.textContent))`), 'and Ann is told Bob saved notes');
+  await B.eval(`pending.main = []; view.stage = true; renderMain(); return 1`);
+  await A.eval(`captionsStop(); return 1`);
+  ok(await B.until(`return /Nobody is written out/.test(document.querySelector('.captions')?.textContent || '')`, 6000), 'Ann stops and everyone sees it');
+  const n2 = await B.eval(`return commsTogether.kept.cap.list.length`);
+  await sleep(4000);
+  ok(await B.eval(`return commsTogether.kept.cap.list.length`) === n2, 'nothing more is written out');
+  for (const p of [A, B]) await p.eval(`leaveCall(); return 1`);
+
   //@@MORE@@
 
   for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));

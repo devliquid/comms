@@ -1,5 +1,43 @@
 [
   {
+    "version": "0.1.11",
+    "date": "",
+    "groups": [
+      {
+        "title": "Files",
+        "items": [
+          "The big player goes through all the pictures, videos, sounds and models of a chat with ◀ ▶ (or the arrow keys), and shows who sent each one and when",
+          "Pictures open in the big player too: zoom in with the mouse wheel or a pinch, drag to look around",
+          "Mini player: ⧉ keeps a video or sound playing in a corner while you chat and go to other channels. On Android it keeps playing in a small window over other apps",
+          "The Shelf (🗂 at the top of a channel or conversation): everything ever sent there as tiles, by kind, with search"
+        ]
+      },
+      {
+        "title": "Calls",
+        "items": [
+          "✨ Together in a call: a whiteboard everyone draws on, with a picture of it to the chat",
+          "Look at a 3D model together: everyone follows whoever turns it, with a pointer and notes pinned to a view",
+          "Party games: Sketch It, Quick Quiz and Dice Table",
+          "Live captions: each person can have their own voice written out, turned into text on their own computer, and save call notes to the chat",
+          "Instant replay: ⏺ makes a clip of the last 30 seconds of a shared screen",
+          "Up next in Watch together: a shared list of what plays next, which starts by itself"
+        ]
+      },
+      {
+        "title": "Events",
+        "items": [
+          "Ready check on an event card: everyone going gets an alert and answers Ready, Wait or Can't"
+        ]
+      },
+      {
+        "title": "Other",
+        "items": [
+          "Settings → About has a link to our website, with more free apps"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.10",
     "date": "2026-12-13",
     "groups": [

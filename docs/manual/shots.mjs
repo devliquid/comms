@@ -48,7 +48,7 @@ const status = async (f) => { try { await f(); return 200; } catch (e) { return 
 
 async function openBrowser(name, port) {
   const p = spawn(browser, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(scratch, 'profile-' + name)}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-    '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1280,800', '--hide-scrollbars', `--host-resolver-rules=MAP game-night.local 127.0.0.1:${PORT}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+    '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1280,800', '--hide-scrollbars', `--host-resolver-rules=MAP game-night.local 127.0.0.1:${PORT}`, '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
   procs.push(p);
   let target;
   for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(150); }
@@ -494,6 +494,119 @@ try {
     for (const u of [dan, cat]) u.ws.send(JSON.stringify({ t: 'voice_leave' }));
     await A.eval(`leaveCall(); return 1`);
     await A.eval(`const sp = accounts[0].space(${sp.id}); channelDialog(accounts[0], sp, sp.channels.find((c) => c.name === 'Duo queue'), null); return 1`); await sleep(600); await A.shot('people-limit.png'); await A.eval(close);
+  });
+
+  // 0.1.11: the Shelf, the mini player, ready checks, Up next and doing things together in a call
+  const hang = sp.channels.find((c) => c.kind === 'voice');
+  const toChannel = (p, id) => p.eval(`closeModal(); document.querySelectorAll('.toast').forEach(t => t.remove()); go({ kind: 'space', spaceId: ${sp.id}, channelId: ${id}, tab: 'channels' }); return 1`);
+  const joinBoth = async () => {
+    for (const p of [A, B]) { await toChannel(p, lobby.id); await sleep(300); await p.eval(click(`.ch[data-act=voice][data-id="${hang.id}"]`)); await sleep(400); }
+    await A.until(`return Voice.call && accounts[0].state.voice['ch:${hang.id}']?.length === 2`, 15000);
+    for (const p of [A, B]) await p.eval(`view.stage = true; renderMain(); return 1`);
+    await sleep(500);
+  };
+  const leaveBoth = async () => { for (const p of [A, B]) await p.eval(`try { tgSetActivity(null); } catch (e) {} leaveCall(); return 1`).catch(() => {}); await sleep(500); };
+  await step('shelf', async () => {
+    await toChannel(A, builds.id); await sleep(400);
+    await A.eval(click('[data-act=shelf]'));
+    await A.until(`return document.querySelectorAll('.shelf-tile').length > 0`, 10000); await sleep(1200);
+    await A.shot('shelf.png');
+    await A.eval(click('[data-act=shelf]'));
+  });
+  await step('mini player', async () => {
+    await toChannel(A, lobby.id); await sleep(500);
+    await A.eval(`[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes('trailer')).querySelector('[data-act=play-file]').click(); return 1`);
+    await A.until(`const v = document.querySelector('.player-modal video'); return v && v.readyState >= 2`, 10000);
+    await A.eval(`document.querySelector('.player-modal [data-x=mini]').click(); return 1`);
+    await A.until(`return !!document.querySelector('#mini-player video')`); await sleep(1500);
+    await A.eval(`document.querySelector('#mini-player video').pause(); return 1`); await sleep(300);
+    await A.shot('mini-player.png');
+    await A.eval(`document.querySelector('#mini-player [data-m=x]').click(); return 1`);
+  });
+  await step('ready check', async () => {
+    await toChannel(A, plans.id);
+    await A.until(`return !!document.querySelector('[data-act=ready-op][data-op=start]')`, 8000);
+    await A.eval(`document.querySelector('[data-act=ready-op][data-op=start]').click(); return 1`);
+    await A.until(`return !!document.querySelector('.ev-ready')`, 8000);
+    await A.eval(`document.querySelector('.ev-ready').scrollIntoView({ block: 'center' }); return 1`); await sleep(800);
+    await A.shot('ready-check.png');
+  });
+  await step('up next', async () => {
+    await joinBoth();
+    await A.eval(click('[data-act=watch-start]')); await A.until(`return document.querySelectorAll('.watch-list button').length > 0`, 8000);
+    await A.eval(`[...document.querySelectorAll('.watch-list button')].find(b => b.textContent.includes('trailer')).click(); return 1`);
+    await A.until(`return commsWatch.el && commsWatch.el.readyState >= 2`, 10000);
+    await A.eval(`commsWatch.el.muted = true; commsWatch.el.pause(); return 1`);
+    await A.eval(`queueAdd({ url: commsWatch.state.src.url || '', name: 'Behind the scenes.webm' }); queueAdd({ url: commsWatch.state.src.url || '', name: 'Bloopers.webm' }); return 1`).catch(() => {});
+    await sleep(1500);
+    await A.shot('watch-queue.png');
+    await A.eval(click('[data-act=watch-stop]')); await sleep(500);
+  });
+  await step('whiteboard', async () => {
+    await A.eval(`tgSetActivity({ kind: 'board' }); return 1`);
+    await A.until(`return !!document.querySelector('.together-host canvas.board')`); await B.until(`return !!document.querySelector('.together-host canvas.board')`);
+    // a little map, drawn by both
+    const draw = (p, color, pts) => p.eval(`Board.color = '${color}'; Board.width = 4; const c = document.querySelector('canvas.board'); const r = c.getBoundingClientRect(); const pts = ${JSON.stringify(pts)}; const ev = (t, k) => c.dispatchEvent(new PointerEvent(t, { clientX: r.left + r.width * pts[k][0], clientY: r.top + r.height * pts[k][1], pointerId: 4, bubbles: true })); ev('pointerdown', 0); for (let k = 1; k < pts.length; k++) ev('pointermove', k); ev('pointerup', pts.length - 1); return 1`);
+    const ring = (cx, cy, rx, ry) => Array.from({ length: 33 }, (_, k) => [cx + rx * Math.cos(k / 32 * 6.283), cy + ry * Math.sin(k / 32 * 6.283)]);
+    await draw(A, '#40c4ff', ring(0.32, 0.5, 0.2, 0.3));
+    await draw(A, '#4caf50', ring(0.3, 0.52, 0.08, 0.1));
+    await draw(B, '#ffb300', [[0.55, 0.3], [0.62, 0.35], [0.7, 0.33], [0.78, 0.42], [0.74, 0.55], [0.82, 0.68]]);
+    await draw(B, '#ff5252', [[0.78, 0.62], [0.86, 0.74]]); await draw(B, '#ff5252', [[0.86, 0.62], [0.78, 0.74]]);
+    await sleep(1500);
+    await A.shot('whiteboard.png');
+  });
+  await step('look together', async () => {
+    const m = await A.eval(`for (const list of accounts[0].msgs.values()) { const x = list.find(m => (m.files || []).some(f => /bracket\\.stl$/.test(f.name))); if (x) return { mid: x.id, i: x.files.findIndex(f => /bracket\\.stl$/.test(f.name)) }; } return null`);
+    await A.eval(`lookTogether({ mid: ${m.mid}, i: ${m.i}, f: { name: 'bracket.stl' } }); return 1`);
+    await B.until(`const v = document.querySelector('.together-host .look-3d'); return v && v._viewer && v._viewer.frames > 0`, 15000);
+    await A.until(`const v = document.querySelector('.together-host .look-3d'); return v && v._viewer && v._viewer.frames > 0`, 15000);
+    await A.eval(`const v = document.querySelector('.together-host .look-3d')._viewer; v.setCam({ yaw: 0.9, pitch: 0.45, dist: 2.4, pan: [0, 0] }); tgSend('look', { cam: v.getCam(), by: 'Ann' }, { keep: 'set' }); window.prompt = () => 'This wall could be 2 mm thicker'; document.querySelector('.lk-note').click(); return 1`);
+    await B.eval(`document.querySelector('.lk-ptr').click(); const c = document.querySelector('.together-host .look-3d'); const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width * 0.56, clientY: r.top + r.height * 0.42, pointerId: 9, bubbles: true })); return 1`);
+    await A.until(`return !!document.querySelector('.look-ptr') && !!document.querySelector('.look-note')`, 6000);
+    await A.shot('look-together.png');
+  });
+  await step('party games', async () => {
+    await A.eval(`tgSetActivity(null); return 1`); await sleep(400);
+    await A.eval(`gamesDialog(); return 1`); await sleep(600); await A.shot('party-games.png');
+    await A.eval(`commsParty.quizCount = 3; document.querySelector('.party-pick [data-g=quiz]').click(); return 1`);
+    await B.until(`return !!document.querySelector('.together-host .pg-options button')`, 8000);
+    const right = await A.eval(`return commsParty.hd.right`);
+    await B.eval(`document.querySelectorAll('.pg-options button')[${right}].click(); return 1`);
+    await sleep(2500);
+    await A.eval(`document.querySelectorAll('.pg-options button')[${(right + 1) % 4}].click(); return 1`);
+    await A.until(`return commsTogether.kept.game.state.phase === 'reveal'`, 6000); await sleep(400);
+    await A.shot('party-quiz.png');
+    await A.eval(`tgSetActivity(null); gamesDialog(); return 1`); await sleep(400);
+    await A.eval(`commsParty.roundMs = 600000; document.querySelector('.party-pick [data-g=sketch]').click(); return 1`);
+    await A.until(`return !!document.querySelector('.together-host canvas.pg-board')`, 8000); await B.until(`return !!document.querySelector('.together-host canvas.pg-board')`, 8000);
+    const drawerIsAnn = await A.eval(`return commsTogether.kept.game.state.drawerName === 'Ann'`);
+    const [D, G] = drawerIsAnn ? [A, B] : [B, A];
+    await D.eval(`Board.color = '#ffb300'; const c = document.querySelector('canvas.pg-board'); const r = c.getBoundingClientRect(); const pts = Array.from({ length: 41 }, (_, k) => [0.5 + 0.18 * Math.cos(k / 40 * 6.283) * 9 / 16, 0.5 + 0.18 * Math.sin(k / 40 * 6.283)]); const ev = (t, k) => c.dispatchEvent(new PointerEvent(t, { clientX: r.left + r.width * pts[k][0], clientY: r.top + r.height * pts[k][1], pointerId: 4, bubbles: true })); ev('pointerdown', 0); for (let k = 1; k < pts.length; k++) ev('pointermove', k); ev('pointerup', 40); return 1`);
+    await G.eval(`const i = document.querySelector('.pg-guess input'); i.value = 'the moon?'; document.querySelector('.pg-guess').requestSubmit(); return 1`);
+    await sleep(1500);
+    await G.shot('party-sketch.png');
+    await A.eval(`tgSetActivity(null); return 1`); await sleep(500);
+  });
+  await step('captions', async () => {
+    await A.eval(`const said = ['Okay, the castle walls are done on the north side.', 'Can someone bring more stone to the gate?', 'I will start on the towers after dinner.']; let n = 0; commsCaptions.maxMs = 2500; commsCaptions.pauseMs = 500; commsCaptions.transcribe = async () => said[n++ % said.length]; await captionsStart(); return 1`);
+    await B.eval(`commsCaptions.on = true; renderMain(); return 1`);
+    await B.until(`return document.querySelectorAll('.cap-line').length >= 2`, 15000);
+    await A.eval(`captionsStop(); return 1`); await sleep(600);
+    await B.shot('captions.png');
+    await B.eval(`captionsDialog(); return 1`); await sleep(600); await B.shot('captions-dialog.png');
+    await B.eval(`closeModal(); return 1`);
+  });
+  await step('instant replay', async () => {
+    await A.eval(`commsReplay.stagger = 1500; await Voice.call.shareScreen('720p30', false, true); return 1`);
+    await B.until(`return !!document.querySelector('.vtile [data-act=replay]')`, 20000); await sleep(2500);
+    await B.shot('replay.png');
+    await A.eval(`Voice.call.stopScreen(); return 1`);
+  });
+  await step('together menu', async () => {
+    await A.eval(click('[data-act=tg-menu]')); await sleep(500);
+    await A.shot('together-menu.png');
+    await A.eval(`closeMenu(); return 1`);
+    await leaveBoth();
   });
 
   // settings

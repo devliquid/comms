@@ -1650,7 +1650,7 @@ async function joinCall(acc, room, label) {
   view.stage = true;
   render();
 }
-function leaveCall() { watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
+function leaveCall() { if (typeof captionsStop === 'function') captionsStop(); watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
 
 // ---------- push to talk ----------
 // The key works while comms is the active window everywhere; in the Windows app it also works
@@ -2250,6 +2250,7 @@ async function settingsDialog(section = 'account') {
     Changes.load().then((list) => { sec.innerHTML = `<p>Everything each version of comms added or fixed, newest first.</p>${changesHtml(list, appVersion())}`; });
   } else if (section === 'about') {
     sec.innerHTML = `<h3><img src="icon.svg" style="width:26px;vertical-align:middle"> comms ${esc(Local.info ? Local.info.version : Android ? Android.version() : '')}</h3><p>Chat, voice and screen sharing among friends, on hosts anyone can run. Free, with no paid tiers.</p>
+      <p><a href="https://devliquid.github.io/games/#apps" data-ext target="_blank" rel="noopener" class="about-site">link</a> <span class="dim">· More free apps, get them from our website</span></p>
       <p><a href="https://github.com/devliquid/comms-releases/releases/latest/download/comms-manual.pdf" data-ext target="_blank" rel="noopener">📖 User manual (PDF)</a>: everything comms does, step by step, with pictures.</p>
       <p class="small dim">Hosts: ${accounts.map((a) => esc(a.host) + ' (' + esc(a.info.version || '?') + ')').join(', ')}</p>`;
   }
@@ -2474,6 +2475,7 @@ document.addEventListener('click', async (e) => {
     case 'watch-start': watchStartDialog(); break;
     case 'queue-add': watchStartDialog('queue'); break;
     case 'tg-menu': tgMenu(el); break;
+    case 'tg-captions': captionsDialog(); break;
     case 'replay': { const k = el.closest('.vtile') && el.closest('.vtile').dataset.key; if (k && Replay.key !== k) { view.focus = k; Replay.tick(); } Replay.save(); break; }
     case 'queue-skip': if (Watch.state) queueSend({ op: 'next', n: Watch.state.n }); break;
     case 'queue-del': queueSend({ op: 'remove', k: +el.dataset.k }); break;

@@ -317,6 +317,125 @@ const Replay = {
 window.commsReplay = Replay;
 setInterval(() => Replay.tick(), 1000);
 
-// ---------- live captions (filled in below) ----------
-const Captions = { on: false };
-function captionsDialog() { toast('Live captions are coming'); }
+// ---------- live captions and call notes ----------
+// Each person chooses for themselves whether their own voice is written out. Their app turns it
+// into text on their own computer (the same speech model as voice typing) and sends only the
+// text. Everyone sees who is being written out. Showing the captions is each person's own choice.
+const Captions = {
+  on: false,        // this person shows the captions
+  mine: null,       // this person's voice is being written out: { stop }
+  pauseMs: 800, maxMs: 9000, // a piece ends at a pause, or after 9 s of talking
+  transcribe: null, // tests put their own here
+};
+window.commsCaptions = Captions;
+const capLines = () => tgKept('cap').list.filter((l) => l && l.text);
+const capWho = () => {
+  const inCall = new Set(((Voice.call && Voice.call.users) || []).map((u) => u.user_id));
+  return tgKept('capwho').list.filter((w) => w && inCall.has(w.uid));
+};
+function canCaption() { return !!(Captions.transcribe || (Local.app && Local.info && Local.info.dictation)); }
+function captionsDialog() {
+  const c = Voice.call; if (!c) return;
+  const who = capWho(), me = c.acc.state.user;
+  const m = modal(`<h3>💬 Live captions</h3>
+    <p class="small dim">Captions write out what people say. Each person decides whether their own voice is written out; it's turned into text on their own computer and only the text is sent to the people in this call.</p>
+    <label class="check"><input type="checkbox" id="cap-show" ${Captions.on ? 'checked' : ''}> Show captions on my screen</label>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="cap-mine" ${Captions.mine ? 'checked' : ''} ${canCaption() ? '' : 'disabled'}> Write out my voice for everyone</label>
+    ${canCaption() ? '' : '<p class="small dim">Writing out your own voice needs the comms app on a computer. You can still read the captions of others.</p>'}
+    <p class="small">${who.length ? 'Written out now: ' + who.map((w) => esc(w.name)).join(', ') : 'Nobody\'s voice is being written out.'}</p>
+    <div class="actions"><button data-x="notes" ${capLines().length ? '' : 'disabled'} title="Put what was written out into the message box as a text file">📝 Call notes to chat</button><span class="grow"></span><button class="primary" data-x="ok">Done</button></div>`);
+  m.querySelector('#cap-show').onchange = (e) => { Captions.on = e.target.checked; renderMain(); };
+  m.querySelector('#cap-mine').onchange = async (e) => { if (e.target.checked) { if (!(await captionsStart())) e.target.checked = false; } else captionsStop(); };
+  m.querySelector('[data-x=ok]').onclick = closeModal;
+  m.querySelector('[data-x=notes]').onclick = () => { closeModal(); callNotes(); };
+}
+async function captionsStart() {
+  const c = Voice.call; if (!c || Captions.mine) return !!Captions.mine;
+  if (!Captions.transcribe) {
+    let st = await (await fetch('/local/dictation')).json();
+    if (!st.ready && !(await modelDialog(st))) return false;
+  }
+  if (!c.micOut) { toast('Your microphone isn\'t on in this call', true); return false; }
+  const me = c.acc.state.user;
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const src = ctx.createMediaStreamSource(new MediaStream([c.micOut]));
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  let chunks = [], total = 0, quietSince = 0, startedAt = 0, busy = Promise.resolve();
+  const flush = () => {
+    if (total < 16000 * 0.6) { chunks = []; total = 0; return; }
+    const all = new Float32Array(total); let o = 0; for (const ch of chunks) { all.set(ch, o); o += ch.length; }
+    chunks = []; total = 0;
+    const at = startedAt;
+    // one at a time, in order
+    busy = busy.then(async () => {
+      try {
+        const text = Captions.transcribe ? await Captions.transcribe(all) : await (async () => { const r = await (await fetch('/local/dictate?lang=' + dictLang(), { method: 'POST', body: all.buffer })).json(); if (r.error) throw new Error(r.error); return r.text; })();
+        const t = String(text || '').replace(/\s+/g, ' ').trim();
+        if (t && Voice.call === c && Captions.mine) tgSend('cap', { id: me.id + '-' + at, uid: me.id, name: me.display, text: t.slice(0, 1000), at }, { keep: 'add' });
+      } catch (e) { toast('Captions: ' + e.message, true); }
+    });
+  };
+  proc.onaudioprocess = (e) => {
+    const talking = c.speaking.has(c.myKey) && c.micOut.enabled;
+    const now = Date.now();
+    if (talking) { quietSince = 0; if (!total) startedAt = now; }
+    else if (total && !quietSince) quietSince = now;
+    if (talking || (total && now - quietSince < Captions.pauseMs)) { const d = new Float32Array(e.inputBuffer.getChannelData(0)); chunks.push(d); total += d.length; }
+    if (total && ((quietSince && now - quietSince >= Captions.pauseMs) || now - startedAt >= Captions.maxMs)) { quietSince = 0; flush(); }
+  };
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  Captions.mine = { stop() { try { src.disconnect(); proc.disconnect(); ctx.close(); } catch (e) {} } };
+  tgSend('capwho', { id: 'u' + me.id, uid: me.id, name: me.display }, { keep: 'add' });
+  if (!Captions.on) Captions.on = true;
+  renderMain();
+  return true;
+}
+function captionsStop() {
+  if (!Captions.mine) return;
+  Captions.mine.stop(); Captions.mine = null;
+  if (Voice.call) tgSend('capwho', { id: 'u' + Voice.call.acc.state.user.id }, { keep: 'remove' });
+  renderMain();
+}
+Together.handlers.capwho = (data, ev) => {
+  if (ev.mine) return;
+  if (ev.keep === 'add') toast(`💬 ${data.name}'s voice is now written out as captions for this call`);
+  capDraw();
+};
+Together.handlers.cap = () => capDraw();
+Together.handlers.capnote = (data, ev) => { if (!ev.mine) toast(`📝 ${data.name} saved notes of this call`); };
+function captionsHtml() {
+  const who = capWho();
+  if (!Captions.on && !who.length) return '';
+  return `<div class="captions ${Captions.on ? '' : 'off'}" data-act="tg-captions" title="Captions">${captionsInner()}</div>`;
+}
+function captionsInner() {
+  const who = capWho();
+  const lines = Captions.on ? capLines().slice(-3) : [];
+  return `<div class="cap-who small">💬 ${who.length ? 'Written out: ' + who.map((w) => esc(w.name)).join(', ') : 'Nobody is written out'}</div>${lines.map((l) => `<div class="cap-line"><b>${esc(l.name)}</b> ${esc(l.text)}</div>`).join('')}`;
+}
+function capDraw() {
+  const el = $('.captions');
+  const want = Captions.on || capWho().length;
+  if (!!el !== !!want) { renderMain(); return; }
+  if (el) el.innerHTML = captionsInner();
+}
+function callNotes() {
+  const c = Voice.call; if (!c) return;
+  const lines = capLines().slice().sort((a, b) => a.at - b.at);
+  if (!lines.length) { toast('Nothing has been written out in this call yet', true); return; }
+  const place = ($('.call-topic') && $('.call-topic').textContent) || '';
+  const day = new Date(lines[0].at);
+  const head = `Notes of a call${place ? '' : ''} · ${day.toLocaleDateString()} ${day.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}\nOnly the people who chose to be written out are in these notes.\n\n`;
+  const body = lines.map((l) => `[${new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}] ${l.name}: ${l.text}`).join('\n');
+  const stamp = day.toISOString().slice(0, 10);
+  const file = new File([head + body + '\n'], `call notes ${stamp}.txt`, { type: 'text/plain' });
+  window.lastNotes = head + body;
+  tgSend('capnote', { name: c.acc.state.user.display });
+  const room = c.room;
+  view.stage = false;
+  if (room.startsWith('conv:')) go({ kind: 'home', convId: room.slice(5) });
+  pending.main = [...(pending.main || []), file];
+  renderMain();
+  toast('📝 The call notes are in the message box: press Enter to send them. Everyone in the call was told.');
+}
