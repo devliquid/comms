@@ -175,6 +175,19 @@ class MainActivity : ComponentActivity() {
         web.saveState(outState)
     }
 
+    /** The mini player is showing a video: leaving the app shrinks it to a small window over other apps. */
+    @Volatile var pipVideo = false
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipVideo && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) runCatching {
+            enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build())
+        }
+    }
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        web.evaluateJavascript("window.commsPip && window.commsPip($isInPictureInPictureMode)", null)
+    }
+
     override fun onResume() { super.onResume(); foreground = true }
     override fun onPause() { super.onPause(); foreground = false } // the page keeps running: messages and calls go on
 

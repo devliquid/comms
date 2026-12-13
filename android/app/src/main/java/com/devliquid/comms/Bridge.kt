@@ -24,6 +24,8 @@ class Bridge(private val activity: MainActivity) {
     private val nextId = AtomicInteger(1)
 
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_NAME
+    /** The mini player has a video (true) or not: going home then shows it in a small window. */
+    @JavascriptInterface fun pipReady(on: Boolean) { activity.pipVideo = on }
 
     /** A notification for a private message or a mention, only while comms is not on screen. */
     @JavascriptInterface fun notify(title: String, body: String) {

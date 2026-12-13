@@ -1,0 +1,171 @@
+// The big player (browsing, pictures, zoom), the mini player, the Shelf, the Watch together queue,
+// the ready check, the whiteboard, 3D together, instant replay, party games and live captions.
+// Usage: node tests/media.mjs <comms binary> <scratch folder> [browser exe]
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+
+const [bin, scratch, browserArg] = process.argv.slice(2);
+const browser = browserArg || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+fs.rmSync(scratch, { recursive: true, force: true });
+fs.mkdirSync(scratch, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failed = 0;
+const ok = (c, what) => { console.log((c ? '  ok   ' : '  FAIL ') + what); if (!c) failed++; };
+const procs = [];
+const PORT = 18791, HOST = `http://127.0.0.1:${PORT}`;
+procs.push(spawn(bin, ['serve', '--port', String(PORT), '--host', `127.0.0.1:${PORT}`, '--data', path.join(scratch, 'host'), '--stun-port', '0'], { stdio: 'ignore' }));
+
+const cx = { crypto: globalThis.crypto, TextEncoder, TextDecoder, btoa, atob, console };
+vm.createContext(cx);
+vm.runInContext(fs.readFileSync(new URL('../ui/crypto.js', import.meta.url), 'utf8') + '\nthis.CX = CX;', cx);
+const CX = cx.CX;
+async function api(u, method, p, body) {
+  const r = await fetch(HOST + p, { method, headers: { ...(u.token ? { Authorization: 'Bearer ' + u.token } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(v.error || r.status); e.status = r.status; throw e; }
+  return v;
+}
+async function apiUser(name) {
+  const keys = await CX.passwordKeys('pass ' + name, name);
+  const id = await CX.newIdentity();
+  const v = await api({}, 'POST', '/api/register', { name, display: name[0].toUpperCase() + name.slice(1), auth_key: keys.authKey, identity_pub: id.pub, key_backup: await CX.sealBackup(keys.sealKey, id.priv) });
+  const u = { name, token: v.token, id: v.user.id, events: [] };
+  u.ws = new WebSocket(HOST.replace('http', 'ws') + '/api/ws?token=' + v.token);
+  u.ws.onmessage = (e) => u.events.push(JSON.parse(e.data));
+  await new Promise((r) => (u.ws.onopen = r));
+  return u;
+}
+const status = async (f) => { try { await f(); return 200; } catch (e) { return e.status; } };
+
+async function openBrowser(name, port) {
+  const p = spawn(browser, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${path.join(scratch, 'profile-' + name)}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    '--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--window-size=1400,880', '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+  procs.push(p);
+  let target;
+  for (let i = 0; i < 100 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page' && !t.url.startsWith('chrome')); } catch (e) {} if (!target) await sleep(150); }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  let id = 0; const waiting = new Map(); const errors = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  };
+  const cmd = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  await cmd('Runtime.enable'); await cmd('Page.enable');
+  return {
+    name, errors, cmd,
+    async eval(expr) {
+      const r = await cmd('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true, userGesture: true });
+      if (r.result?.exceptionDetails) throw new Error(name + ': ' + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text));
+      return r.result?.result?.value;
+    },
+    async until(expr, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { try { const v = await this.eval(expr); if (v) return v; } catch (e) {} await sleep(120); } return null; },
+    async shot(file) { const r = await cmd('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(scratch, file), Buffer.from(r.result.data, 'base64')); },
+    async go(url) { await cmd('Page.navigate', { url }); await sleep(600); },
+  };
+}
+const set = (sel, v) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }`;
+const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`;
+const key = (sel, k) => `document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }));`;
+async function signUp(p, name, pw) {
+  await p.go(HOST + '/');
+  await p.until(`return !!document.querySelector('[data-mode=up]')`);
+  await p.eval(click('[data-mode=up]'));
+  await p.eval(`${set('#au-name', name)} ${set('#au-display', name[0].toUpperCase() + name.slice(1))} ${set('#au-pw', pw)} ${set('#au-pw2', pw)} ${click('#au-go')}`);
+  return p.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 20000);
+}
+const post = (p, text, extra = '') => p.eval(`${set('textarea[data-draft=main]', text)} ${extra} await send('main'); return true;`);
+
+
+// ---- test files ----
+function stlBinary(w, d, h) {
+  const v = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
+  const f = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  const b = Buffer.alloc(84 + f.length * 50); b.writeUInt32LE(f.length, 80);
+  f.forEach((t, i) => t.forEach((k, j) => { const p = v[k]; [p[0] * w, p[1] * d, p[2] * h].forEach((x, a) => b.writeFloatLE(x, 84 + i * 50 + 12 + j * 12 + a * 4)); }));
+  return b;
+}
+function wav(seconds) { const rate = 8000, n = rate * seconds, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 8) * 6000), 44 + i * 2); return b; }
+const files = { 'bracket.stl': stlBinary(40, 20, 10), 'song one.wav': wav(20), 'song two.wav': wav(6) };
+const asFile = (name) => `new File([Uint8Array.from(atob(${JSON.stringify(files[name].toString('base64'))}), c => c.charCodeAt(0))], ${JSON.stringify(name)})`;
+// a picture drawn in the page
+const pngFile = (name, color) => `await new Promise(r => { const c = document.createElement('canvas'); c.width = 320; c.height = 200; const g = c.getContext('2d'); g.fillStyle = ${JSON.stringify(color)}; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText(${JSON.stringify(name)}, 20, 110); c.toBlob(b => r(new File([b], ${JSON.stringify(name)}, { type: 'image/png' })), 'image/png'); })`;
+
+try {
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(HOST + '/api/info')).ok) break; } catch (e) {} await sleep(100); }
+  const A = await openBrowser('ann', 9341), B = await openBrowser('bob', 9342);
+  ok(await signUp(A, 'ann', 'password one'), 'Ann signs up');
+  ok(await signUp(B, 'bob', 'password two'), 'Bob signs up');
+  for (const p of [A, B]) await p.eval(`window.confirm = () => true; return 1`);
+  await A.eval(click('[data-act=new-space]'));
+  await A.eval(`${set('#ns-name', 'Movie Club')} ${click('#ns-create')}`);
+  await A.until(`return accounts[0].state.spaces.length === 1`);
+  const sp = await A.eval(`return accounts[0].state.spaces[0]`);
+  const ch = sp.channels.find((c) => c.kind === 'text').id;
+  const voiceCh = sp.channels.find((c) => c.kind === 'voice').id;
+  await B.eval(`await accounts[0].api('POST', '/api/spaces/join', { code: ${JSON.stringify(sp.invite)} }); return 1`);
+  await B.until(`return accounts[0].state.spaces.length === 1`);
+  for (const p of [A, B]) await p.eval(`closeModal(); go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`);
+  await A.until(`return !!document.querySelector('textarea[data-draft=main]')`);
+  // a picture, a sound, a model, another picture, another sound
+  await A.eval(`pending.main = [${pngFile('red.png', '#c0392b')}]; await send('main'); return 1`);
+  await A.eval(`pending.main = [${asFile('song one.wav')}]; await send('main'); return 1`);
+  await A.eval(`pending.main = [${asFile('bracket.stl')}]; await send('main'); return 1`);
+  await A.eval(`pending.main = [${pngFile('blue.png', '#2471a3')}]; await send('main'); return 1`);
+  await A.eval(`pending.main = [${asFile('song two.wav')}]; await send('main'); return 1`);
+  await B.until(`return document.querySelectorAll('#msgs img.media, #msgs .play-file').length === 5`, 15000);
+
+  console.log('the big player');
+  await B.until(`return [...document.querySelectorAll('#msgs img.media')].every(i => i.complete && i.naturalWidth > 0)`, 10000);
+  await B.eval(`document.querySelector('#msgs img.media').click(); return 1`);
+  ok(await B.until(`const i = document.querySelector('.player-modal .player-image img'); return i && i.naturalWidth > 0`), 'clicking a picture opens it in the big player');
+  ok(await B.eval(`return document.querySelector('.player-modal .pl-count').textContent === '1 / 5' && document.querySelector('.player-modal .pl-info').textContent.includes('Ann')`), 'it says 1 / 5 and who sent it');
+  await B.eval(`const b = document.querySelector('.player-modal .player-body'); const r = b.getBoundingClientRect(); b.dispatchEvent(new WheelEvent('wheel', { deltaY: -600, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true })); return 1`);
+  ok(await B.eval(`return /scale\\((1\\.[5-9]|[2-8])/.test(document.querySelector('.player-image img').style.transform)`), 'scrolling zooms in (' + await B.eval(`return document.querySelector('.player-image img').style.transform`) + ')');
+  await B.eval(`const b = document.querySelector('.player-modal .player-body'); b.dispatchEvent(new MouseEvent('dblclick', { clientX: 300, clientY: 300, bubbles: true })); return 1`);
+  ok(await B.eval(`return document.querySelector('.player-image img').style.transform.includes('scale(1)')`), 'double-click zooms back out');
+  await B.shot('player-picture.png');
+  await B.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return 1`);
+  ok(await B.until(`const a = document.querySelector('.player-modal audio'); return a && !a.paused && a.currentTime > 0.2 && document.querySelector('.player-modal .pl-count').textContent === '2 / 5'`, 10000), '→ goes to the next one: the sound plays');
+  await B.eval(`document.querySelector('.player-modal [data-x=next]').click(); return 1`);
+  ok(await B.until(`const b = document.querySelector('.player-modal .player-body'); return b._viewer && b._viewer.frames > 0 && b._viewer.triangles === 12`, 15000), '▶ goes on to the 3D model');
+  ok(await B.eval(`return !document.querySelector('.player-modal audio')`), 'and the sound stopped');
+  await B.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); return 1`);
+  ok(await B.until(`return document.querySelector('.player-modal .pl-count').textContent === '5 / 5' && !!document.querySelector('.player-modal audio') && document.querySelector('.player-modal [data-x=next]').disabled`, 10000), 'to the last one, where ▶ stops');
+  await B.eval(`closeModal(); return 1`);
+
+  console.log('the mini player');
+  await B.eval(`[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes('song one')).querySelector('[data-act=play-file]').click(); return 1`);
+  await B.until(`const a = document.querySelector('.player-modal audio'); return a && a.currentTime > 0.3`, 10000);
+  await B.eval(`window._song = document.querySelector('.player-modal audio'); document.querySelector('.player-modal [data-x=mini]').click(); return 1`);
+  ok(await B.until(`return !document.querySelector('.player-modal') && document.querySelector('#mini-player audio') === window._song && !window._song.paused`), '⧉ moves it to the mini player and it keeps playing');
+  const t0 = await B.eval(`return window._song.currentTime`);
+  await B.eval(`go({ kind: 'home' }); return 1`); await sleep(1200);
+  ok(await B.eval(`return !!document.querySelector('#mini-player') && !window._song.paused && window._song.currentTime > ${t0}`), 'it goes on while Bob goes somewhere else');
+  await B.shot('mini-player.png');
+  await B.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${ch} }); return 1`); await sleep(500);
+  await B.eval(`document.querySelector('#mini-player [data-m=big]').click(); return 1`);
+  ok(await B.until(`return document.querySelector('.player-modal audio') === window._song && !window._song.paused && !document.querySelector('#mini-player')`), '⤢ makes it big again, without starting over');
+  await B.eval(`closeModal(); return 1`);
+  ok(await B.eval(`return window._song.paused`), 'closing the player stops it');
+  await B.eval(`[...document.querySelectorAll('#msgs .play-file')].find(l => l.textContent.includes('song two')).querySelector('[data-act=play-file]').click(); return 1`);
+  await B.until(`return !!document.querySelector('.player-modal audio')`);
+  await B.eval(`document.querySelector('.player-modal [data-x=mini]').click(); return 1`);
+  await B.until(`return !!document.querySelector('#mini-player')`);
+  await B.eval(`document.querySelector('#mini-player [data-m=x]').click(); return 1`);
+  ok(await B.eval(`return !document.querySelector('#mini-player')`), '✕ closes the mini player');
+
+  //@@MORE@@
+
+  for (const p of [A, B]) ok(p.errors.length === 0, p.name + ': no script errors' + (p.errors.length ? ' — ' + p.errors.join(' | ') : ''));
+} catch (e) {
+  console.error(e); failed++;
+} finally {
+  for (const p of procs) try { p.kill(); } catch (e) {}
+}
+console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+process.exit(failed ? 1 : 0);

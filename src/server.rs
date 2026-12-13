@@ -344,6 +344,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/viewer3d.js", get(crate::ui::viewer3d_js))
         .route("/more.js", get(crate::ui::more_js))
         .route("/social.js", get(crate::ui::social_js))
+        .route("/media.js", get(crate::ui::media_js))
         .route("/code.js", get(crate::ui::code_js))
         .route("/sandbox.html", get(crate::ui::sandbox))
         .route("/changes.json", get(crate::ui::changes_json))

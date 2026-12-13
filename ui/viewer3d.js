@@ -375,11 +375,12 @@ const View3D = (() => {
     run().catch((err) => toast(err.message, true));
   }
   // The big player: the whole model in `host`, with plates; returns a function that frees it.
-  async function show(host, f, infoEl) {
+  async function show(host, f, infoEl, alive = () => true) {
     const el = { dataset: { url: f.url, key: f.key || '', iv: f.iv || '' } };
     if (!f.key) delete el.dataset.key;
     const bytes = await bytesOf(el);
     let viewer = null, model = await parse(bytes, f.name);
+    if (!alive()) return () => {};
     const put = () => {
       if (viewer) viewer.destroy();
       host.innerHTML = '';
