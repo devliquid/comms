@@ -1,5 +1,32 @@
 [
   {
+    "version": "0.1.22",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Game overlay (Windows app)",
+        "items": [
+          "While you're in a call, a small see-through window can sit on top of your game: who's in the call, who's talking and who's muted, with Mute, Deafen and Open comms",
+          "Drag it by its top bar to anywhere on the screen; it stays where you leave it, also next time",
+          "Clicking it doesn't take the keyboard away from your game",
+          "Turn it on in Settings → Voice & audio → Game overlay, where you can also show only who's talking, make it more see-through, or put it back in the corner. It shows over games in borderless or windowed mode"
+        ]
+      },
+      {
+        "title": "Host usage",
+        "items": [
+          "The people who run a host can see Settings → Host usage: this month's bandwidth with a bar for each day, the server's disk, memory and load, comms's own numbers, files in the bucket, and (with a read-only DigitalOcean key) what the hosting has cost so far this month"
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "Signing in quickly could cause a hidden error on the sign-in screen"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.21",
     "date": "2026-12-13",
     "groups": [
