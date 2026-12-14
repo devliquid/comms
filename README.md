@@ -58,6 +58,9 @@ comms serve --host chat.example.com --name "Our place"
 | `--relay-port` (UDP, the relay for bigger calls; 0 = off) | `COMMS_RELAY_PORT` | 3479 (off on Render) |
 | `--relay-ip` (the public address of the relay, if the host is behind a router) | `COMMS_RELAY_IP` | the address in `--host` |
 | `--relay-from` (calls of this many people go through the relay) | `COMMS_RELAY_FROM` | 5 |
+| (Settings → Host usage: who sees it, names separated by commas) | `COMMS_ADMINS` | nobody |
+| (the plan's monthly transfer in GB, if DigitalOcean can't tell) | `COMMS_BANDWIDTH_GB` | from the plan |
+| (a read-only DigitalOcean key, for what the hosting cost this month) | `COMMS_DO_TOKEN` | none |
 | `--files-dir` (where uploads go: another drive, a NAS share) | `COMMS_FILES_DIR` | `<data>/files` |
 | S3-compatible bucket for uploads (AWS, Cloudflare R2, Backblaze B2, MinIO...) | `COMMS_S3_ENDPOINT`, `COMMS_S3_BUCKET`, `COMMS_S3_REGION`, `COMMS_S3_KEY`, `COMMS_S3_SECRET`, `COMMS_S3_PUBLIC_URL`, `COMMS_S3_VIRTUAL_HOST=1` | off |
 | `--allow-private-game-servers` (game server status for 192.168.x.x and other private addresses) | `COMMS_PRIVATE_GAME_SERVERS=1` | off |
@@ -123,6 +126,7 @@ node tests/games.mjs target/debug/comms(.exe) <scratch folder>   # stand-in Mine
 node tests/chat.mjs target/debug/comms(.exe) <scratch folder>    # roles and channel permissions, forums, saved, polls and dice, search filters, emojis, webhooks (also GitHub), bots with the kit and the example bots
 node tests/invite-popups.mjs target/debug/comms(.exe) <scratch folder>  # friend requests, space invitations: Accept/Join and Decline on the pop-up, its text opens where the invitation waits
 node tests/relay-fallback.mjs target/debug/comms(.exe) <scratch folder>  # a two-person call between networks that block direct connections moves to the relay; one that can connect stays direct
+node tests/host-usage.mjs target/debug/comms(.exe) <scratch folder>  # Settings → Host usage: only COMMS_ADMINS see it; bandwidth, server, comms's numbers, spending
 node tests/viewer3d.mjs                                          # the 3D viewer's readers without a browser: STL, OBJ, 3MF from slicers (part files, plates, zip64, sliced print files)
 node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```
