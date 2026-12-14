@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.20",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Answer invitations from the pop-up",
+        "items": [
+          "A friend request's pop-up has Accept and Decline, and a space invitation's has Join and Decline, so you can answer right there",
+          "Clicking the pop-up's message opens where the invitation waits (Friends → Requests, or the invitation card); it also stays there as before",
+          "An incoming call's pop-up has Decline next to Join call",
+          "When you answer an invitation somewhere else, its pop-up goes away"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.19",
     "date": "2026-12-13",
     "groups": [
