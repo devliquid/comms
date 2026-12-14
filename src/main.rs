@@ -23,6 +23,7 @@ mod storage;
 mod stun;
 mod ui;
 mod update;
+mod usage;
 #[cfg(windows)]
 mod window;
 

@@ -2265,9 +2265,67 @@ async function bansDialog(acc, sp) {
 
 // ---------- settings ----------
 let micTest = null;
+// ---------- Settings → Host usage (people named in the host's COMMS_ADMINS) ----------
+async function hostUsage(sec, accIndex) {
+  const admins = accounts.filter((a) => a.state?.host_admin);
+  const acc = admins[accIndex || 0] || admins[0];
+  if (!acc) { sec.innerHTML = '<p class="dim">None of your hosts lists you as one of the people who run it.</p>'; return; }
+  sec.innerHTML = '<p class="dim">Reading the host’s usage…</p>';
+  let u;
+  try { u = await acc.api('GET', '/api/host/usage'); } catch (e) { sec.innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+  const gb = (b) => (b / 1e9).toFixed(b < 1e10 ? 2 : 1) + ' GB';
+  const usd = (v) => v == null || v === '' ? '' : '$' + Number(v).toFixed(2);
+  const bar = (used, total, warn) => { const p = total ? Math.min(100, used / total * 100) : 0; return `<div class="meter usage-bar"><div style="width:${p.toFixed(1)}%;background:${p > (warn || 80) ? 'var(--danger)' : 'var(--accent)'}"></div></div>`; };
+  const bw = u.bandwidth || {}, bill = u.billing || {}, srv = bill.server || {};
+  const allowance = bw.allowance_gb || (srv.transfer_tb ? srv.transfer_tb * 1000 : null);
+  const card = (title, body) => `<div class="usage-card"><h4>${title}</h4>${body}</div>`;
+  const pick = admins.length > 1 ? `<select id="us-acc">${admins.map((a, i) => `<option value="${i}" ${a === acc ? 'selected' : ''}>${esc(a.host)}</option>`).join('')}</select>` : `<b>${esc(acc.host)}</b>`;
+  let h = `<div class="row" style="margin-bottom:10px"><span class="grow">${pick} <span class="small dim">comms ${esc(u.version)}</span></span><button id="us-refresh">Refresh</button></div>`;
+  // money first
+  let money = '';
+  if (bill.set && !bill.error) {
+    money += `<div class="usage-big">${usd(bill.month_to_date_usage)}</div><div class="small dim">spent at ${esc(bill.provider)} so far this month${bill.generated_at ? ' (as of ' + esc(new Date(bill.generated_at).toLocaleString()) + ')' : ''}</div>`;
+    money += `<div class="usage-rows"><span>Balance this month</span><b>${usd(bill.month_to_date_balance)}</b><span>Account balance</span><b>${usd(bill.account_balance)}</b>`;
+    if (srv.plan) money += `<span>Server plan</span><b>${esc(srv.plan)} · ${usd(srv.price_monthly)} a month${srv.transfer_tb ? ' · ' + srv.transfer_tb + ' TB transfer' : ''}</b><span>Where</span><b>${esc(srv.region || '')}${srv.droplets > 1 ? ` · ${srv.droplets} servers on the account` : ''}</b>`;
+    money += `</div>`;
+  } else if (bill.set) money += `<p class="bad small">${esc(bill.error)}</p>`;
+  else money += `<p class="small dim">To see what the hosting costs, add a read-only ${esc(bill.provider || 'DigitalOcean')} key on the server (COMMS_DO_TOKEN).</p>`;
+  const extras = [];
+  if (bw.over_usd > 0) extras.push(`Bandwidth over the allowance: about ${usd(bw.over_usd)}`);
+  if (u.bucket && u.bucket.estimated_monthly_usd != null) extras.push(`Cloudflare R2 storage: about ${usd(u.bucket.estimated_monthly_usd)} a month${u.bucket.estimated_monthly_usd === 0 ? ' (inside the free 10 GB)' : ''}`);
+  if (extras.length) money += `<div class="small" style="margin-top:8px">${extras.map(esc).join('<br>')}</div>`;
+  h += card('💵 Spending', money);
+  // bandwidth
+  const days = bw.days || [], top = Math.max(1, ...days.map((d) => d.out + d.in));
+  let b = `<div class="usage-rows"><span>Sent (what the allowance counts)</span><b>${gb(bw.sent || 0)}${allowance ? ' of ' + allowance.toLocaleString() + ' GB' : ''}</b><span>Received (free)</span><b>${gb(bw.received || 0)}</b></div>`;
+  if (allowance) b += bar((bw.sent || 0) / 1e9, allowance) + `<div class="small dim">${((bw.sent || 0) / 1e9 / allowance * 100).toFixed(2)}% of this month’s allowance</div>`;
+  if (days.length) b += `<div class="usage-chart" title="Each bar is a day: sent (dark) and received">${days.map((d) => `<div title="${esc(d.date)}: sent ${gb(d.out)}, received ${gb(d.in)}"><i style="height:${(d.out / top * 100).toFixed(1)}%"></i><s style="height:${(d.in / top * 100).toFixed(1)}%"></s></div>`).join('')}</div><div class="small dim">${esc(days[0].date)} to ${esc(days[days.length - 1].date)} (UTC)${bw.since && new Date(bw.since).toISOString().slice(0, 7) === bw.month ? ' · counted since ' + esc(new Date(bw.since).toLocaleString()) : ''}</div>`;
+  else b += '<p class="small dim">Nothing counted yet (the host counts its traffic every minute on Linux).</p>';
+  const past = (bw.months || []).filter((m) => m.month !== bw.month);
+  if (past.length) b += `<div class="usage-rows small" style="margin-top:8px">${past.map((m) => `<span>${esc(m.month)}</span><b>sent ${gb(m.out)} · received ${gb(m.in)}</b>`).join('')}</div>`;
+  h += card('📶 Bandwidth this month', b);
+  // the server
+  const d = u.disk, mem = u.memory, ld = u.load;
+  let sv = '<div class="usage-rows">';
+  if (d) sv += `<span>Disk</span><b>${fmtSize(d.total - d.free)} used of ${fmtSize(d.total)} (${fmtSize(d.free)} free)</b>`;
+  if (mem && mem.total) sv += `<span>Memory</span><b>${fmtSize(mem.total - mem.available)} used of ${fmtSize(mem.total)}${mem.swap_total ? ` · swap ${fmtSize(mem.swap_total - mem.swap_free)} of ${fmtSize(mem.swap_total)}` : ''}</b>`;
+  if (ld && ld.one != null) sv += `<span>Load</span><b>${ld.one.toFixed(2)} now, ${ld.fifteen.toFixed(2)} over 15 minutes (${ld.cpus} processor${ld.cpus > 1 ? 's' : ''})</b>`;
+  if (u.uptime) { const s = u.uptime; sv += `<span>Running for</span><b>${s > 86400 ? Math.floor(s / 86400) + ' days ' : ''}${Math.floor(s % 86400 / 3600)} hours ${Math.floor(s % 3600 / 60)} minutes</b>`; }
+  sv += '</div>';
+  if (d) sv += bar(d.total - d.free, d.total, 85);
+  if (sv !== '<div class="usage-rows"></div>') h += card('🖥️ Server', sv);
+  // comms itself
+  const c = u.comms || {}, lv = u.live || {};
+  h += card('💬 comms', `<div class="usage-rows"><span>Accounts</span><b>${c.accounts}</b><span>Spaces</span><b>${c.spaces}</b><span>Messages</span><b>${(c.messages || 0).toLocaleString()} in spaces · ${(c.private_messages || 0).toLocaleString()} private</b><span>Files</span><b>${c.files} (${fmtSize(c.files_bytes || 0)})</b><span>Database</span><b>${fmtSize(c.database_bytes || 0)}</b><span>On now</span><b>${lv.online} ${lv.online === 1 ? 'person' : 'people'} · ${lv.calls} call${lv.calls === 1 ? '' : 's'} (${lv.in_calls} in calls${lv.relayed_calls ? ', ' + lv.relayed_calls + ' through the relay' : ''})</b></div>`);
+  if (u.bucket) h += card(u.bucket.r2 ? '☁️ Files in Cloudflare R2' : '☁️ Files in the bucket', `<div class="usage-rows"><span>Bucket</span><b>${esc(u.bucket.bucket)}</b><span>Stored</span><b>${u.bucket.files} files, ${fmtSize(u.bucket.bytes)}</b>${u.bucket.r2 ? `<span>Free storage</span><b>10 GB (downloads are always free)</b>` : ''}</div>${u.bucket.r2 ? bar(u.bucket.bytes / 1e9, 10) : ''}`);
+  sec.innerHTML = h;
+  $('#us-refresh', sec).onclick = () => hostUsage(sec, admins.indexOf(acc));
+  const sel = $('#us-acc', sec); if (sel) sel.onchange = () => hostUsage(sec, +sel.value);
+}
+
 async function settingsDialog(section = 'account') {
   if (micTest) { micTest.stop(); micTest = null; }
-  const tabs = [['account', 'Account'], ['profile', 'Profile'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['chat', 'Chat'], ['bots', 'Bots'], ['privacy', 'Privacy'], ['changes', "What's new"], ['about', 'About']];
+  const tabs = [['account', 'Account'], ['profile', 'Profile'], ['audio', 'Voice & audio'], ['stream', 'Streaming'], ['look', 'Appearance'], ['sounds', 'Sounds & alerts'], ...(Local.app ? [['host', 'Host a server'], ['update', 'Updates']] : Android ? [['update', 'Updates']] : []), ['chat', 'Chat'], ['bots', 'Bots'], ['privacy', 'Privacy'], ...(accounts.some((a) => a.state?.host_admin) ? [['usage', 'Host usage']] : []), ['changes', "What's new"], ['about', 'About']];
   const m = modal(`<div class="row"><h3 class="grow">Settings</h3><button class="icon" data-x="c">✕</button></div><div class="settings"><nav>${tabs.map((t) => `<button data-sec="${t[0]}" class="${t[0] === section ? 'on' : ''}">${t[1]}</button>`).join('')}</nav><div id="sec"></div></div>`, 'wide');
   m.querySelector('[data-x=c]').onclick = () => { if (micTest) { micTest.stop(); micTest = null; } closeModal(); };
   $('#modal-layer')._cleanup = () => { if (micTest) { micTest.stop(); micTest = null; } };
@@ -2405,6 +2463,8 @@ async function settingsDialog(section = 'account') {
   } else if (section === 'update' && Android) {
     sec.innerHTML = `<p>comms ${esc(Android.version())} for Android</p><button id="u-check" class="primary">Check for updates</button><p class="small dim">Updates come from the comms releases page on GitHub, are checked against their checksum and installed by Android.</p>`;
     $('#u-check').onclick = () => Android.checkUpdates();
+  } else if (section === 'usage') {
+    hostUsage(sec);
   } else if (section === 'update') {
     sec.innerHTML = `<p>comms ${esc(Local.info.version)}</p><button id="u-check" class="primary">Check for updates</button><div id="u-res" style="margin-top:12px"></div>`;
     $('#u-check').onclick = async () => {

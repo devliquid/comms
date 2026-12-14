@@ -794,3 +794,16 @@ pre.text-file { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-si
 .rail .upd-note:hover { background: var(--accent); color: #fff; }
 @keyframes upd-glow { 0%, 100% { opacity: .75 } 50% { opacity: 1 } }
 @media (prefers-reduced-motion: reduce) { .rail .upd-note { animation: none; } }
+
+/* Settings → Host usage */
+.usage-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.usage-card h4 { margin: 0 0 8px; }
+.usage-big { font-size: 28px; font-weight: 700; }
+.usage-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 6px 0; }
+.usage-rows > span { color: var(--dim, #9aa); }
+.usage-bar { margin: 6px 0 2px; }
+.usage-bar > div { height: 100%; border-radius: 6px; }
+.usage-chart { display: flex; align-items: flex-end; gap: 2px; height: 70px; margin: 10px 0 4px; }
+.usage-chart > div { flex: 1; height: 100%; display: flex; flex-direction: column-reverse; min-width: 3px; }
+.usage-chart i { display: block; background: var(--accent); border-radius: 2px 2px 0 0; }
+.usage-chart s { display: block; background: color-mix(in srgb, var(--accent) 35%, transparent); text-decoration: none; }

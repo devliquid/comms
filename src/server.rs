@@ -459,6 +459,7 @@ pub fn router(cfg: Config) -> Result<(Router, Arc<AppState>), String> {
         .route("/api/spaces/{id}/members/{uid}/voice", post(crate::moderation::voice_action))
         .route("/api/spaces/{id}/add-person", post(crate::social::add_to_space))
         .route("/api/space-invites", get(crate::social::list_space_invites))
+        .route("/api/host/usage", get(crate::usage::report))
         .route("/api/space-invites/{id}", delete(crate::social::decline_space_invite))
         .route("/api/space-invites/{id}/accept", post(crate::social::accept_space_invite))
         .route("/api/blocks", get(crate::social::list_blocks))
@@ -484,6 +485,8 @@ pub async fn serve(cfg: Config) -> Result<(), String> {
     if let Some(p) = cfg.stun_port {
         tokio::spawn(crate::stun::run(p));
     }
+    // this month's traffic, for Settings → Host usage
+    tokio::spawn(crate::usage::sample_loop(cfg.data_dir.clone()));
     let port = cfg.port;
     let (app, _) = router(cfg.clone())?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.map_err(|e| format!("could not listen on port {port}: {e}"))?;
@@ -748,7 +751,7 @@ async fn full_state(State(s): S, h: HeaderMap) -> R {
     }
     let (status, status_text) = s.status(u.id);
     let space_invites = crate::social::space_invites_json(&s.db.lock().unwrap(), u.id);
-    Ok(Json(json!({"user": u.json(), "space_invites": space_invites, "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
+    Ok(Json(json!({"user": u.json(), "host_admin": crate::usage::is_admin(&u.name), "space_invites": space_invites, "addr": s.addr(&u.name), "spaces": spaces, "convs": convs, "online": online, "voice": voice,
                    "mutes": mutes, "status": status, "status_text": status_text, "friends": friends, "blocks": blocks,
                    "about": about, "banner": banner, "two_step": two_step, "listed": listed, "pic": pic})))
 }
