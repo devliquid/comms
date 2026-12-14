@@ -2642,6 +2642,17 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
                 r.send(crate::relay::Cmd::Join { key: (user.id, conn), room, sdp: sdp.to_string(), kinds: crate::relay::kinds_from(&v["kinds"]), to });
             }
         }
+        // Two people in a small call can't reach each other directly (routers that allow no
+        // direct connection between homes): the call moves to the relay, where it then stays.
+        "direct_failed" => {
+            let room = v["room"].as_str().unwrap_or("").to_string();
+            let people = s.voice.lock().unwrap().get(&room).map(|l| l.len()).unwrap_or(0);
+            let here = s.voice.lock().unwrap().get(&room).map(|l| l.iter().any(|u| u.user_id == user.id && u.conn == conn)).unwrap_or(false);
+            if here && people >= 2 && s.relay.is_some() && db::now() > *s.relay_rest.lock().unwrap() && s.relay_rooms.lock().unwrap().insert(room.clone()) {
+                eprintln!("call relay: {} couldn't connect directly in a call of {people}; the call goes through the relay", user.name);
+                s.broadcast_room(&room);
+            }
+        }
         // The app couldn't reach the relay: the call goes back to direct connections, and the
         // relay rests for ten minutes (it may not be reachable from outside this network).
         "relay_failed" => {

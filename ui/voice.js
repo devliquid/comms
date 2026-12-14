@@ -180,9 +180,13 @@ class Call {
     pc.ontrack = (e) => this.gotTrack(p, e);
     pc.onconnectionstatechange = () => {
       note('connection ' + pc.connectionState);
+      if (pc.connectionState === 'connected') clearTimeout(p.directTimer);
+      if (pc.connectionState === 'failed') this.directFailed(p);
       if (pc.connectionState === 'failed' && p.ready && this.acc.conn > conn) pc.restartIce();
       this.onChange();
     };
+    // still not connected after a while: the two networks don't allow a direct connection
+    p.directTimer = setTimeout(() => { if (this.peers.get(key) === p && pc.connectionState !== 'connected') this.directFailed(p); }, 10000);
     if (initiator) this.attach(p);
     return p;
   }
@@ -411,6 +415,14 @@ class Call {
     p.kinds[stream.id] = kind;
     this.gotTrack(p, e);
   }
+  // a direct connection that can't be made: ask the host to carry the call on its relay
+  // (hosts without a relay, or before 0.1.21, ignore it and the call keeps trying directly)
+  directFailed(p) {
+    if (this.relayMode || this.closed || p.virtual || this.askedRelay) return;
+    this.askedRelay = true;
+    p.note && p.note('direct connection failed: asking for the relay');
+    this.acc.send({ t: 'direct_failed', room: this.room });
+  }
   relayFailed() {
     const R = this.relay; if (!R || R.failed) return;
     R.failed = true;
@@ -456,6 +468,7 @@ class Call {
   }
 
   dropPeer(p) {
+    clearTimeout(p.directTimer);
     try { p.pc.close(); } catch (e) {}
     for (const ch of p.audios.values()) { ch.out.remove(); ch.keep.srcObject = null; }
     this.peers.delete(p.key);

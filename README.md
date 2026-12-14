@@ -122,6 +122,7 @@ node tests/storage.mjs target/debug/comms(.exe) <scratch folder> # uploads to an
 node tests/games.mjs target/debug/comms(.exe) <scratch folder>   # stand-in Minecraft, Steam-query, RCON and telnet servers: status, console, permissions, private addresses, typed games, other servers
 node tests/chat.mjs target/debug/comms(.exe) <scratch folder>    # roles and channel permissions, forums, saved, polls and dice, search filters, emojis, webhooks (also GitHub), bots with the kit and the example bots
 node tests/invite-popups.mjs target/debug/comms(.exe) <scratch folder>  # friend requests, space invitations: Accept/Join and Decline on the pop-up, its text opens where the invitation waits
+node tests/relay-fallback.mjs target/debug/comms(.exe) <scratch folder>  # a two-person call between networks that block direct connections moves to the relay; one that can connect stays direct
 node tests/viewer3d.mjs                                          # the 3D viewer's readers without a browser: STL, OBJ, 3MF from slicers (part files, plates, zip64, sliced print files)
 node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```
