@@ -39,7 +39,18 @@ struct Local {
     settings: Mutex<Settings>,
     hosting: Mutex<Option<(tokio::task::JoinHandle<()>, String)>>,
     host_error: Mutex<Option<String>>,
-    show: Mutex<Option<Box<dyn Fn() + Send>>>,
+    show: Mutex<Option<Box<dyn Fn(UiCmd) + Send>>>,
+    /// The game overlay: the call as the page last described it, and button presses on the
+    /// overlay for the page to carry out.
+    overlay_state: tokio::sync::watch::Sender<String>,
+    overlay_cmds: tokio::sync::broadcast::Sender<String>,
+}
+
+/// What the page asks of the app's windows (Windows).
+pub enum UiCmd {
+    Show,
+    Overlay(bool),
+    OverlayReset,
 }
 
 pub fn lan_ip() -> Option<String> {
@@ -105,6 +116,7 @@ async fn info(State(l): State<Arc<Local>>) -> Json<Value> {
     Json(json!({
         "app": true, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
         "dictation": crate::dictate::available(), "global_ptt": cfg!(windows),
+        "overlay": cfg!(windows) && l.show.lock().unwrap().is_some(),
         "hosting": {"on": s.host_on, "port": s.host_port.unwrap_or(8740), "name": s.host_name, "address": s.host_address,
                     "running": running.as_ref().map(|r| r.0).unwrap_or(false), "url": running.map(|r| crate::server::host_url(&r.1)),
                     "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip(),
@@ -216,9 +228,68 @@ async fn install_update() -> Json<Value> {
 
 async fn show(State(l): State<Arc<Local>>) -> Json<Value> {
     if let Some(f) = l.show.lock().unwrap().as_ref() {
-        f();
+        f(UiCmd::Show);
     }
     Json(json!({"ok": true}))
+}
+
+// ---------- the game overlay (Windows) ----------
+// A small always-on-top window over games while you're in a call. The page sends the call's
+// state here; the overlay listens, and its buttons come back to the page the same way.
+
+async fn overlay_page() -> axum::response::Html<&'static str> {
+    axum::response::Html(include_str!("../ui/overlay.html"))
+}
+async fn overlay_set_state(State(l): State<Arc<Local>>, body: String) -> Json<Value> {
+    l.overlay_state.send_replace(body);
+    Json(json!({"ok": true}))
+}
+fn sse_of(stream: impl futures_util::Stream<Item = String> + Send + 'static) -> axum::response::Response {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use axum::response::IntoResponse;
+    use futures_util::StreamExt;
+    Sse::new(stream.map(|s| Ok::<_, std::convert::Infallible>(Event::default().data(s)))).keep_alive(KeepAlive::default()).into_response()
+}
+async fn overlay_state_events(State(l): State<Arc<Local>>) -> axum::response::Response {
+    let rx = l.overlay_state.subscribe();
+    sse_of(futures_util::stream::unfold((rx, true), |(mut rx, first)| async move {
+        if !first && rx.changed().await.is_err() {
+            return None;
+        }
+        let s = rx.borrow_and_update().clone();
+        Some((s, (rx, false)))
+    }))
+}
+async fn overlay_cmd(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<Value> {
+    let cmd = v["cmd"].as_str().unwrap_or("");
+    if ["mute", "deafen", "leave", "open"].contains(&cmd) {
+        let _ = l.overlay_cmds.send(cmd.to_string());
+    }
+    Json(json!({"ok": true}))
+}
+async fn overlay_cmd_events(State(l): State<Arc<Local>>) -> axum::response::Response {
+    let rx = l.overlay_cmds.subscribe();
+    sse_of(futures_util::stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(s) => return Some((s, rx)),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return None,
+            }
+        }
+    }))
+}
+async fn overlay_show(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json<Value> {
+    let shown = l.show.lock().unwrap().is_some();
+    if let Some(f) = l.show.lock().unwrap().as_ref() {
+        if v["reset"].as_bool() == Some(true) {
+            f(UiCmd::OverlayReset);
+        }
+        if let Some(on) = v["on"].as_bool() {
+            f(UiCmd::Overlay(on));
+        }
+    }
+    Json(json!({"ok": shown}))
 }
 
 /// Push-to-talk that works while another window is in front (Windows): streams "1" while the
@@ -386,7 +457,8 @@ pub fn run() {
         }
     }
     let rt = tokio::runtime::Runtime::new().expect("tokio");
-    let local = Arc::new(Local { settings: Mutex::new(load(&home)), home: home.clone(), hosting: Mutex::new(None), host_error: Mutex::new(None), show: Mutex::new(None) });
+    let local = Arc::new(Local { settings: Mutex::new(load(&home)), home: home.clone(), hosting: Mutex::new(None), host_error: Mutex::new(None), show: Mutex::new(None),
+        overlay_state: tokio::sync::watch::channel("null".to_string()).0, overlay_cmds: tokio::sync::broadcast::channel(16).0 });
     let env_port: Option<u16> = std::env::var("COMMS_APP_PORT").ok().and_then(|p| p.parse().ok());
     let saved_port = local.settings.lock().unwrap().app_port;
     let listener = match env_port.or(saved_port) {
@@ -426,6 +498,10 @@ pub fn run() {
         .route("/local/storage-check", post(check_storage))
         .route("/local/update", get(check_update).post(install_update))
         .route("/local/show", post(show))
+        .route("/overlay.html", get(overlay_page))
+        .route("/local/overlay/state", get(overlay_state_events).post(overlay_set_state))
+        .route("/local/overlay/cmd", get(overlay_cmd_events).post(overlay_cmd))
+        .route("/local/overlay/show", post(overlay_show))
         .route("/local/open", post(open_link))
         .route("/local/ptt", get(ptt))
         .route("/local/store", get(get_store).put(put_store))

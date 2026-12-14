@@ -434,6 +434,15 @@
   <h3>Push to talk</h3>
   <p>Normally your microphone sends sound when you speak. In <b>Settings → Voice &amp; audio</b> you can switch to <b>push to talk</b>: the microphone is on only while you hold a key or mouse side button of your choice. On Windows the key works even when another program is in front. Calls on phones get a <b>Hold to talk</b> button.</p>
   <p>You can read and write in any text channel while you're in a call: the call keeps going, and so does push to talk. If your push-to-talk key types a character (like <b>`</b> or a letter), it types while the cursor is in a message box, and a hint above the box says so. Press <b>Esc</b> or click outside the box, and the key talks again. A key that doesn't type, like F8 or a mouse side button, talks everywhere.</p>
+  <h3>The game overlay (Windows)</h3>
+  <figure class="half"><img src="img/game-overlay.png"><figcaption>The game overlay: who's in the call, who's talking (a green ring), and Mute, Deafen and Open comms.</figcaption></figure>
+  <p>In the Windows app, a small window can sit on top of your game while you're in a call. It shows the channel, everyone in the call, who's talking right now, and who's muted, with buttons to <b>mute</b>, <b>deafen</b> and <b>open comms</b>. Turn it on in <b>Settings → Voice &amp; audio → Game overlay</b>.</p>
+  <ul>
+    <li><b>Move it</b> by dragging its top bar to anywhere on any screen. It stays where you leave it, also the next time. <b>Put it back in the corner</b> in the same settings brings it back to the top right.</li>
+    <li>Clicking it doesn't take your keyboard away from the game: after the click, the game is in front again.</li>
+    <li><b>Only show who's talking</b> keeps it to a slim bar with just the people talking; everything shows while the mouse is over it. <b>How solid it looks</b> makes it more see-through.</li>
+    <li>It shows over games in <b>borderless</b> or <b>windowed</b> mode. A game in <i>exclusive full screen</i> covers everything, so switch the game to borderless (often called "windowed full screen") in its video settings.</li>
+  </ul>
   <h3>The sound pad</h3>
   <p>A space can have short sounds (an air horn, a drum roll, applause) that anyone in a call can play for everyone in it. Click <b>🔉 Sounds</b> in the call and pick one. <b>Hear sounds</b> and the slider in the same box turn them off or down just for you. To stop the noise, each person can play one sound every 3 seconds, and a sound stops after 15 seconds.</p>
   <figure class="half"><img src="img/sound-pad.png"><figcaption>The sound pad in a call.</figcaption></figure>
@@ -628,6 +637,7 @@
     <li><b>Noise suppression</b> (fans, keyboards, hum), <b>Echo cancellation</b>, <b>Automatic volume</b>.</li>
     <li><b>Noise gate</b>: only sounds louder than the line on the meter are sent, so background noise stays out.</li>
     <li><b>Test microphone</b> shows your level on the meter; tick <b>Hear myself</b> to listen (use headphones). Changes take effect straight away while testing.</li>
+    <li><b>Game overlay</b> (Windows app): show the small call window over your games, only who's talking, how solid it looks, and putting it back in the corner (chapter 8).</li>
   </ul>
   <h3>Streaming</h3>
   <p>The usual quality for screen sharing (720p to 4K, 30 or 60 frames a second, with how much upload each one needs per viewer) and whether to include sound, and whether to keep an <b>instant replay</b> of shared screens (chapter 8).</p>
@@ -658,6 +668,8 @@
   <h3>Privacy</h3>
   <p>A short summary of how comms keeps your data private.</p>
   <figure><img src="img/settings-privacy.png"><figcaption>Settings → Privacy.</figcaption></figure>
+  <h3>Host usage</h3>
+  <p>Only for the people who run a host: its bandwidth, server, numbers and spending (see chapter 17).</p>
   <h3>What's new</h3>
   <p>Everything each version of comms added or fixed, newest first. The version you have is marked.</p>
   <figure><img src="img/settings-changes.png"><figcaption>Settings → What's new.</figcaption></figure>
@@ -815,6 +827,22 @@
     <tr><td><code>--allow-private-game-servers</code></td><td>Let the Servers tab check servers on private network addresses.</td></tr>
   </table>
   <p>Browsers only allow microphones and cameras on secure (HTTPS) pages, so put a host on the internet behind HTTPS. The comms README explains a one-line installer for a Linux server that sets up HTTPS for you.</p>
+  <h3>Host usage: bandwidth, the server and what it costs</h3>
+  <figure><img src="img/host-usage.png"><figcaption>Settings → Host usage, for the people who run the host.</figcaption></figure>
+  <p>The people who run a host can see how it's doing in <b>Settings → Host usage</b>, without going to the hosting company's website. Only accounts named in the host's <code>COMMS_ADMINS</code> setting see this page. It shows:</p>
+  <ul>
+    <li><b>Spending</b>: what the hosting has cost so far this month, the account's balance, and the server's plan and price. This needs a <i>read-only</i> DigitalOcean API key in <code>COMMS_DO_TOKEN</code>. It also estimates what files in Cloudflare R2 cost (the first 10 GB are free) and anything over the plan's bandwidth.</li>
+    <li><b>Bandwidth this month</b>: what the server sent (what a plan's allowance counts) and received, a bar for each day, and earlier months. The host counts its own traffic every minute and keeps the count through restarts.</li>
+    <li><b>Server</b>: disk space, memory, how busy it is and how long it has been running.</li>
+    <li><b>comms</b>: accounts, spaces, messages, files, the database's size, and who's on and in calls right now, including calls going through the relay.</li>
+    <li><b>Files in the bucket</b>, when uploads are kept in one.</li>
+  </ul>
+  <table>
+    <tr><th>Setting</th><th>What it does</th></tr>
+    <tr><td><code>COMMS_ADMINS</code></td><td>The accounts that see Host usage, separated by commas.</td></tr>
+    <tr><td><code>COMMS_DO_TOKEN</code></td><td>A read-only DigitalOcean API key, for spending and the plan.</td></tr>
+    <tr><td><code>COMMS_BANDWIDTH_GB</code></td><td>The plan's monthly bandwidth in GB, when there is no DigitalOcean key to read it from.</td></tr>
+  </table>
   <h3>Removing an account</h3>
   <p>The person running the host can remove an account with <code>comms delete-user &lt;name&gt; --data &lt;data folder&gt;</code>.</p>
 </section>
@@ -849,6 +877,8 @@
   <p>Check you're not muted (🎙 at the bottom left). In <b>Settings → Voice &amp; audio</b>, pick the right microphone and use <b>Test microphone</b>: the meter should move when you speak and go past the noise gate line. Try turning the noise gate off.</p>
   <h4>I hear an echo.</h4>
   <p>Someone in the call is probably using speakers without echo cancellation. Ask them to use headphones or turn on <b>Echo cancellation</b>.</p>
+  <h4>The game overlay doesn't show over my game.</h4>
+  <p>Check it's on in <b>Settings → Voice &amp; audio → Game overlay</b>: it shows only while you're in a call. If the game runs in <i>exclusive full screen</i>, nothing can show on top of it: switch the game to <b>borderless</b> or <b>windowed full screen</b> in its video settings. If you dragged it somewhere you can't find, click <b>Put it back in the corner</b>.</p>
   <h4>A call won't connect.</h4>
   <p>Calls go straight between people. Some very strict networks (some mobile carriers, school or work networks) block that; try another network. The host's owner can add a relay server with the <code>--ice</code> option.</p>
   <h4>Screen sharing is blurry or jumpy.</h4>

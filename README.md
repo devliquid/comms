@@ -127,6 +127,7 @@ node tests/chat.mjs target/debug/comms(.exe) <scratch folder>    # roles and cha
 node tests/invite-popups.mjs target/debug/comms(.exe) <scratch folder>  # friend requests, space invitations: Accept/Join and Decline on the pop-up, its text opens where the invitation waits
 node tests/relay-fallback.mjs target/debug/comms(.exe) <scratch folder>  # a two-person call between networks that block direct connections moves to the relay; one that can connect stays direct
 node tests/host-usage.mjs target/debug/comms(.exe) <scratch folder>  # Settings → Host usage: only COMMS_ADMINS see it; bandwidth, server, comms's numbers, spending
+node tests/overlay.mjs target/debug/comms(.exe) <scratch folder>  # the game overlay: the call's people, who's talking, mute and deafen from its buttons (the app without a window)
 node tests/viewer3d.mjs                                          # the 3D viewer's readers without a browser: STL, OBJ, 3MF from slicers (part files, plates, zip64, sliced print files)
 node tests/dictation.mjs target/release/comms(.exe) <scratch folder> <speech.wav>  # the app headless: voice typing from a spoken file, push to talk, settings
 ```

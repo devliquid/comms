@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>comms overlay</title>
+<style>
+  /* The game overlay (Windows app): who's in the call, who's talking, mute and deafen.
+     Drag it anywhere by its top bar; it stays where it is left. */
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 13px/1.3 "Segoe UI", system-ui, sans-serif; color: #e6edf3; user-select: none; }
+  #box { display: inline-block; min-width: 190px; max-width: 280px; background: rgba(13, 17, 23, var(--alpha, 0.85)); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; overflow: hidden; }
+  #grip { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: rgba(255, 255, 255, 0.06); cursor: move; }
+  #grip .dots { opacity: 0.5; letter-spacing: -2px; font-size: 11px; }
+  #grip .label { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #grip .relay { font-size: 11px; opacity: 0.6; }
+  #people { padding: 4px 6px; }
+  .p { display: flex; align-items: center; gap: 7px; padding: 3px 2px; }
+  .av { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; box-shadow: 0 0 0 2px transparent; transition: box-shadow 0.08s; }
+  .p.talking .av { box-shadow: 0 0 0 2px #2ecc71; }
+  .p.talking .name { color: #fff; font-weight: 600; }
+  .name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #c9d1d9; }
+  .ic { font-size: 12px; opacity: 0.85; }
+  .more { padding: 2px 4px 4px; font-size: 11px; opacity: 0.6; }
+  #bar { display: flex; gap: 4px; padding: 5px 6px 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+  #bar button { flex: 1; border: 0; border-radius: 6px; padding: 4px 0; background: rgba(255, 255, 255, 0.08); color: #e6edf3; font: inherit; cursor: pointer; white-space: nowrap; }
+  #bar button:hover { background: rgba(255, 255, 255, 0.16); }
+  #bar button.on { background: #c0392b; }
+  /* "Only who's talking": everyone else and the buttons show while the mouse is over it */
+  #box.small #bar, #box.small .p:not(.talking) { display: none; }
+  #box.small:hover #bar, #box.small:hover .p { display: flex; }
+</style>
+</head>
+<body>
+<div id="box">
+  <div id="grip" title="Drag to move"><span class="dots">⋮⋮</span><span class="label" id="label">comms</span><span class="relay" id="relay"></span></div>
+  <div id="people"></div>
+  <div id="bar">
+    <button id="b-mute" title="Mute or unmute your microphone">🎤</button>
+    <button id="b-deafen" title="Deafen: hear nobody (and mute)">🎧</button>
+    <button id="b-open" title="Open comms">↗</button>
+  </div>
+</div>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const toApp = (m) => { try { if (window.ipc) window.ipc.postMessage(m); } catch (e) {} };
+const cmd = (c) => fetch('/local/overlay/cmd', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: c }) }).catch(() => {});
+const color = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.codePointAt(0)) >>> 0; return `hsl(${h % 360} 45% 42%)`; };
+const initials = (s) => { const w = String(s || '?').trim().split(/\s+/); return ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase(); };
+const MAX = 12;
+let lastSize = '';
+
+$('#grip').addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); toApp('drag'); } });
+// a click anywhere else on it: the app gives the keyboard back to the game afterwards
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#grip')) toApp('clicked'); });
+$('#b-mute').onclick = () => cmd('mute');
+$('#b-deafen').onclick = () => cmd('deafen');
+$('#b-open').onclick = () => cmd('open');
+
+// The window is made the size of the box, so the see-through rest doesn't catch the game's clicks.
+function fit() {
+  const r = $('#box').getBoundingClientRect();
+  const size = `size:${Math.ceil(r.width) + 1}x${Math.ceil(r.height) + 1}`;
+  if (size !== lastSize) { lastSize = size; toApp(size); }
+}
+
+function render(st) {
+  window.overlayState = st;
+  if (!st) { $('#label').textContent = 'comms'; $('#people').innerHTML = '<div class="more">Not in a call</div>'; fit(); return; }
+  const box = $('#box');
+  box.style.setProperty('--alpha', String(Math.max(0.2, Math.min(1, (st.opacity ?? 85) / 100))));
+  box.classList.toggle('small', !!st.only_talking);
+  $('#label').textContent = st.label || 'Call';
+  $('#relay').textContent = st.relay ? 'relay' : '';
+  $('#relay').title = st.relay ? 'This call goes through the host’s relay' : '';
+  const people = [...(st.people || [])].sort((a, b) => (b.talking - a.talking) || (b.me - a.me));
+  const shown = people.slice(0, MAX);
+  $('#people').innerHTML = shown.map((p) => `<div class="p ${p.talking ? 'talking' : ''}" data-key="${esc(p.key)}"><span class="av" style="background:${color(p.name)}">${esc(initials(p.name))}</span><span class="name">${esc(p.name)}${p.me ? ' (you)' : ''}</span>${p.deafened ? '<span class="ic" title="Deafened">🔕</span>' : p.muted ? '<span class="ic" title="Muted">🔇</span>' : ''}</div>`).join('')
+    + (people.length > MAX ? `<div class="more">and ${people.length - MAX} more</div>` : '');
+  $('#b-mute').classList.toggle('on', !!st.muted);
+  $('#b-mute').textContent = st.muted ? '🔇 Muted' : '🎤';
+  $('#b-deafen').classList.toggle('on', !!st.deafened);
+  $('#b-deafen').textContent = st.deafened ? '🔕 Deaf' : '🎧';
+  fit();
+}
+
+const es = new EventSource('/local/overlay/state');
+es.onmessage = (e) => { try { render(JSON.parse(e.data)); } catch (err) {} };
+new ResizeObserver(fit).observe($('#box'));
+</script>
+</body>
+</html>

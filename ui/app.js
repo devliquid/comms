@@ -1743,7 +1743,7 @@ const Voice = { call: null };
 async function joinCall(acc, room, label) {
   if (Voice.call) { if (Voice.call.room === room && Voice.call.acc === acc) { view.stage = true; renderMain(); return; } Voice.call.leave(); Voice.call = null; }
   if (!acc.conn) { toast('Not connected to ' + acc.host + ' yet', true); return; }
-  const call = new Call(acc, room, label, () => { renderSpeaking(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
+  const call = new Call(acc, room, label, () => { renderSpeaking(); overlaySync(); if (call._t) return; call._t = setTimeout(() => { call._t = null; renderSide(); renderStage(); }, 120); });
   Voice.call = call;
   call.onPeople = (joined) => sfx(joined ? 'join' : 'leave');
   // On Android the "In a call" service starts once the microphone is open: Android only allows it then.
@@ -1753,7 +1753,35 @@ async function joinCall(acc, room, label) {
   view.stage = true;
   render();
 }
-function leaveCall() { if (typeof captionsStop === 'function') captionsStop(); watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); view.stage = false; render(); }
+function leaveCall() { if (typeof captionsStop === 'function') captionsStop(); watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); overlaySync(); view.stage = false; render(); }
+
+// ---------- the game overlay (Windows app) ----------
+// While you're in a call, a small window over your game shows who's in it and who's talking.
+// The page sends it the call's state through the app; its buttons come back the same way.
+const Overlay = { last: '', shown: false, es: null };
+function overlayPrefs() { return { on: false, opacity: 85, only_talking: false, ...store.get('overlay', {}) }; }
+function overlaySync() {
+  if (!Local.app || !Local.info || !Local.info.overlay) return;
+  const p = overlayPrefs(), c = Voice.call;
+  const want = !!(p.on && c);
+  if (want && !Overlay.es) { Overlay.es = new EventSource('/local/overlay/cmd'); Overlay.es.onmessage = (e) => overlayCmd(e.data); }
+  if (!want && Overlay.es) { Overlay.es.close(); Overlay.es = null; }
+  const users = c ? (c.users || c.acc.state.voice[c.room] || []) : [];
+  const st = want ? { label: c.label, muted: !!c.muted, deafened: !!c.deafened, relay: !!c.relayed, opacity: p.opacity, only_talking: !!p.only_talking,
+    people: users.map((u) => { const key = u.user_id + ':' + u.conn; return { key, name: u.display || u.name, me: key === c.myKey, talking: c.speaking.has(key), muted: key === c.myKey ? !!c.muted : !!u.muted, deafened: key === c.myKey ? !!c.deafened : !!u.deafened }; }) } : null;
+  const s = JSON.stringify(st);
+  if (s !== Overlay.last) { Overlay.last = s; fetch('/local/overlay/state', { method: 'POST', body: s }).catch(() => {}); }
+  if (want !== Overlay.shown) { Overlay.shown = want; localPost('/local/overlay/show', { on: want }).catch(() => {}); }
+}
+function overlayCmd(cmd) {
+  const c = Voice.call; if (!c) return;
+  if (cmd === 'open') { fetch('/local/show', { method: 'POST' }).catch(() => {}); return; }
+  if (cmd === 'leave') { leaveCall(); return; }
+  if (cmd === 'mute') { c.setMute(!c.muted); sfx(c.muted ? 'mute' : 'unmute'); }
+  if (cmd === 'deafen') { c.setDeafen(!c.deafened); sfx(c.deafened ? 'mute' : 'unmute'); }
+  renderSide(); const b = $('.callbar'); if (b) b.outerHTML = callBar();
+  overlaySync();
+}
 
 // ---------- push to talk ----------
 // The key works while comms is the active window everywhere; in the Windows app it also works
@@ -2404,6 +2432,22 @@ async function settingsDialog(section = 'account') {
     $('#a-hear').onchange = retest;
     $('#a-out').addEventListener('change', retest);
     $('#a-gain').addEventListener('input', (e) => { if (micTest && micTest.gain) micTest.gain.gain.value = e.target.value / 100; });
+    if (Local.app && Local.info && Local.info.overlay) {
+      const o = overlayPrefs();
+      const div = document.createElement('div');
+      div.innerHTML = `<h4 style="margin:18px 0 4px">Game overlay</h4>
+        <p class="small dim" style="margin:0 0 6px">A small window on top of your game while you're in a call: who's in it, who's talking, and buttons to mute and deafen. Drag it by its top bar to anywhere on the screen; it stays where you leave it. It shows over games in borderless or windowed mode (not exclusive full screen).</p>
+        <label class="check"><input type="checkbox" id="ov-on" ${o.on ? 'checked' : ''}> Show the game overlay during calls</label>
+        <label class="check"><input type="checkbox" id="ov-small" ${o.only_talking ? 'checked' : ''}> Only show who's talking (everything shows when the mouse is over it)</label>
+        <label>How solid it looks: <span id="ov-op-v">${o.opacity}%</span></label><input type="range" id="ov-op" min="20" max="100" step="5" value="${o.opacity}">
+        <div class="row" style="margin-top:8px"><button id="ov-reset">Put it back in the corner</button></div>`;
+      sec.appendChild(div);
+      const save = (p) => { store.set('overlay', { ...overlayPrefs(), ...p }); Overlay.last = ''; overlaySync(); };
+      $('#ov-on').onchange = (e) => save({ on: e.target.checked });
+      $('#ov-small').onchange = (e) => save({ only_talking: e.target.checked });
+      $('#ov-op').oninput = (e) => { $('#ov-op-v').textContent = e.target.value + '%'; save({ opacity: +e.target.value }); };
+      $('#ov-reset').onclick = () => { localPost('/local/overlay/show', { reset: true }).catch(() => {}); toast('The overlay is back in the top right corner'); };
+    }
   } else if (section === 'stream') {
     const p = AudioPrefs.get();
     sec.innerHTML = `<p>Screen sharing is free at every quality. Streams go straight from you to each person watching, so the quality depends on your upload speed.</p>
@@ -2596,8 +2640,10 @@ function renderAuth(root) {
   };
   const probe = async () => {
     const h = hostInput.value.trim(); if (!h) return;
-    try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); $('#au-hostinfo').textContent = `✓ ${i.name} · comms ${i.version} · files up to ${fmtSize(i.max_upload || 524288000)}${i.registration ? '' : ' · not taking new accounts'}`; return i; }
-    catch (e) { $('#au-hostinfo').textContent = '✗ No comms host answers there'; return null; }
+    // the sign-in box may be gone by the time the host answers (signed in already)
+    const info = (t) => { const el = $('#au-hostinfo'); if (el) el.textContent = t; };
+    try { const i = await (await fetch(hostUrl(h) + '/api/info')).json(); info(`✓ ${i.name} · comms ${i.version} · files up to ${fmtSize(i.max_upload || 524288000)}${i.registration ? '' : ' · not taking new accounts'}`); return i; }
+    catch (e) { info('✗ No comms host answers there'); return null; }
   };
   hostInput.onchange = probe; if (hostInput.value) probe();
   const c = $('#au-cancel'); if (c) c.onclick = () => { adding = false; render(); };

@@ -39,7 +39,7 @@ dictation = ["dep:whisper-rs"]
 [target.'cfg(windows)'.dependencies]
 wry = "0.58"
 tao = "0.38"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 # Linux: WebKitGTK's WebRTC support is incomplete, so the window there is an installed
 # browser in app mode (Chromium, Chrome, Edge, Brave or Firefox).
