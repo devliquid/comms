@@ -175,6 +175,8 @@ async function loadOnline(acc) {
 setInterval(() => { const acc = curAcc(); if (acc && view.kind === 'home' && view.friends && view.friendsTab === 'online' && document.visibilityState === 'visible') loadOnline(acc); }, 15000);
 async function reloadSpaceInvites(acc) {
   try { acc.state.space_invites = (await acc.api('GET', '/api/space-invites')).invites; } catch (e) { return; }
+  // a pop-up for an invitation that was answered somewhere else goes away
+  document.querySelectorAll('#toasts .toast[data-key^="space:"]').forEach((t) => { const k = t.dataset.key.slice(6); if (!acc.state.space_invites.some((iv) => String(iv.space_id) === k || iv.name === k)) t.remove(); });
   renderRail(); if (acc === curAcc() && view.kind === 'home' && view.friends) renderMain();
 }
 async function joinInvite(acc, id) {
@@ -220,6 +222,7 @@ async function invitePeopleDialog(acc, sp) {
 }
 async function reloadFriends(acc) {
   try { acc.state.friends = (await acc.api('GET', '/api/friends')).friends; } catch (e) { return; }
+  document.querySelectorAll('#toasts .toast[data-key^="friend:"]').forEach((t) => { const f = acc.state.friends.find((x) => 'friend:' + x.id === t.dataset.key); if (!f || f.state !== 'in') t.remove(); });
   if (acc === curAcc()) { renderSide(); if (view.kind === 'home' && view.friends) renderMain(); }
   renderRail();
 }
@@ -382,12 +385,27 @@ function socialEvent(acc, ev) {
     case 'hello': setTimeout(() => { syncAlerts(); takeAlertOpen(); }, 0); return false; // app.js handles it too
     case 'friends':
       reloadFriends(acc);
-      if (ev.request) { toast(`${ev.request.display} wants to be your friend`); if (typeof notify === 'function') notify(acc, 'Friend request', ev.request.display + ' wants to be your friend'); }
+      if (ev.request) {
+        const r = ev.request, openRequests = () => { showMain(true); view.friendsTab = 'requests'; go({ acc: accounts.indexOf(acc), kind: 'home', friends: true, convId: null }); };
+        // Accept or decline right here; the request also waits on the Friends page as before
+        toast(`${r.display} wants to be your friend`, false, [
+          ['Accept', () => addFriend(acc, r.name)],
+          ['Decline', () => acc.api('DELETE', '/api/friends/' + r.id).then(() => toast('Friend request declined')).catch((err) => toast(err.message, true)), 'plain'],
+        ], { open: openRequests, key: 'friend:' + r.id, ms: 60000 });
+        if (typeof notify === 'function') notify(acc, 'Friend request', r.display + ' wants to be your friend');
+      }
       if (ev.accepted) toast(`${ev.accepted.display} is your friend now`);
       return true;
     case 'space_invites':
       reloadSpaceInvites(acc);
-      if (ev.from) { toast(`${ev.from} invited you to ${ev.space}: it's on your left bar`); if (typeof notify === 'function') notify(acc, 'Space invitation', `${ev.from} invited you to ${ev.space}`); }
+      if (ev.from) {
+        // hosts before 0.1.20 don't send the space's id: find it in the invites list
+        const id = () => ev.space_id || (acc.state.space_invites || []).find((iv) => iv.name === ev.space)?.space_id;
+        const act = (fn) => () => { const sid = id(); if (sid) fn(acc, sid); else toast('That invitation is no longer there', true); };
+        toast(`${ev.from} invited you to ${ev.space}: it's on your left bar`, false, [['Join', act(joinInvite)], ['Decline', act(declineInvite), 'plain']],
+          { open: act((a, sid) => { showMain(true); spaceInviteCard(a, sid); }), key: 'space:' + (ev.space_id || ev.space), ms: 60000 });
+        if (typeof notify === 'function') notify(acc, 'Space invitation', `${ev.from} invited you to ${ev.space}`);
+      }
       return true;
     case 'blocks':
       acc.api('GET', '/api/blocks').then((v) => { acc.state.blocks = v.blocks; if (acc === curAcc()) { renderMain(); } }).catch(() => {});

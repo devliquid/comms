@@ -186,6 +186,8 @@ a { color: var(--accent); }
 #toasts { position: fixed; bottom: 18px; right: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 70; }
 .toast { background: var(--bg3); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: var(--radius); max-width: 360px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
 .toast.bad { border-left-color: var(--danger); }
+.toast.opens > div:first-child { cursor: pointer; }
+.toast.opens > div:first-child:hover { text-decoration: underline; }
 .key { font-family: var(--mono); background: var(--bg0); border-radius: 8px; padding: 8px 10px; letter-spacing: .05em; }
 .warnbox { background: rgba(240,180,76,.12); border: 1px solid rgba(240,180,76,.4); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; }
 

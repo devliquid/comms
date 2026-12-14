@@ -234,7 +234,7 @@ pub async fn add_to_space(State(s): S, h: HeaderMap, Path(space): Path<i64>, Jso
         c.execute("INSERT OR REPLACE INTO space_invites(user_id, space_id, from_id, created) VALUES(?1,?2,?3,?4)", params![r.user_id, space, u.id, db::now()]).map_err(dberr)?;
         crate::alerts::add(&s, &c, r.user_id, &format!("{} invited you to {}", u.display, space_name), "Open comms to join", "space");
     }
-    s.push(&[r.user_id], &json!({"t": "space_invites", "from": u.display, "space": space_name}));
+    s.push(&[r.user_id], &json!({"t": "space_invites", "from": u.display, "space": space_name, "space_id": space}));
     Ok(Json(json!({"invited": true, "display": other})))
 }
 

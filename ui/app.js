@@ -75,18 +75,24 @@ function fmtDay(ms) {
   return d.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 }
 function fmtSize(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB'; return (n / 1073741824).toFixed(2) + ' GB'; }
-function toast(text, bad, actions) {
+// actions: [label, fn, 'plain'?] buttons; opts.open: clicking the text goes there; opts.key tags it
+// (dropToast(key) takes it away, e.g. when an invite was answered somewhere else); opts.ms: how long.
+function toast(text, bad, actions, opts = {}) {
   const t = document.createElement('div');
-  t.className = 'toast' + (bad ? ' bad' : '');
-  t.innerHTML = esc(text);
+  t.className = 'toast' + (bad ? ' bad' : '') + (opts.open ? ' opens' : '');
+  if (opts.key) t.dataset.key = opts.key;
+  const msg = document.createElement('div'); msg.innerHTML = esc(text); t.appendChild(msg);
+  if (opts.open) { msg.title = 'Open'; msg.onclick = () => { t.remove(); opts.open(); }; }
   if (actions) {
     const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '8px';
-    for (const [label, fn] of actions) { const b = document.createElement('button'); b.textContent = label; b.className = 'primary'; b.onclick = () => { t.remove(); fn(); }; row.appendChild(b); }
+    for (const [label, fn, kind] of actions) { const b = document.createElement('button'); b.textContent = label; if (kind !== 'plain') b.className = 'primary'; b.onclick = () => { t.remove(); fn(); }; row.appendChild(b); }
     t.appendChild(row);
   }
   $('#toasts').appendChild(t);
-  setTimeout(() => t.remove(), actions ? 30000 : Math.max(5000, String(text).length * 70));
+  setTimeout(() => t.remove(), opts.ms || (actions ? 30000 : Math.max(5000, String(text).length * 70)));
+  return t;
 }
+function dropToast(key) { document.querySelectorAll('#toasts .toast').forEach((t) => { if (t.dataset.key === key) t.remove(); }); }
 function hostUrl(host) {
   if (/^https?:\/\//i.test(host)) return host.replace(/\/+$/, '');
   const bare = host.replace(/:\d+$/, '');
@@ -334,7 +340,8 @@ function onEvent(acc, ev) {
       const c = acc.conv(ev.conv);
       if (Voice.call) break;
       notify(acc, ev.from.display + ' is calling', 'Open comms to answer');
-      toast(ev.from.display + ' is calling' + (c && c.title ? ' in ' + c.title : ''), false, [['Join call', () => { showMain(true); go({ acc: accounts.indexOf(acc), kind: 'home', convId: ev.conv }); joinCall(acc, 'conv:' + ev.conv, convTitle(acc, c)); }]]);
+      const openConv = () => { showMain(true); go({ acc: accounts.indexOf(acc), kind: 'home', convId: ev.conv }); };
+      toast(ev.from.display + ' is calling' + (c && c.title ? ' in ' + c.title : ''), false, [['Join call', () => { openConv(); joinCall(acc, 'conv:' + ev.conv, convTitle(acc, c)); }], ['Decline', () => {}, 'plain']], { open: openConv });
       break;
     }
   }
