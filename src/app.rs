@@ -46,7 +46,8 @@ struct Local {
     overlay_cmds: tokio::sync::broadcast::Sender<String>,
 }
 
-/// What the page asks of the app's windows (Windows).
+/// What the page asks of the app's windows (Windows; elsewhere there are none).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum UiCmd {
     Show,
     Overlay(bool),
