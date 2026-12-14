@@ -1,5 +1,18 @@
 [
   {
+    "version": "0.1.21",
+    "date": "2026-12-13",
+    "groups": [
+      {
+        "title": "Fixed",
+        "items": [
+          "A call between two homes could stay on \"Connecting\" for good when their routers don't allow a direct connection. comms now carries the call through the host's relay when a direct connection can't be made in about 10 seconds; calls that can connect directly stay direct",
+          "The license now allows forks: you may fork comms's source code, change your fork and build it for yourself (but not hand out programs built from a changed version)"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.20",
     "date": "2026-12-13",
     "groups": [
