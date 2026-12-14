@@ -5,7 +5,7 @@ is both the desktop app and a server ("host") that anyone can run. No paid tiers
 
 **Download:** ready-to-run builds for Windows, Linux and Android are on the [releases page](https://github.com/devliquid/comms-releases/releases/latest) and on [Free Apps](https://devliquid.github.io/games/#apps). The free public host is `comms.kb3dprints.com`.
 
-**License:** comms is free for everyone. It may be shared for free, but never sold or bundled with anything that is sold; the terms are in [LICENSE.txt](LICENSE.txt). The open-source parts it is built with are listed, with their licenses, in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+**License:** comms is free for everyone. It may be shared for free, but never sold or bundled with anything that is sold. You may fork it, change your fork and build it for yourself, but not hand out programs built from a changed version. The terms are in [LICENSE.txt](LICENSE.txt). The open-source parts it is built with are listed, with their licenses, in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## What it does
 

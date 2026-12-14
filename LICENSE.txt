@@ -6,14 +6,17 @@ comms is free, for everyone in the world. It is made to be given away, never sol
 YOU MAY
   - use comms for free, for anything: at home, at school, at work, in a club or a business;
   - give unchanged copies of comms to anyone, as long as you give them away for free;
-  - run your own comms host (server) for your friends, family, club, school or company.
+  - run your own comms host (server) for your friends, family, club, school or company;
+  - fork comms's source code (on GitHub or elsewhere), change it in your fork, and build and run
+    your changed version for yourself. Your fork must keep this notice.
 
 YOU MAY NOT
   - sell comms, or ask for money (or anything else) to download, install, unlock or get it;
   - include or bundle comms with software, devices or services that are sold;
   - put comms behind ads, sign-ups, paywalls, "download managers" or installers that add other things;
   - charge people for a comms host where what they pay for is comms itself;
-  - pass on a changed copy of comms, or one with parts taken out or added;
+  - give anyone a program built from a changed copy of comms, or one with parts taken out or
+    added (a fork's source code may be public, but not handed out as a ready-to-run program);
   - remove or change this notice, the name comms, or the name of its maker.
 
 IF YOU PAID FOR COMMS
