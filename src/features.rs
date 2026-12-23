@@ -61,7 +61,7 @@ pub async fn create_role(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json
         let c = s.db.lock().unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM roles WHERE space_id=?1 AND base IS NULL", [space], |r| r.get(0)).map_err(dberr)?;
         if n >= 50 {
-            return Err(bad("a space can have 50 roles"));
+            return Err(bad("a group can have 50 roles"));
         }
         // A new role goes just under the highest role this person may hand out.
         let top: i64 = c.query_row("SELECT COALESCE(MAX(position),0) FROM roles WHERE space_id=?1 AND base IS NULL", [space], |r| r.get(0)).map_err(dberr)?;
@@ -326,7 +326,7 @@ pub async fn create_poll(State(s): S, h: HeaderMap, Path(channel): Path<i64>, Js
     }
     let (_, kind, _) = need_in(&s, channel, u.id, "send")?;
     if kind != "text" {
-        return Err(bad("polls go in text channels"));
+        return Err(bad("polls go in chat rooms"));
     }
     let msg = crate::server::create_message(&s, &u, channel, PostReq { body: format!("📊 {question}"), thread_root: r.thread_root, ..Default::default() }, "")?;
     let mid = msg["id"].as_i64().unwrap_or(0);
@@ -423,11 +423,11 @@ pub async fn add_emoji(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json(r
         }
         let n: i64 = c.query_row("SELECT COUNT(*) FROM emojis WHERE space_id=?1", [space], |r| r.get(0)).map_err(dberr)?;
         if n >= 200 {
-            return Err(bad("a space can have 200 emojis"));
+            return Err(bad("a group can have 200 emojis"));
         }
         let url = format!("/files/{}/{}", r.file, fname.replace(['/', '\\', '?', '#', '%', ' '], "_"));
         c.execute("INSERT INTO emojis(space_id, name, url, created_by, created) VALUES(?1,?2,?3,?4,?5)", params![space, name, url, u.id, db::now()])
-            .map_err(|_| bad("this space already has an emoji with that name"))?;
+            .map_err(|_| bad("this group already has an emoji with that name"))?;
     }
     space_changed(&s, space);
     Ok(Json(json!({"ok": true})))
@@ -498,14 +498,14 @@ pub async fn create_hook(State(s): S, h: HeaderMap, Path(channel): Path<i64>, Js
     let (space, kind, _) = need_in(&s, channel, u.id, "view")?;
     need(&s, space, u.id, "manage_integrations")?;
     if kind != "text" && kind != "forum" {
-        return Err(bad("webhooks post in text channels"));
+        return Err(bad("webhooks post in chat rooms"));
     }
     let name: String = r.name.unwrap_or_default().trim().chars().filter(|c| !c.is_control()).take(40).collect();
     let name = if name.is_empty() { "Webhook".to_string() } else { name };
     let c = s.db.lock().unwrap();
     let n: i64 = c.query_row("SELECT COUNT(*) FROM webhooks WHERE space_id=?1", [space], |r| r.get(0)).map_err(dberr)?;
     if n >= 50 {
-        return Err(bad("a space can have 50 webhooks"));
+        return Err(bad("a group can have 50 webhooks"));
     }
     let uid = make_account(&c, &format!("hook-{}", db::random_token(6)), &name, "hook", Some(u.id))?;
     c.execute(
@@ -527,7 +527,7 @@ pub async fn edit_hook(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): 
     if let Some(ch) = r.channel_id {
         let (sp2, kind, _) = need_in(&s, ch, u.id, "view")?;
         if sp2 != space || (kind != "text" && kind != "forum") {
-            return Err(bad("pick a text channel in this space"));
+            return Err(bad("pick a chat room in this group"));
         }
         s.db.lock().unwrap().execute("UPDATE webhooks SET channel_id=?1 WHERE id=?2", params![ch, id]).map_err(dberr)?;
     }
@@ -830,7 +830,7 @@ pub async fn add_bot(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json(r):
         let c = s.db.lock().unwrap();
         let bot = db::user_by_name(&c, &name).filter(|b| b.kind == "bot").ok_or_else(|| ApiErr(StatusCode::NOT_FOUND, format!("there is no bot called \"{name}\" on this host")))?;
         if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![space, bot.id], |_| Ok(())).is_ok() {
-            return Err(bad("that bot is banned from this space"));
+            return Err(bad("that bot is banned from this group"));
         }
         c.execute("INSERT OR IGNORE INTO members(space_id, user_id, role, joined) VALUES(?1,?2,'member',?3)", params![space, bot.id, db::now()]).map_err(dberr)?;
     }

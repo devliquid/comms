@@ -345,7 +345,7 @@ pub async fn create_invite(State(s): S, h: HeaderMap, Path(space): Path<i64>, Js
     let c = s.db.lock().unwrap();
     let n: i64 = c.query_row("SELECT COUNT(*) FROM invites WHERE space_id=?1", [space], |r| r.get(0)).map_err(dberr)?;
     if n >= 200 {
-        return Err(bad("this space has 200 invite codes; remove some first"));
+        return Err(bad("this group has 200 invite codes; remove some first"));
     }
     c.execute(
         "INSERT INTO invites(code, space_id, created_by, created, expires, max_uses, note) VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -514,7 +514,7 @@ pub async fn voice_action(State(s): S, h: HeaderMap, Path((space, uid)): Path<(i
         let target = match r.move_to {
             Some(ch) => match db::channel_space(&c, ch) {
                 Some((sp, kind)) if sp == space && (kind == "voice" || kind == "stage") => Some(format!("ch:{ch}")),
-                _ => return Err(bad("that isn't a voice channel of this space")),
+                _ => return Err(bad("that isn't a talk room of this group")),
             },
             None => None,
         };
@@ -573,10 +573,10 @@ pub async fn voice_action(State(s): S, h: HeaderMap, Path((space, uid)): Path<(i
     }
     if let Some(to) = &target_room {
         if rooms.is_empty() {
-            return Err(bad(&format!("{display} isn't in a voice channel")));
+            return Err(bad(&format!("{display} isn't in a talk room")));
         }
         if !s.may_join_room(to, uid) {
-            return Err(bad(&format!("{display} can't join that channel")));
+            return Err(bad(&format!("{display} can't join that room")));
         }
         // their app leaves and joins the new channel by itself
         let label = {
@@ -591,7 +591,7 @@ pub async fn voice_action(State(s): S, h: HeaderMap, Path((space, uid)): Path<(i
         log(&s, space, u.id, "voice_move", Some(uid), &label);
     } else if r.disconnect {
         if rooms.is_empty() {
-            return Err(bad(&format!("{display} isn't in a voice channel")));
+            return Err(bad(&format!("{display} isn't in a talk room")));
         }
         s.push(&[uid], &json!({"t": "voice_kicked", "rooms": rooms, "by": u.display, "why": "disconnect"}));
         s.drop_from_rooms(uid, &rooms);

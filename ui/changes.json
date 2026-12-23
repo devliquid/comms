@@ -1,5 +1,39 @@
 [
   {
+    "version": "0.1.23",
+    "date": "2026-12-23",
+    "groups": [
+      {
+        "title": "Easier for new people",
+        "items": [
+          "A new Home screen shows who's online and where they are, with the talk rooms that have people in them right now: one click on Join and you're in",
+          "Rooms with people talking sit at the top of each group under Live now, and a green light on a group's icon shows someone is talking there",
+          "Plain words everywhere: groups and rooms, chat rooms and talk rooms, Notes and Game servers",
+          "Fewer buttons: the extras are behind one More button, on a group, a room, a message and the message box (＋ Add for files, polls, events and stickers)",
+          "Empty rooms tell you what to do next, and a brand-new group shows three steps to get going",
+          "Invites are now a link: send it, and your friend opens it, picks a name and lands right in your group. Old codes still work",
+          "The welcome screen asks what you want to do (I have an invite, I'm new, I have an account); the server is tucked away unless you need to change it",
+          "While you're in a talk room, a box at the bottom left shows where you are, with Open, Share and Leave"
+        ]
+      },
+      {
+        "title": "New look",
+        "items": [
+          "comms has a new standard look, Panel: dark blue glass with cyan lights, cut corners and glowing numbers",
+          "If you used the standard dark look it switches to Panel once; Settings → Appearance still has all the other looks and your own colours",
+          "Nothing blinks or flashes any more"
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "People using comms in a web browser no longer look online after they go to another page",
+          "The buttons in a Podium call are no longer squashed and cut off in a smaller window"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.22",
     "date": "2026-12-13",
     "groups": [

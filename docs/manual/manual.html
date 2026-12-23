@@ -66,7 +66,7 @@
   <h1>comms user manual</h1>
   <div class="sub">Chat, voice calls, screen sharing and game nights with your people. Everything explained, step by step.</div>
   <div><span class="ver">For comms {{VERSION}}</span></div>
-  <figure><img src="img/channel.png" alt="comms with a space open"></figure>
+  <figure><img src="img/channel.png" alt="comms with a group open"></figure>
 </section>
 
 <section class="toc">
@@ -74,20 +74,20 @@
   <ol>
     <li><a href="#welcome">Welcome to comms</a></li>
     <li><a href="#install">Getting comms</a><ul><li>Windows, Linux, Android · desktop shortcut · updates</li></ul></li>
-    <li><a href="#account">Your account</a><ul><li>Hosts · creating an account · signing in · several hosts · two-step sign-in · your profile</li></ul></li>
-    <li><a href="#tour">A tour of the screen</a></li>
-    <li><a href="#spaces">Spaces and channels</a><ul><li>Create or join · invite · channels inside channels · forums · roles</li></ul></li>
-    <li><a href="#messages">Messages</a><ul><li>Pictures and files · voice messages · stickers · forwarding · link previews · reactions · replies · editing · threads · mentions · pins · code · spoilers · slash commands · polls · saved messages · search · voice typing · reporting</li></ul></li>
-    <li><a href="#private">Private conversations</a><ul><li>End-to-end encryption · safety numbers · friends · blocking</li></ul></li>
+    <li><a href="#account">Your account</a><ul><li>Joining with an invite · making an account · signing in · several servers · two-step sign-in · your profile</li></ul></li>
+    <li><a href="#tour">A tour of the screen</a><ul><li>Home: who's around · inside a group · the More buttons</li></ul></li>
+    <li><a href="#spaces">Groups and rooms</a><ul><li>Join or make · invite links · chat rooms and talk rooms · forums · roles</li></ul></li>
+    <li><a href="#messages">Messages</a><ul><li>Pictures and files · voice messages · stickers · forwarding · link previews · reactions · replies · editing · threads · mentions · pins · code · spoilers · slash commands · polls · saved messages · find · voice typing · reporting</li></ul></li>
+    <li><a href="#private">Private chats</a><ul><li>End-to-end encryption · safety numbers · friends · blocking</li></ul></li>
     <li><a href="#calls">Voice calls, camera and screen sharing</a><ul><li>The sound pad · the Podium · people limits · bigger calls</li></ul></li>
     <li><a href="#watch">Watch together</a></li>
     <li><a href="#events">Event cards</a></li>
     <li><a href="#models">3D models</a></li>
-    <li><a href="#wiki">The wiki</a></li>
-    <li><a href="#servers">Servers</a><ul><li>Game servers · any game · servers that aren't games · the console</li></ul></li>
+    <li><a href="#wiki">Notes</a></li>
+    <li><a href="#servers">Game servers</a><ul><li>Minecraft, Steam games and any other · servers that aren't games · the console</li></ul></li>
     <li><a href="#status">Your status, sounds and alerts</a></li>
     <li><a href="#settings">Settings, page by page</a></li>
-    <li><a href="#moderation">Running a space</a><ul><li>Roles and permissions · channel permissions · moderation · time-outs · slow mode · filters · reports · activity log · invite codes · nicknames · emojis, stickers and sounds · webhooks · bots</li></ul></li>
+    <li><a href="#moderation">Running a group</a><ul><li>Roles and permissions · room permissions · moderation · time-outs · slow mode · filters · reports · activity log · invite links · nicknames · emojis, stickers and sounds · webhooks · bots</li></ul></li>
     <li><a href="#hosting">Hosting your own server</a></li>
     <li><a href="#phone">comms on a phone</a></li>
     <li><a href="#trouble">Questions and problems</a></li>
@@ -98,21 +98,30 @@
 <section id="welcome">
   <h2>1. Welcome to comms</h2>
   <p>comms is a free program for talking with friends, family, a club or a gaming group. You can write messages, share pictures and files, talk in voice calls, turn on your camera, share your screen, plan game nights and watch videos together. It works on <b>Windows</b>, <b>Linux</b> and <b>Android</b> phones.</p>
-  <h3>The words used in this manual</h3>
+  <h3>Start here</h3>
+  <ol class="steps">
+    <li><b>Got an invite link?</b> Open it, choose a name and a password, and you land right in your friend's group.</li>
+    <li><b>Say something</b> in a chat room (#): type in the box at the bottom and press <kbd>Enter</kbd>.</li>
+    <li><b>Talk out loud:</b> click a talk room (🔊). Rooms with people in them are at the top, under <b>Live now</b>.</li>
+    <li><b>Lost?</b> Click <b>⌂ Home</b> at the top left: it shows who's online and where they are.</li>
+  </ol>
+  <h3>The words used in comms</h3>
   <table>
     <tr><th>Word</th><th>What it means</th></tr>
-    <tr><td><b>Host</b> (or server)</td><td>The computer that keeps your account and your group's messages. Someone runs it for the group: a friend, you (comms can host from its Settings), or a rented server. A host has an address, such as <code>game-night.local</code> or <code>chat.example.com</code>.</td></tr>
-    <tr><td><b>Account</b></td><td>Your name and password on a host. Your full address is <code>name@host</code>, for example <code>ann@game-night.local</code>.</td></tr>
-    <tr><td><b>Space</b></td><td>A place for one group, with its own channels, members and wiki. You can be in many spaces.</td></tr>
-    <tr><td><b>Channel</b></td><td>A room inside a space. A <b>text channel</b> (#) is for messages; a <b>voice channel</b> (🔊) is for calls. Channels can sit inside other channels.</td></tr>
-    <tr><td><b>Private conversation</b></td><td>A chat with one person or a small group outside any space. It is end-to-end encrypted: only the people in it can read it.</td></tr>
-    <tr><td><b>Thread</b></td><td>A side conversation hanging off one message, so the main channel stays tidy.</td></tr>
+    <tr><td><b>Group</b></td><td>A home for your people, with its own rooms, members and notes. You can be in many groups.</td></tr>
+    <tr><td><b>Chat room</b> (#)</td><td>A room inside a group for writing messages.</td></tr>
+    <tr><td><b>Talk room</b> (🔊)</td><td>A room inside a group for talking out loud, with cameras and screen sharing if you like.</td></tr>
+    <tr><td><b>Private chat</b></td><td>A chat with one person or a few people, outside any group. It is end-to-end encrypted: only the people in it can read it.</td></tr>
+    <tr><td><b>Thread</b></td><td>A side conversation hanging off one message, so the room stays tidy.</td></tr>
+    <tr><td><b>Notes</b></td><td>Pages a group keeps for rules, guides and answers.</td></tr>
+    <tr><td><b>Account</b></td><td>Your name and password. Your full address is <code>name@server</code>, for example <code>ann@game-night.local</code>.</td></tr>
+    <tr><td><b>Server</b> (or host)</td><td>The computer that keeps your account and your groups' messages. comms fills one in for you, so most people never need to think about it. You can also run your own (chapter 17).</td></tr>
   </table>
   <h3>What makes comms different</h3>
   <ul>
     <li><b>Free, with no paid tiers.</b> Every feature, including 4K screen sharing and big file uploads, is for everyone.</li>
-    <li><b>Private.</b> No ads, no tracking, no data collection. Private conversations and calls are encrypted.</li>
-    <li><b>Yours.</b> Anyone can run a host, and people on different hosts can still talk to each other.</li>
+    <li><b>Private.</b> No ads, no tracking, no data collection. Private chats and calls are encrypted.</li>
+    <li><b>Yours.</b> Anyone can run a server, and people on different servers can still talk to each other.</li>
     <li><b>Light.</b> One small program. On Windows it uses the web view that is already part of Windows.</li>
   </ul>
 </section>
@@ -151,23 +160,32 @@
 <!-- 3 -->
 <section id="account">
   <h2>3. Your account</h2>
-  <p>Your account lives on a <b>host</b>. Anyone can use the free public host, <b>comms.kb3dprints.com</b>: the app fills it in for you. You can also open <b>https://comms.kb3dprints.com</b> in a web browser and use comms there, without installing anything. If your group runs its own host, ask the person who runs it for its address; one person can run one from <b>Settings → Host a server</b> (see chapter 17).</p>
-  <h3>Creating an account</h3>
-  <figure class="half"><img src="img/signup.png"><figcaption>The Create account form.</figcaption></figure>
+  <p>When you start comms for the first time it asks what you want to do. Pick the one that fits:</p>
+  <ul>
+    <li><b>🔗 A friend sent me an invite</b>: paste the link, make your account, and you land right in their group.</li>
+    <li><b>✨ I'm new and starting something</b>: make an account, then a group for your people.</li>
+    <li><b>👤 I already have an account</b>: sign in.</li>
+  </ul>
+  <h3>Joining with an invite link</h3>
+  <p>An invite is a link that looks like <code>https://…/#join=…</code>. Open it in a web browser and this screen appears with the invite already filled in; or paste the link into the comms app yourself. Fill in the rest and click <b>Make my account and join</b>. If you're signed in already, opening the link takes you straight into the group.</p>
+  <h3>Making an account</h3>
+  <div class="two">
+    <figure><img src="img/welcome-invite.png"><figcaption>What a friend sees when they open your link.</figcaption></figure>
+    <figure><img src="img/signup.png"><figcaption>Making an account without an invite.</figcaption></figure>
+  </div>
   <ol class="steps">
-    <li>Start comms and click <b>Create account</b>.</li>
-    <li><b>Host:</b> <code>comms.kb3dprints.com</code> is already filled in; to use another host, type its address instead. Under the box comms shows the host's name, its version and how big files can be (✓). If it shows an error, check the address.</li>
-    <li><b>Name:</b> your sign-in name, 2–32 characters: letters a–z, digits and <code>. - _</code>, with no spaces. People will write it as <code>name@host</code>.</li>
-    <li><b>Display name:</b> what people see. It can be anything, with spaces, capitals and emoji.</li>
+    <li><b>Choose a sign-in name:</b> 2–32 characters: letters a–z, digits and <code>. - _</code>, with no spaces.</li>
+    <li><b>Name others see:</b> it can be anything, with spaces, capitals and emoji.</li>
     <li><b>Password</b>, twice. Choose a long one.</li>
     <li>Tick <b>Remember password on this device</b> only on your own computer or phone.</li>
-    <li>Click <b>Create account</b>.</li>
+    <li>Click <b>Make my account</b> (or <b>Make my account and join</b>).</li>
   </ol>
-  <div class="warn"><b>Important:</b> your password also unlocks your encryption key, which opens your private conversations. If you forget it, nobody can recover your old private messages, not even the person who runs the host. Write it down somewhere safe.</div>
+  <div class="note"><b>The server:</b> you can leave <b>Server</b> as it is. comms uses the free public one, <b>comms.kb3dprints.com</b>, or the one in your invite link. You can also open <b>https://comms.kb3dprints.com</b> in a web browser and use comms there, without installing anything. Only if your friends run their own server: click <b>Server … (change)</b> and type its address. comms then shows the server's name, its version and how big files can be (✓).</div>
+  <div class="warn"><b>Important:</b> your password also unlocks your encryption key, which opens your private chats. If you forget it, nobody can recover your old private messages, not even the person who runs the server. Write it down somewhere safe.</div>
   <h3>Signing in</h3>
-  <p>Click <b>Sign in</b>, type the host, your name and your password. comms remembers the host and your name for next time (and your password if you ticked the box).</p>
-  <h3>Several hosts at once</h3>
-  <p>You can be signed in to more than one host, for example your family's and your gaming group's. Open <b>Settings → Account</b> and click <b>Sign in to another host</b>. The spaces of every host appear together in the left bar, with the host's name above them. The ⇄ button at the bottom left switches between accounts.</p>
+  <p>Choose <b>👤 I already have an account</b>, type your sign-in name and password, and click <b>Sign in</b>. comms remembers your name for next time (and your password if you ticked the box).</p>
+  <h3>Several servers at once</h3>
+  <p>You can be signed in to more than one server, for example your family's and your gaming group's. Click <b>⇄</b> at the bottom left, or open <b>Settings → Account</b> and click <b>Sign in to another server</b>. The groups of every server appear together in the left bar, with the server's name above them.</p>
   <h3>Changing your name or password</h3>
   <p><b>Settings → Account</b> has your display name, a <b>Change password</b> button, <b>Sign out</b>, and your <b>encryption key</b>: a row of numbers people can compare with you to be sure it's really you (see chapter 7).</p>
   <figure><img src="img/settings-account.png"><figcaption>Settings → Account.</figcaption></figure>
@@ -182,7 +200,7 @@
   <figure class="half"><img src="img/twostep.png"><figcaption>Setting up two-step sign-in.</figcaption></figure>
   <p>From then on the sign-in box asks for a code after your password. The same button turns it off again or makes new recovery codes (both need a code).</p>
   <h3>Your profile</h3>
-  <p><b>Settings → Profile</b> has your <b>profile picture</b>: click <b>🖼 Choose a picture…</b> and it shows in your round icon everywhere (next to your messages, in member lists, under voice channels, in calls and on your profile card) instead of your initials. comms cuts it square and makes it round; a moving GIF up to 2 MB keeps moving. <b>Use my initials</b> goes back. The same page has a short <b>About me</b> and a <b>banner</b> colour or picture. Click anyone's name in the chat or the member list to see their profile card: their banner, about me, roles, and buttons to message them, add them as a friend or block them.</p>
+  <p><b>Settings → Profile</b> has your <b>profile picture</b>: click <b>🖼 Choose a picture…</b> and it shows as your icon everywhere (next to your messages, in people lists, under talk rooms, in calls and on your profile card) instead of your initials. comms cuts it square; a moving GIF up to 2 MB keeps moving. <b>Use my initials</b> goes back. The same page has a short <b>About me</b> and a <b>banner</b> colour or picture. Click anyone's name in the chat or the people list to see their profile card: their banner, about me, roles, and buttons to message them, add them as a friend or block them.</p>
   <div class="two">
     <figure><img src="img/settings-profile.png"><figcaption>Settings → Profile.</figcaption></figure>
     <figure><img src="img/profile.png"><figcaption>Cat's profile card.</figcaption></figure>
@@ -192,83 +210,107 @@
 <!-- 4 -->
 <section id="tour">
   <h2>4. A tour of the screen</h2>
+  <h3>Home: who's around</h3>
+  <p>comms opens on <b>⌂ Home</b>. It answers the question you usually have: is anyone on, and where are they?</p>
+  <figure><img src="img/home.png"><figcaption>Home: Cat and Dan are talking in Hangout.</figcaption></figure>
+  <ul>
+    <li><b>The four dials</b>: how many of your people are online, how many talk rooms are in use, how many places have new messages, and whether your microphone is on.</li>
+    <li><b>Live now</b>: every talk room with people in it, from all your groups. Click <b>🔊 Join</b> and you're in.</li>
+    <li><b>Your people</b>: your friends and the people in your groups, with the room they're talking in. Click someone to see their profile.</li>
+    <li>On the left: <b>👥 Friends</b> and your <b>private chats</b> (chapter 7).</li>
+  </ul>
+  <h3>Inside a group</h3>
   <figure class="callouts">
     <img src="img/channel.png">
-    <span class="n" style="left:5.6%;top:1.8%">1</span>
-    <span class="n" style="left:5.6%;top:6.5%">2</span>
-    <span class="n" style="left:5.6%;top:15%">3</span>
-    <span class="n" style="left:17%;top:3.2%">4</span>
-    <span class="n" style="left:25.5%;top:9.2%">5</span>
-    <span class="n" style="left:24%;top:18.7%">6</span>
-    <span class="n" style="left:32.5%;top:3.2%">7</span>
-    <span class="n" style="left:77%;top:8.6%">8</span>
-    <span class="n" style="left:74%;top:30%">9</span>
-    <span class="n" style="left:56%;top:95%">10</span>
-    <span class="n" style="left:97%;top:3.6%">11</span>
-    <span class="n" style="left:9.5%;top:90.5%">12</span>
-    <span class="n" style="left:5.6%;top:88.5%">13</span>
-    <span class="n" style="left:5.6%;top:95.5%">14</span>
+    <span class="n" style="left:1.2%;top:3.7%">1</span>
+    <span class="n" style="left:4.9%;top:7%">2</span>
+    <span class="n" style="left:4.9%;top:20.5%">3</span>
+    <span class="n" style="left:15.6%;top:5.2%">4</span>
+    <span class="n" style="left:15.4%;top:14.4%">5</span>
+    <span class="n" style="left:19.5%;top:18.8%">6</span>
+    <span class="n" style="left:17%;top:51%">7</span>
+    <span class="n" style="left:40%;top:8.4%">8</span>
+    <span class="n" style="left:61.5%;top:8.4%">9</span>
+    <span class="n" style="left:76%;top:38%">10</span>
+    <span class="n" style="left:58%;top:94%">11</span>
+    <span class="n" style="left:93%;top:40%">12</span>
+    <span class="n" style="left:15.5%;top:95.5%">13</span>
+    <span class="n" style="left:4.9%;top:91.5%">14</span>
+    <span class="n" style="left:83.5%;top:3.9%">15</span>
   </figure>
   <ol class="legend">
     <li><b>Version.</b> Click it to see what's new in each version.</li>
-    <li><b>Private conversations</b> (✉). A number shows unread ones.</li>
-    <li><b>Your spaces</b>, one tile each, and <b>＋</b> to create or join one. A dot or number means unread messages or mentions.</li>
-    <li><b>Space name.</b> Click ▾ for the space menu: invite people, new channel, mark all as read, rename, leave.</li>
-    <li><b>Channels, Wiki, Servers</b> tabs.</li>
-    <li><b>Channel list.</b> # text channels, 🔊 voice channels, ▼ to fold groups. Bold means unread.</li>
-    <li><b>The channel you are in</b>, and its topic.</li>
-    <li><b>Channel tools:</b> 📌 pins, 🔍 search, 🔔 mute, 👥 show or hide the member list.</li>
-    <li><b>Messages.</b> Point at one for its tools (chapter 6).</li>
-    <li><b>Message box:</b> 📅 event, 📎 files, the text, 🎤 voice typing, ➤ send.</li>
-    <li><b>Members</b>, online first, with their status and role (owner, admin, moderator).</li>
-    <li><b>You.</b> Click your picture to set your status. 🎤 and 🎧 mute your microphone and sound.</li>
-    <li><b>Switch account</b> (when signed in to several hosts) and add one.</li>
-    <li><b>Settings.</b></li>
+    <li><b>⌂ Home.</b> A number shows unread private chats and friend requests.</li>
+    <li><b>Your groups</b>, one tile each, and <b>＋ Join or make</b>. A green light means someone is talking there; a dot or number means unread messages or mentions.</li>
+    <li><b>＋ Invite</b> people, and <b>▾ More</b> for everything else about the group.</li>
+    <li><b>Rooms, Notes, Game servers</b> tabs.</li>
+    <li><b>Live now.</b> Talk rooms with people in them, and who they are. Click one to join.</li>
+    <li><b>All the rooms.</b> # chat rooms, 🔊 talk rooms, ▼ to fold a heading. Bold means unread.</li>
+    <li><b>The room you are in</b>, and its topic.</li>
+    <li><b>🗂 Files</b> sent in this room, <b>🔍 Find</b>, and <b>▾ More</b>.</li>
+    <li><b>Messages.</b> Point at one to react, reply or see more (chapter 6).</li>
+    <li><b>Message box:</b> ＋ Add, the text, 🎙️ voice message, 🎤 voice typing, Send.</li>
+    <li><b>People</b>, online first, with their status and role (owner, admin, moderator).</li>
+    <li><b>You.</b> Click your picture to set your status. 🎙 and 🎧 turn off your microphone and sound; ⚙ opens Settings.</li>
+    <li><b>⇄</b> signs in to another server; <b>⚙</b> opens Settings.</li>
+    <li><b>Who's online</b> and how many rooms are live, from anywhere. Click to go Home.</li>
   </ol>
+  <h3>The More buttons</h3>
+  <p>To keep the screen calm, the things you need now and then are behind a <b>More</b> button. There are four places to look:</p>
+  <table>
+    <tr><th>Button</th><th>What's in it</th></tr>
+    <tr><td><b>▾ More</b> next to the group's name</td><td>Invites, alerts, notes, game servers and leaving. If you run the group, everything for that is below, under <b>Running the group</b> (chapter 16).</td></tr>
+    <tr><td><b>▾ More</b> at the top of a room</td><td>Pinned messages, saved messages, no alerts from this room, and showing or hiding the people on the right.</td></tr>
+    <tr><td><b>⋯ More</b> on a message</td><td>Thread, save, edit, pin, delete, copy, forward and report.</td></tr>
+    <tr><td><b>＋ Add</b> in the message box</td><td>A file or picture, an event, a poll or a sticker.</td></tr>
+  </table>
+  <figure class="half"><img src="img/room-more.png"><figcaption>▾ More at the top of a room.</figcaption></figure>
   <h3>Moving around</h3>
   <ul>
-    <li>Click a space tile, then a channel. comms remembers where you were in each space.</li>
-    <li>Scroll up to load older messages. When you jump to an old message (from search or a reply), a <b>Jump to newest</b> button brings you back.</li>
-    <li>Right-click a channel or conversation to <b>mute</b> it.</li>
+    <li>Click a group tile, then a room. comms remembers where you were in each group.</li>
+    <li>Scroll up to load older messages. When you jump to an old message (from Find or a reply), a <b>Jump to newest</b> button brings you back.</li>
+    <li>Right-click a room or private chat to <b>mute</b> it.</li>
   </ul>
 </section>
 
 <!-- 5 -->
 <section id="spaces">
-  <h2>5. Spaces and channels</h2>
-  <h3>Creating or joining a space</h3>
-  <figure class="half"><img src="img/new-space.png"><figcaption>Click ＋ in the left bar to create a space or join one with an invite code.</figcaption></figure>
+  <h2>5. Groups and rooms</h2>
+  <h3>Joining or making a group</h3>
+  <figure class="half"><img src="img/new-space.png"><figcaption>＋ Join or make in the left bar.</figcaption></figure>
   <ol class="steps">
-    <li>Click <b>＋</b> in the left bar.</li>
-    <li>To <b>create</b> one: type a name and click <b>Create</b>. You become its <b>owner</b>. It starts with a <code>lobby</code> text channel and a <code>Hangout</code> voice channel.</li>
-    <li>To <b>join</b> one: paste the invite code someone gave you and click <b>Join</b>.</li>
+    <li>Click <b>＋ Join or make</b> in the left bar.</li>
+    <li>To <b>join</b> one: paste the invite link someone sent you and click <b>Join</b>. (An older invite <i>code</i> works too.)</li>
+    <li>To <b>make</b> one: type a name and click <b>Make it</b>. You become its <b>owner</b>. It starts with a chat room, <code>lobby</code>, and a talk room, <code>Hangout</code>.</li>
   </ol>
+  <p>A new group shows you what to do next: invite people, say hello, and click the talk room to talk.</p>
+  <figure><img src="img/new-group.png"><figcaption>A brand-new group.</figcaption></figure>
   <h3>Inviting people</h3>
-  <p><b>Right-click the space</b> on the left bar (or open the space menu, ▾ next to the space name) and choose <b>✉ Invite people…</b>. (The same menu has <b>New channel</b>, <b>Mark all as read</b>, <b>Rename space</b>, <b>Banned people</b>, <b>Delete space</b> and <b>Leave space</b>, depending on your role.) The list shows <b>your friends</b> first, then <b>everyone on your host who is online</b>:</p>
+  <p>Click <b>＋ Invite</b> next to the group's name (or right-click the group on the left bar and choose <b>✉ Invite people…</b>). The list shows <b>your friends</b> first, then <b>everyone on your server who is online</b>:</p>
   <ul>
-    <li><b>Add</b> next to a friend puts them straight in: the space pops up on their left bar and stays there.</li>
-    <li><b>Invite</b> next to anyone else puts the space on their left bar with a dashed outline. They click it and choose <b>Join</b> (it then stays) or <b>No thanks</b>. The invitation is also under 👥 Friends → Requests. If comms is open when it arrives, the pop-up in the corner has <b>Join</b> and <b>Decline</b> too.</li>
+    <li><b>Add</b> next to a friend puts them straight in: the group shows up on their left bar and stays there.</li>
+    <li><b>Invite</b> next to anyone else puts the group on their left bar with a dashed outline. They click it and choose <b>Join</b> (it then stays) or <b>No thanks</b>. The invitation is also under 👥 Friends → Requests. If comms is open when it arrives, the pop-up in the corner has <b>Join</b> and <b>Decline</b> too.</li>
   </ul>
-  <p>For people who aren't on yet or are on another host, <b>🔗 Invite codes…</b> gives a code to send them. <b>Make a new code</b> stops the old one from working, which is handy if a code got shared too widely. You can also make codes that stop after a while or after a number of uses (chapter 16).</p>
+  <p><b>For people who aren't on comms yet</b>, or are on another server, click <b>🔗 Invite links…</b>, then <b>Copy</b>, and send them the link any way you like. They open it, choose a name, and they're in your group. <b>New</b> makes a new main link and stops the old one from working, which is handy if it got shared too widely. You can also make links that stop after a while or after a number of uses (chapter 16).</p>
   <div class="two">
-    <figure><img src="img/space-menu.png"><figcaption>The space menu.</figcaption></figure>
     <figure><img src="img/invite.png"><figcaption>Invite people: friends first, then everyone online.</figcaption></figure>
+    <figure><img src="img/space-menu.png"><figcaption>The group's ▾ More menu, as its owner sees it.</figcaption></figure>
   </div>
-  <h3>Channels</h3>
-  <p>Owners and admins see <b>＋ New channel</b> at the bottom of the list, and ＋ and ⚙ buttons when they point at a channel.</p>
-  <figure class="half"><img src="img/new-channel.png"><figcaption>Making a new channel.</figcaption></figure>
+  <h3>Rooms</h3>
+  <p>Owners and admins see <b>＋ New room</b> at the bottom of the list, and ＋ and ⚙ buttons when they point at a room.</p>
+  <figure class="half"><img src="img/new-channel.png"><figcaption>Making a new room.</figcaption></figure>
   <ul>
-    <li><b>Text channel</b> (#): for messages, files, events and threads.</li>
-    <li><b>Voice channel</b> (🔊): click it to join the call. Everyone in it is listed under it. A voice channel can have a <b>people limit</b>; the list then shows how full it is, such as <b>1/4</b>.</li>
+    <li><b>Chat room</b> (#): for messages, files, events and threads.</li>
+    <li><b>Talk room</b> (🔊): click it and you're talking. While people are in it, it shows at the top under <b>Live now</b> with their names. A talk room can have a <b>people limit</b>; the list then shows how full it is, such as <b>1/4</b>.</li>
     <li><b>Podium</b> (🎤): a call where a few people speak and everyone else listens, for talks, game nights with a host, or Q&amp;A (chapter 8).</li>
-    <li><b>Category</b>: a heading that groups channels, such as TALK or GAMES. Click it to fold it.</li>
-    <li><b>Channels inside channels</b>: point at a channel and click <b>＋</b> to add one inside it, up to 6 levels deep. A ▼ folds them away.</li>
+    <li><b>Heading</b>: holds rooms under it, such as TALK or GAMES. Click it to fold it.</li>
+    <li><b>Rooms inside rooms</b>: point at a room and click <b>＋</b> to add one inside it, up to 6 levels deep. A ▼ folds them away.</li>
     <li><b>Forum</b> (🗂): every topic is a post of its own (see below).</li>
-    <li><b>⚙ Edit</b>: rename a channel, give it a topic (shown at the top), move it, or delete it. <b>🛡 Permissions</b> in the same box sets who may see and use it (chapter 16).</li>
-    <li><b>Private</b>: tick it when you make a channel and only admins, and the roles you let in later, can see it.</li>
+    <li><b>⚙ Edit</b>: rename a room, give it a topic (shown at the top), move it, or delete it. <b>🛡 Permissions</b> in the same box sets who may see and use it (chapter 16).</li>
+    <li><b>Private</b>: tick it when you make a room and only admins, and the roles you let in later, can see it.</li>
   </ul>
   <h3>Forums</h3>
-  <p>A forum channel suits questions, help and show-and-tell. Instead of one long conversation, each topic is a <b>post</b> with a title, tags and its own replies, so answers stay together and old questions are easy to find again.</p>
+  <p>A forum suits questions, help and show-and-tell. Instead of one long conversation, each topic is a <b>post</b> with a title, tags and its own replies, so answers stay together and old questions are easy to find again.</p>
   <figure class="half"><img src="img/new-forum.png"><figcaption>Making a forum with the tags people can pick.</figcaption></figure>
   <ul>
     <li><b>＋ New post</b>: type a title and a message and click the tags that fit, then <b>Post</b>.</li>
@@ -282,12 +324,12 @@
   <h3>Roles</h3>
   <table>
     <tr><th>Role</th><th>What they can do</th></tr>
-    <tr><td><b>Owner</b></td><td>Everything, including naming admins and deleting the space. There is one owner: the person who made the space.</td></tr>
-    <tr><td><b>Admin</b></td><td>Make, change and delete channels, wiki pages and game servers; name moderators; run game server commands; everything a moderator can do.</td></tr>
+    <tr><td><b>Owner</b></td><td>Everything, including naming admins and deleting the group. There is one owner: the person who made the group.</td></tr>
+    <tr><td><b>Admin</b></td><td>Make, change and delete rooms, Notes pages and game servers; name moderators; run game server commands; everything a moderator can do.</td></tr>
     <tr><td><b>Moderator</b></td><td>Remove anyone's messages, pin messages, and kick or ban members.</td></tr>
-    <tr><td><b>Member</b></td><td>Read and write in channels, join calls, answer events, react.</td></tr>
+    <tr><td><b>Member</b></td><td>Read and write in rooms, join calls, answer events, react.</td></tr>
   </table>
-  <p>On top of these, a space can have <b>roles of its own</b>, like Builders or Streamers, with exactly the permissions you choose, and channels can have their own rules. Chapter 16 explains how.</p>
+  <p>On top of these, a group can have <b>roles of its own</b>, like Builders or Streamers, with exactly the permissions you choose, and rooms can have their own rules. Chapter 16 explains how.</p>
 </section>
 
 <!-- 6 -->
@@ -295,124 +337,130 @@
   <h2>6. Messages</h2>
   <p>Type in the message box and press <kbd>Enter</kbd> to send. <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Messages can use simple formatting: <code>**bold**</code>, <code>*italic*</code>, <code>~~crossed out~~</code>, <code>`code`</code>, <code>```</code> blocks of code and <code>||spoilers||</code>. Links are clickable, and <code>[text](https://…)</code> makes a link with your own words.</p>
   <h3>Pictures, videos and files</h3>
-  <p>Drag files anywhere onto the window and let go: they are sent at once (to the thread if you drop them on its side panel). Or click <b>📎</b>, or paste a picture: those wait above the message box so you can write something with them, and go when you press Enter. Pictures show in the chat. Videos, sound files and 3D models show as one line with their name and size: click <b>▶</b> to open them in the big player (below). Text files (such as .txt, .xml, .json, logs and code) get a <b>View</b> button that shows them in comms, coloured like code, as well as <b>Download</b>. Other files show with their name and size and a download button. Videos in formats the app can't play, such as AVI, say so and can still be downloaded. The host decides how big files can be (often 100 or 500 MB); the sign-in box shows the limit.</p>
+  <p>Drag files anywhere onto the window and let go: they are sent at once (to the thread if you drop them on its side panel). Or click <b>＋ Add → A file or picture</b>, or paste a picture: those wait above the message box so you can write something with them, and go when you press Enter. Pictures show in the chat. Videos, sound files and 3D models show as one line with their name and size: click <b>▶</b> to open them in the big player (below). Text files (such as .txt, .xml, .json, logs and code) get a <b>View</b> button that shows them in comms, coloured like code, as well as <b>Download</b>. Other files show with their name and size and a download button. Videos in formats the app can't play, such as AVI, say so and can still be downloaded. The host decides how big files can be (often 100 or 500 MB); the ＋ Add menu shows the limit.</p>
   <h3>The big player</h3>
-  <p><b>▶</b> next to a video or sound file opens it large, over the chat, and starts playing; only you see it. Skip, change the volume or go full screen with the player's own controls, and <b>✕</b> (or Esc) closes it and stops the sound. When you're in a call, the player also has <b>🎬 Watch together</b>: everyone in the call then sees it at the same moment (chapter 9). A file from a private conversation can only be watched together in that conversation's own call.</p>
+  <p><b>▶</b> next to a video or sound file opens it large, over the chat, and starts playing; only you see it. Skip, change the volume or go full screen with the player's own controls, and <b>✕</b> (or Esc) closes it and stops the sound. When you're in a call, the player also has <b>🎬 Watch together</b>: everyone in the call then sees it at the same moment (chapter 9). A file from a private chat can only be watched together in that conversation's own call.</p>
   <figure><img src="img/player.png"><figcaption>A video in the big player.</figcaption></figure>
   <p><b>◀ ▶</b> at the top (or the arrow keys) go to the next or previous picture, video, sound or model in the same chat, and the top says which one it is (<b>3 / 12</b>), who sent it and when. Pictures open in the big player too: <b>scroll the mouse wheel</b> or pinch to zoom in, drag to look around, and double-click to zoom in or back out. On a phone, swipe left or right to go to the next one.</p>
   <h3>The mini player</h3>
-  <p><b>⧉</b> in the big player makes a video or sound small, in a corner of the window, and it keeps playing while you read, write and go to other channels. Drag it by its top bar to move it; <b>⤢</b> makes it big again and <b>✕</b> stops it. On Android, a video in the mini player keeps playing in a small window over your other apps when you leave comms (picture in picture).</p>
+  <p><b>⧉</b> in the big player makes a video or sound small, in a corner of the window, and it keeps playing while you read, write and go to other rooms. Drag it by its top bar to move it; <b>⤢</b> makes it big again and <b>✕</b> stops it. On Android, a video in the mini player keeps playing in a small window over your other apps when you leave comms (picture in picture).</p>
   <figure><img src="img/mini-player.png"><figcaption>The trailer keeps playing in the mini player while Ann chats.</figcaption></figure>
-  <h3>The Shelf</h3>
-  <p><b>🗂</b> at the top of a channel or private conversation shows everything ever sent in it as tiles, newest first: pictures, videos, sounds, 3D models and other files. The chips at the top show just one kind, and the search box finds a file by its name. Click a tile to open it in the big player (◀ ▶ then go through the Shelf), <b>↗</b> to jump to the message it came in, and <b>Load more</b> for older ones. Click 🗂 again to go back to the chat. In encrypted private conversations the Shelf works too; the pictures are unlocked on your own device.</p>
-  <figure><img src="img/shelf.png"><figcaption>The Shelf of the 3d-prints channel.</figcaption></figure>
+  <h3>Files: everything sent in a room</h3>
+  <p><b>🗂 Files</b> at the top of a room or private chat shows everything ever sent in it as tiles, newest first: pictures, videos, sounds, 3D models and other files. The chips at the top show just one kind, and the search box finds a file by its name. Click a tile to open it in the big player (◀ ▶ then go through all of them), <b>↗</b> to jump to the message it came in, and <b>Load more</b> for older ones. Click <b>🗂 Files</b> again to go back to the chat. It works in encrypted private chats too; the pictures are unlocked on your own device.</p>
+  <figure><img src="img/shelf.png"><figcaption>The files of the lobby.</figcaption></figure>
   <h3>Voice messages</h3>
-  <p>Hold <b>🎙️</b> at the right of the message box and talk; let go to send. A short tap starts a recording that keeps going until you press <b>Send</b> (or 🗑 to throw it away). A voice message plays in a round card with its length and a wave of how loud it was; click the wave to jump, and <b>1×</b> plays it faster. In private conversations voice messages are end-to-end encrypted like everything else.</p>
+  <p>Hold <b>🎙️</b> at the right of the message box and talk; let go to send. A short tap starts a recording that keeps going until you press <b>Send</b> (or 🗑 to throw it away). A voice message plays in a round card with its length and a wave of how loud it was; click the wave to jump, and <b>1×</b> plays it faster. In private chats voice messages are end-to-end encrypted like everything else.</p>
   <div class="two">
     <figure><img src="img/voice-recording.png"><figcaption>Recording: let go to send.</figcaption></figure>
     <figure><img src="img/voice-message.png"><figcaption>A voice message in the chat.</figcaption></figure>
   </div>
   <h3>Stickers</h3>
-  <p>A space can have its own stickers: big pictures sent as a message of their own. Click <b>🖼️</b> next to the message box and pick one. Moderators add them (chapter 16).</p>
+  <p>A group can have its own stickers: big pictures sent as a message of their own. Click <b>＋ Add</b> next to the message box, choose <b>Send a sticker</b> and pick one. Moderators add them (chapter 16).</p>
   <figure class="half"><img src="img/sticker-pick.png"><figcaption>Picking a sticker.</figcaption></figure>
   <h3>Forwarding</h3>
-  <p>Click <b>↪</b> in a message's tools to send it on to another channel or private conversation. Type to find the place and click it. The copy says <b>Forwarded from</b> who wrote it and where. Forwarding a private message into a channel lets everyone there (and the host) read it, so comms reminds you.</p>
+  <p>Point at a message and choose <b>⋯ More → Forward to another room or chat</b>. Type to find the place and click it. The copy says <b>Forwarded from</b> who wrote it and where. Forwarding a private message into a room lets everyone there (and the host) read it, so comms reminds you.</p>
   <figure class="half"><img src="img/forward.png"><figcaption>Forwarding Cat's message.</figcaption></figure>
   <h3>Link previews</h3>
-  <p>Links in messages show a small card with the page's title, a short description and its picture. The host fetches the page, so the website sees the host rather than you. <b>Settings → Chat</b> turns previews off, and has a separate choice for private conversations (off at first, as a preview asks the host to fetch the link).</p>
+  <p>Links in messages show a small card with the page's title, a short description and its picture. The host fetches the page, so the website sees the host rather than you. <b>Settings → Chat</b> turns previews off, and has a separate choice for private chats (off at first, as a preview asks the host to fetch the link).</p>
   <h3>The message tools</h3>
-  <p>Point at a message to see its tools:</p>
-  <figure><img src="img/message-tools.png"><figcaption>From left: react, reply, start a thread, pin, delete, and more. Your own messages also have ✎ edit.</figcaption></figure>
+  <p>Point at a message (on a phone: tap it) to see <b>🙂 React</b>, <b>↩ Reply</b> and <b>⋯ More</b>. More has the rest: reply in a thread, save for later, edit your own, pin, delete, copy the text, forward and report.</p>
+  <div class="two">
+    <figure><img src="img/message-tools.png"><figcaption>React, Reply and More on Bob's message.</figcaption></figure>
+    <figure><img src="img/message-more.png"><figcaption>What's behind ⋯ More.</figcaption></figure>
+  </div>
   <h4>Reactions</h4>
-  <p>Click 😀 to pick an emoji. It appears under the message with a count; click a reaction to add yours, click it again to take it back. Point at a reaction to see who gave it.</p>
+  <p>Click <b>🙂 React</b> to pick an emoji. It appears under the message with a count; click a reaction to add yours, click it again to take it back. Point at a reaction to see who gave it.</p>
   <figure class="half"><img src="img/emoji.png"><figcaption>The emoji picker.</figcaption></figure>
   <h4>Replies</h4>
-  <p>Click ↩ <b>Reply</b>. A bar above the message box shows what you are answering; your message shows a small quote of it, and anyone can click the quote to jump to the original. Press <kbd>Esc</kbd> to cancel.</p>
+  <p>Click <b>↩ Reply</b>. A bar above the message box shows what you are answering; your message shows a small quote of it, and anyone can click the quote to jump to the original. Press <kbd>Esc</kbd> to cancel.</p>
   <figure><img src="img/reply.png"><figcaption>Replying to Bob's message.</figcaption></figure>
   <h4>Editing and deleting</h4>
-  <p>Click ✎ on your own message (or press <kbd>↑</kbd> in an empty message box to edit your last one). Change the text and press <kbd>Enter</kbd>; edited messages say <i>(edited)</i>. 🗑 deletes a message after asking. Moderators can delete anyone's messages in their space.</p>
+  <p>Choose <b>⋯ More → Edit</b> on your own message (or press <kbd>↑</kbd> in an empty message box to edit your last one). Change the text and press <kbd>Enter</kbd>; edited messages say <i>(edited)</i>. <b>⋯ More → Delete</b> removes a message after asking. Moderators can delete anyone's messages in their group.</p>
   <h4>Threads</h4>
-  <p>Click 💬 to start a thread on a message, or click <b>"2 replies"</b> under one. The thread opens on the right, so a side conversation doesn't fill up the channel.</p>
+  <p>Choose <b>⋯ More → Reply in a thread</b> on a message, or click <b>"2 replies"</b> under one. The thread opens on the right, so a side conversation doesn't fill up the room.</p>
   <figure><img src="img/thread.png"><figcaption>A thread about the boat, on the right.</figcaption></figure>
   <p>To glance at a thread without leaving your place, click <b>▸ Show here</b> next to its reply count: it unfolds right under the message. <b>▾ Hide</b> folds it away again.</p>
   <figure><img src="img/thread-inline.png"><figcaption>A thread unfolded under its message.</figcaption></figure>
   <h3>Mentions</h3>
-  <p>Type <b>@</b> and the first letters of a name: comms suggests people. Pick one with the arrow keys and <kbd>Enter</kbd> (or click). The person gets a notification and a number on the space, even if they muted the channel. Messages that mention you have a yellow edge. <code>@everyone</code> reaches everyone in the space.</p>
+  <p>Type <b>@</b> and the first letters of a name: comms suggests people. Pick one with the arrow keys and <kbd>Enter</kbd> (or click). The person gets a notification and a number on the group, even if they muted the room. Messages that mention you have a yellow edge. <code>@everyone</code> reaches everyone in the group.</p>
   <figure><img src="img/mention.png"><figcaption>Typing @c suggests Cat.</figcaption></figure>
   <h3>Unread messages</h3>
-  <p>Channels with unread messages are bold; a red number counts mentions of you. comms remembers what you have read on the host, so your phone and computer agree.</p>
+  <p>Rooms with unread messages are bold; a red number counts mentions of you. comms remembers what you have read on the host, so your phone and computer agree.</p>
   <h3>Reporting a message</h3>
-  <p>If a message breaks the rules, click <b>🚩</b> in its tools, say why, and send. The space's moderators see it in their list of reports; the person who wrote it isn't told who reported it.</p>
+  <p>If a message breaks the rules, choose <b>⋯ More → Report to the moderators</b>, say why, and send. The group's moderators see it in their list of reports; the person who wrote it isn't told who reported it.</p>
   <h3>Pins</h3>
-  <p>Moderators and up can pin important messages (📌 in the message tools). Click <b>📌</b> at the top of a channel to see all its pins, and click one to jump to it.</p>
+  <p>Moderators and up can pin important messages (<b>⋯ More → Pin to the top</b>). Click <b>▾ More → Pinned messages</b> at the top of a room to see them all, and click one to jump to it.</p>
   <figure><img src="img/pins.png"><figcaption>The pinned messages of #lobby.</figcaption></figure>
   <h3>Code</h3>
   <p>Put code between two lines of three backticks (<code>```</code>). comms works out the language by itself (you can also name it: <code>```python</code>), and shows the code in colour with line numbers and a <b>⧉ Copy</b> button. When you paste code into the message box, comms puts it in a code block for you, with an <b>Undo</b> in case you didn't want that.</p>
   <p>Web code (HTML, CSS, JavaScript and SVG) has a <b>▶ Run</b> button that shows what it does, right in the chat. It runs in a sealed-off box: it can't reach the internet, your account or anything else in comms.</p>
   <figure><img src="img/run-code.png"><figcaption>A small web page, run in the chat.</figcaption></figure>
-  <h3>Spoilers, slash commands, polls and the space's own emojis</h3>
-  <figure><img src="img/chat-extras.png"><figcaption>Code, a hidden spoiler, a poll, a dice roll and a space emoji.</figcaption></figure>
+  <h3>Spoilers, slash commands, polls and the group's own emojis</h3>
+  <figure><img src="img/chat-extras.png"><figcaption>Code, a hidden spoiler, a poll, a dice roll and a group emoji.</figcaption></figure>
   <ul>
     <li><b>Spoilers</b>: <code>||the ending||</code> stays covered until someone clicks it.</li>
     <li><b>Slash commands</b>: type <b>/</b> at the start of a message to see them.
       <table>
         <tr><td><code>/roll 2d6+1</code></td><td>Rolls dice. The host rolls them, so nobody can fake a result. Write <code>1d20</code>, <code>3d6</code>, <code>d100</code> and so on.</td></tr>
-        <tr><td><code>/poll</code></td><td>Makes a poll (also 📊 in the message box).</td></tr>
+        <tr><td><code>/poll</code></td><td>Makes a poll (also in ＋ Add).</td></tr>
         <tr><td><code>/shrug</code>, <code>/tableflip</code>, <code>/unflip</code></td><td>Add the little faces to your message.</td></tr>
         <tr><td><code>/me waves</code></td><td>Says what you're doing, in italics.</td></tr>
         <tr><td><code>/spoiler</code>, <code>/code</code></td><td>Hide the text, or put it in a code block.</td></tr>
       </table></li>
-    <li><b>Polls</b>: click 📊, type a question and 2 to 10 answers, and choose whether people may pick more than one and when it closes. The results show once you've voted. The person who made it (or a moderator) can close it early.</li>
-    <li><b>The space's own emojis</b>: type <code>:name:</code> or pick them at the top of the emoji picker. Chapter 16 shows how to add them.</li>
+    <li><b>Polls</b>: click <b>＋ Add → A poll</b>, type a question and 2 to 10 answers, and choose whether people may pick more than one and when it closes. The results show once you've voted. The person who made it (or a moderator) can close it early.</li>
+    <li><b>The group's own emojis</b>: type <code>:name:</code> or pick them at the top of the emoji picker. Chapter 16 shows how to add them.</li>
   </ul>
   <figure class="half"><img src="img/slash.png"><figcaption>Typing / shows the commands.</figcaption></figure>
   <h3>Saved messages</h3>
-  <p>Click <b>🔖</b> in a message's tools to save it for later, and <b>🔖</b> at the top of the screen to see everything you saved, from every space. Click one to jump to it, or ✕ to take it off the list. Only you see your saved messages; ones from private conversations are kept on your device only.</p>
+  <p>Choose <b>⋯ More → Save for later</b> on a message, and <b>▾ More → Saved messages</b> at the top of a room to see everything you saved, from every group. Click one to jump to it, or ✕ to take it off the list. Only you see your saved messages; ones from private chats are kept on your device only.</p>
   <figure><img src="img/saved.png"><figcaption>Saved messages.</figcaption></figure>
-  <h3>Search</h3>
-  <p>Click <b>🔍</b> at the top, type words and press <kbd>Enter</kbd>. comms searches the whole space (or the private conversation you are in). Click a result to jump to it, however old it is.</p>
+  <h3>Find</h3>
+  <p>Click <b>🔍 Find</b> at the top, type words and press <kbd>Enter</kbd>. comms searches the whole group (or the private chat you are in). Click a result to jump to it, however old it is.</p>
   <figure><img src="img/search.png"><figcaption>Searching for "boat".</figcaption></figure>
-  <p>The filters under the search box narrow it down: <b>From</b> someone, <b>In</b> a channel, <b>Has</b> a file, picture, video, link, code, 3D model or poll, <b>After</b> and <b>Before</b> a date, and <b>Pinned only</b>. You can also type them with your words: <code>from:bob</code>, <code>in:lobby</code>, <code>has:image</code>, <code>after:2026-12-01</code>, <code>is:pinned</code>.</p>
+  <p>The filters under the search box narrow it down: <b>From</b> someone, <b>In</b> a room, <b>Has</b> a file, picture, video, link, code, 3D model or poll, <b>After</b> and <b>Before</b> a date, and <b>Pinned only</b>. You can also type them with your words: <code>from:bob</code>, <code>in:lobby</code>, <code>has:image</code>, <code>after:2026-12-01</code>, <code>is:pinned</code>.</p>
   <figure><img src="img/search-filters.png"><figcaption>Bob's messages with code in them.</figcaption></figure>
   <h3>Voice typing</h3>
   <p>Click <b>🎤</b> in the message box, speak, and click it again: your words appear in the box, ready to check and send. On Windows and Linux the speech is turned into text <b>on your own computer</b> (the first time, comms downloads a 140 MB speech model once), so your voice never leaves it. On Android the phone's speech service does it.</p>
   <h3>Muting</h3>
-  <p>Click 🔔 at the top of a channel, or right-click a channel, space tile or conversation and choose <b>Mute</b>. Muted places make no sound and show no unread marks, but mentions of you still get through.</p>
+  <p>Choose <b>▾ More → No alerts from this room</b> at the top of a room, or right-click a room, group tile or private chat and choose <b>Mute</b>. Muted places make no sound and show no unread marks, but mentions of you still get through.</p>
+  <h3>The ＋ Add button</h3>
+  <p><b>＋ Add</b> at the left of the message box holds everything that isn't text: a file or picture, an event, a poll, and a sticker if the group has any.</p>
+  <figure class="half"><img src="img/add-menu.png"><figcaption>＋ Add.</figcaption></figure>
 </section>
 
 <!-- 7 -->
 <section id="private">
-  <h2>7. Private conversations</h2>
-  <p>Click <b>✉</b> at the top of the left bar to see your private conversations. They work like channels (messages, files, reactions, replies, pins, search and calls), but they are <b>end-to-end encrypted</b>: they are locked on your device and only the people in the conversation can unlock them. The host only stores sealed messages it cannot read.</p>
+  <h2>7. Private chats</h2>
+  <p>Click <b>⌂ Home</b> at the top left: your private chats are listed there. They work like chat rooms (messages, files, reactions, replies, pins, search and calls), but they are <b>end-to-end encrypted</b>: they are locked on your device and only the people in the conversation can unlock them. The host only stores sealed messages it cannot read.</p>
   <h3>Starting one</h3>
   <ol class="steps">
-    <li>Click <b>✉</b>, then <b>＋</b> next to Conversations. (Or click someone in a member list and choose <b>Message privately</b>.)</li>
-    <li>Type one or more names. People on other hosts are written <code>name@host</code>.</li>
+    <li>Click <b>⌂ Home</b>, then <b>＋</b> at the top of the list. (Or click someone in the people list and choose <b>Message privately</b>.)</li>
+    <li>Type one or more names. People on other hosts are written <code>name@server</code>.</li>
     <li>For a group, you can give it a name. Click <b>Start</b>.</li>
   </ol>
   <div class="two">
-    <figure><img src="img/new-conv.png"><figcaption>Starting a conversation with Bob.</figcaption></figure>
-    <figure><img src="img/private.png"><figcaption>"End-to-end encrypted" at the top.</figcaption></figure>
+    <figure><img src="img/new-conv.png"><figcaption>Starting a private chat with Bob.</figcaption></figure>
+    <figure><img src="img/private.png"><figcaption>The 🔒 Private mark at the top.</figcaption></figure>
   </div>
   <h3>Safety numbers</h3>
-  <p>To be completely sure nobody is listening in between you, open the ⋯ menu of the conversation and choose <b>Safety numbers</b>. Compare the numbers with the other person, face to face or on a call. If they match, your conversation is safe.</p>
+  <p>To be completely sure nobody is listening in between you, click <b>▾ More</b> at the top of the chat, then <b>⚙ Safety numbers, alerts and hiding this chat</b>, and choose <b>Safety numbers</b>. Compare the numbers with the other person, face to face or on a call. If they match, your conversation is safe.</p>
   <figure class="half"><img src="img/safety.png"><figcaption>Safety numbers.</figcaption></figure>
   <h3>Friends</h3>
-  <p>Click <b>👥 Friends</b> at the top of your conversations. <b>Add a friend</b> sends a request by name (<code>name@host</code> for other hosts); they accept it on their Requests tab, or with <b>Accept</b> on the pop-up that tells them about it. Friends see when you're online even without a shared space, and you can message them in one click. The tabs show who's online, all your friends, requests (and invitations to spaces), and the people you blocked.</p>
+  <p>Click <b>⌂ Home</b>, then <b>👥 Friends</b>. <b>Add a friend</b> sends a request by name (<code>name@server</code> for other hosts); they accept it on their Requests tab, or with <b>Accept</b> on the pop-up that tells them about it. Friends see when you're online even without a shared group, and you can message them in one click. The tabs show who's online, all your friends, requests (and invitations to groups), and the people you blocked.</p>
   <p><b>Online</b> lists your friends who are on, then <b>everyone else on your host who is on right now</b>, with <b>Add friend</b> next to each, so you can find people without knowing their names. Click someone to see their profile card first. If you'd rather not be listed, turn off <b>Show me in Online</b> in <b>Settings → Privacy</b> (or set your status to Invisible).</p>
   <figure><img src="img/friends.png"><figcaption>The Friends page, with a request from Dan.</figcaption></figure>
   <h3>Blocking</h3>
-  <p>Choose <b>Block</b> on someone's profile card or in their menu. A blocked person can't message you privately, call you or send you friend requests, and their messages in spaces are folded away (click <b>Show</b> to read one anyway). Unblock them on the Friends page's <b>Blocked</b> tab.</p>
-  <div class="note"><b>Good to know:</b> messages in a space's channels are <i>not</i> end-to-end encrypted: the host can read them, like a forum, so new members can see the history. Use a private conversation for anything personal.</div>
+  <p>Choose <b>Block</b> on someone's profile card or in their menu. A blocked person can't message you privately, call you or send you friend requests, and their messages in groups are folded away (click <b>Show</b> to read one anyway). Unblock them on the Friends page's <b>Blocked</b> tab.</p>
+  <div class="note"><b>Good to know:</b> messages in a group's rooms are <i>not</i> end-to-end encrypted: the host can read them, like a forum, so new members can see the history. Use a private chat for anything personal.</div>
 </section>
 
 <!-- 8 -->
 <section id="calls">
   <h2>8. Voice calls, camera and screen sharing</h2>
   <h3>Joining a call</h3>
-  <p>Click a <b>🔊 voice channel</b>. You are in the call straight away; everyone in it is listed under the channel, and their picture lights up while they talk. In a private conversation, click 📞 at the top.</p>
+  <p>Click a <b>🔊 talk room</b>, or <b>Join</b> on Home. You're in straight away; everyone in the room is listed under it, and their picture lights up while they talk. In a private chat, click <b>📞 Call</b> at the top.</p>
   <p>On a phone, the first call asks to use the microphone. If you say no, you still join and can listen; comms asks again next time. While a call is open, Android shows an <b>In a call</b> notification that keeps it going with the screen off.</p>
-  <p>You can click any text channel while you are in a call: you stay in the call and everyone keeps hearing you. The light around your picture under the voice channel shows when your voice goes out, and the <b>Voice connected</b> box at the bottom left says when you are muted. Click the call name in that box to go back to the call.</p>
+  <p>You can go anywhere in comms while you're in a call: you stay in it and everyone keeps hearing you. The <b>In a talk room</b> box at the bottom left shows where you are, with <b>Open</b> (go back to the call), <b>📺 Share</b> (share your screen) and <b>Leave</b>. It also says when you are muted. The light around your picture under the talk room shows when your voice goes out.</p>
   <figure><img src="img/call.png"><figcaption>A call in Hangout. Bob has his camera on.</figcaption></figure>
   <h3>The call buttons</h3>
   <table>
@@ -423,20 +471,20 @@
     <tr><td>📺 <b>Share screen</b></td><td>Shares your whole screen or one window, with its sound if you like (computers only).</td></tr>
     <tr><td>🎬 <b>Watch together</b></td><td>A shared video player (chapter 9).</td></tr>
     <tr><td>✨ <b>Together</b></td><td>The whiteboard, party games, live captions and instant replay (below).</td></tr>
-    <tr><td>🔉 <b>Sounds</b></td><td>The space's sound pad (below), when it has sounds.</td></tr>
+    <tr><td>🔉 <b>Sounds</b></td><td>The group's sound pad (below), when it has sounds.</td></tr>
     <tr><td>✆ <b>Leave</b></td><td>Leaves the call.</td></tr>
   </table>
-  <p><b>Back to chat</b> at the top right shows the channel again while you stay in the call; the call keeps going in a small box at the bottom left.</p>
+  <p><b>Show the chat</b> at the top right shows the chat room again while you stay in the call; the call keeps going in a small box at the bottom left.</p>
   <h3>Screen sharing</h3>
   <p>Screen sharing is free at every quality, from 720p up to <b>4K at 60 frames a second</b>. The picture goes straight from you to each person watching, so the best quality depends on your internet upload speed. Choose the usual quality in <b>Settings → Streaming</b>. On a person's tile, <b>Pin</b> keeps it big and ⛶ shows it full screen.</p>
   <h3>Everyone's own volume</h3>
-  <p>Click the 🔊 button on a person's tile (or right-click them in the channel list) to set <b>their volume</b> (up to 400%), the volume of their stream, a <b>noise filter</b> just for them, <b>mute for me</b>, and which speakers or headset they play on.</p>
+  <p>Click the 🔊 button on a person's tile (or right-click them in the room list) to set <b>their volume</b> (up to 400%), the volume of their stream, a <b>noise filter</b> just for them, <b>mute for me</b>, and which speakers or headset they play on.</p>
   <h3>Push to talk</h3>
   <p>Normally your microphone sends sound when you speak. In <b>Settings → Voice &amp; audio</b> you can switch to <b>push to talk</b>: the microphone is on only while you hold a key or mouse side button of your choice. On Windows the key works even when another program is in front. Calls on phones get a <b>Hold to talk</b> button.</p>
-  <p>You can read and write in any text channel while you're in a call: the call keeps going, and so does push to talk. If your push-to-talk key types a character (like <b>`</b> or a letter), it types while the cursor is in a message box, and a hint above the box says so. Press <b>Esc</b> or click outside the box, and the key talks again. A key that doesn't type, like F8 or a mouse side button, talks everywhere.</p>
+  <p>You can read and write in any chat room while you're in a call: the call keeps going, and so does push to talk. If your push-to-talk key types a character (like <b>`</b> or a letter), it types while the cursor is in a message box, and a hint above the box says so. Press <b>Esc</b> or click outside the box, and the key talks again. A key that doesn't type, like F8 or a mouse side button, talks everywhere.</p>
   <h3>The game overlay (Windows)</h3>
   <figure class="half"><img src="img/game-overlay.png"><figcaption>The game overlay: who's in the call, who's talking (a green ring), and Mute, Deafen and Open comms.</figcaption></figure>
-  <p>In the Windows app, a small window can sit on top of your game while you're in a call. It shows the channel, everyone in the call, who's talking right now, and who's muted, with buttons to <b>mute</b>, <b>deafen</b> and <b>open comms</b>. Turn it on in <b>Settings → Voice &amp; audio → Game overlay</b>.</p>
+  <p>In the Windows app, a small window can sit on top of your game while you're in a call. It shows the room, everyone in the call, who's talking right now, and who's muted, with buttons to <b>mute</b>, <b>deafen</b> and <b>open comms</b>. Turn it on in <b>Settings → Voice &amp; audio → Game overlay</b>.</p>
   <ul>
     <li><b>Move it</b> by dragging its top bar to anywhere on any screen. It stays where you leave it, also the next time. <b>Put it back in the corner</b> in the same settings brings it back to the top right.</li>
     <li>Clicking it doesn't take your keyboard away from the game: after the click, the game is in front again.</li>
@@ -444,7 +492,7 @@
     <li>It shows over games in <b>borderless</b> or <b>windowed</b> mode. A game in <i>exclusive full screen</i> covers everything, so switch the game to borderless (often called "windowed full screen") in its video settings.</li>
   </ul>
   <h3>The sound pad</h3>
-  <p>A space can have short sounds (an air horn, a drum roll, applause) that anyone in a call can play for everyone in it. Click <b>🔉 Sounds</b> in the call and pick one. <b>Hear sounds</b> and the slider in the same box turn them off or down just for you. To stop the noise, each person can play one sound every 3 seconds, and a sound stops after 15 seconds.</p>
+  <p>A group can have short sounds (an air horn, a drum roll, applause) that anyone in a call can play for everyone in it. Click <b>🔉 Sounds</b> in the call and pick one. <b>Hear sounds</b> and the slider in the same box turn them off or down just for you. To stop the noise, each person can play one sound every 3 seconds, and a sound stops after 15 seconds.</p>
   <figure class="half"><img src="img/sound-pad.png"><figcaption>The sound pad in a call.</figcaption></figure>
   <h3>The Podium</h3>
   <p>A <b>🎤 Podium</b> is a call for an audience. Moderators (and anyone with the Podium permission) speak; everyone else joins as a listener with their microphone off.</p>
@@ -456,7 +504,7 @@
   <figure><img src="img/podium.png"><figcaption>A Podium: Ann speaks, Dan raised his hand.</figcaption></figure>
   <h3>Bigger calls</h3>
   <p>Calls go straight between the people in them and are end-to-end encrypted. With five or more people that gets heavy, so the call moves to the <b>host's relay</b>: everyone sends their sound and video to the host once, and the host passes it on. The top of the call then says <b>Through the host's relay</b>: it is still encrypted on the way, but the host can read it, so it isn't end-to-end encrypted. If the relay can't be reached, the call stays direct.</p>
-  <div class="tip"><b>Tip:</b> a voice channel can have a people limit (chapter 16), handy for a two-person game queue or a small study room.</div>
+  <div class="tip"><b>Tip:</b> a talk room can have a people limit (chapter 16), handy for a two-person game queue or a small study room.</div>
 
   <h3>✨ Together: things to do in a call</h3>
   <p><b>✨ Together</b> in the call buttons opens a menu of things everyone in the call does at the same time. What one person opens shows above the call for everyone. <b>🙈 Hide it just for me</b> puts it away on your own screen only, and <b>✕ Close it for everyone</b> ends it.</p>
@@ -498,7 +546,7 @@
     <li>Join a call and click <b>🎬 Watch together</b>.</li>
     <li>Pick what to watch:
       <ul>
-        <li><b>A video from the chat</b>: any video posted in the space or conversation.</li>
+        <li><b>A video from the chat</b>: any video posted in the group or conversation.</li>
         <li><b>A link</b> to a video file on the web.</li>
         <li><b>Everyone uses their own copy</b>: when everybody already has the same file (a film you all own, for example). Each person picks their copy on their own computer, and comms keeps the players in step without sending the film.</li>
       </ul></li>
@@ -517,10 +565,10 @@
 <!-- 10 -->
 <section id="events">
   <h2>10. Event cards</h2>
-  <p>Plan game nights, raids and meetups right in a channel. Everyone answers with one click, and the time is shown in <b>each person's own time zone</b>, so nobody has to work it out.</p>
+  <p>Plan game nights, raids and meetups right in a room. Everyone answers with one click, and the time is shown in <b>each person's own time zone</b>, so nobody has to work it out.</p>
   <h3>Making an event</h3>
   <ol class="steps">
-    <li>In a text channel, click <b>📅</b> in the message box.</li>
+    <li>In a chat room, click <b>＋ Add → An event</b> next to the message box.</li>
     <li>Fill in <b>What</b>, the <b>Game</b> (optional), <b>When</b> (in your own time), <b>How long</b>, the number of <b>Places</b> (0 means no limit) and <b>Details</b>.</li>
     <li>Click <b>Post event</b>.</li>
   </ol>
@@ -550,9 +598,9 @@
     <tr><td>Reset the view</td><td>Double-click</td></tr>
     <tr><td>Download it</td><td>Click ⬇</td></tr>
   </table>
-  <p>Models up to 15 MB open by themselves; bigger ones show a button to open them. 3D models work in encrypted private conversations too.</p>
+  <p>Models up to 15 MB open by themselves; bigger ones show a button to open them. 3D models work in encrypted private chats too.</p>
   <h3>Looking at a model together</h3>
-  <p>In a call, the big player has <b>🧊 Look together</b> for a model. Everyone in the call then sees it above the call, and whoever turns or zooms it leads: everyone else's view follows. Untick <b>Follow the leader</b> to look around on your own; tick it again to jump back. <b>📍 Pointer</b> shows the others a red dot with your name where your mouse is, and <b>📌 Note</b> pins a note to the current view. Click a note to bring everyone back to that view, or ✕ to take it off. (A model from a private conversation can only be looked at in that conversation's own call.)</p>
+  <p>In a call, the big player has <b>🧊 Look together</b> for a model. Everyone in the call then sees it above the call, and whoever turns or zooms it leads: everyone else's view follows. Untick <b>Follow the leader</b> to look around on your own; tick it again to jump back. <b>📍 Pointer</b> shows the others a red dot with your name where your mouse is, and <b>📌 Note</b> pins a note to the current view. Click a note to bring everyone back to that view, or ✕ to take it off. (A model from a private chat can only be looked at in that conversation's own call.)</p>
   <figure><img src="img/look-together.png"><figcaption>Bob points at the bracket while Ann pins a note.</figcaption></figure>
   <h3>Files from slicers</h3>
   <ul>
@@ -563,9 +611,9 @@
 
 <!-- 12 -->
 <section id="wiki">
-  <h2>12. The wiki</h2>
-  <p>Every space has a <b>Wiki</b> tab for things that should stay easy to find: rules, guides, server addresses, frequently asked questions.</p>
-  <p>At the top of its list, <b>📘 How to use comms</b> opens into this whole manual, chapter by chapter with its pictures, so everyone can look things up without leaving comms. It's built into comms, the same in every space, and it updates when comms does. Below it are the space's own pages.</p>
+  <h2>12. Notes</h2>
+  <p>Every group has a <b>Notes</b> tab for things that should stay easy to find: rules, guides, server addresses, frequently asked questions.</p>
+  <p>At the top of its list, <b>📘 How to use comms</b> opens into this whole manual, chapter by chapter with its pictures, so everyone can look things up without leaving comms. It's built into comms, the same in every group, and it updates when comms does. Below it are the group's own pages.</p>
   <figure><img src="img/wiki.png"><figcaption>The House rules page.</figcaption></figure>
   <ul>
     <li>Click a page in the list to read it.</li>
@@ -576,15 +624,15 @@
 
 <!-- 13 -->
 <section id="servers">
-  <h2>13. Servers</h2>
-  <p>The <b>Servers</b> tab of a space shows your group's game servers live: whether they are up, who is playing, the map, the version and the ping. It checks again every 30 seconds while it is open.</p>
+  <h2>13. Game servers</h2>
+  <p>The <b>Game servers</b> tab of a group shows your group's game servers live: whether they are up, who is playing, the map, the version and the ping. It checks again every 30 seconds while it is open.</p>
   <figure><img src="img/servers.png"><figcaption>A Minecraft and a Valheim server, with the players on them.</figcaption></figure>
   <h3>Which games</h3>
   <p><b>Minecraft</b> (Java edition), and every game that answers the standard <b>Steam server query</b>: Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and many more. For these, comms shows the players, map and version.</p>
   <p>Any other game works too: type its name. comms then checks whether the server's port answers and shows <b>Up</b> with the ping, or you can choose not to check it at all.</p>
   <h3>Adding a server (owners and admins)</h3>
   <ol class="steps">
-    <li>Open the <b>Servers</b> tab and click <b>＋ Add server</b>.</li>
+    <li>Open the <b>Game servers</b> tab and click <b>＋ Add server</b>.</li>
     <li>Type the game's name. For games comms knows, the list suggests them as you type and fills in their usual ports.</li>
     <li>Give it a name and type its <b>address</b> (such as <code>play.example.com</code> or an IP address) and <b>game port</b>. Some games answer on a different <b>status port</b> (Valheim uses the game port + 1); change it if your server uses other ports.</li>
     <li>Optionally set up the <b>console</b> (below), then click <b>Add</b>.</li>
@@ -627,7 +675,7 @@
   <h2>15. Settings, page by page</h2>
   <p>Click <b>⚙</b> at the bottom left.</p>
   <h3>Account</h3>
-  <p>Display name, password, sign out, your encryption key, and signing in to another host (see chapter 3).</p>
+  <p>Display name, password, sign out, your encryption key, and signing in to another server (see chapter 3).</p>
   <h3>Voice &amp; audio</h3>
   <figure><img src="img/settings-audio.png"><figcaption>Settings → Voice &amp; audio.</figcaption></figure>
   <ul>
@@ -644,11 +692,11 @@
   <h3>Appearance</h3>
   <figure><img src="img/settings-look.png"><figcaption>Settings → Appearance.</figcaption></figure>
   <ul>
-    <li><b>Looks</b>: Dark, Light, Midnight, Forest, Ember, Paper and High contrast.</li>
+    <li><b>Looks</b>: Panel (the standard one), Dark, Light, Midnight, Forest, Ember, Paper and High contrast.</li>
     <li><b>Your own colours</b> for the background, panels, text and highlight.</li>
     <li><b>Font</b>, <b>text size</b> (75–150%), <b>spacing</b> (comfortable or compact) and <b>corner roundness</b>.</li>
     <li><b>Your own CSS</b> for people who like to tinker; it can change anything about the look.</li>
-    <li><b>Save theme file</b> and <b>Load theme file</b> (or <b>Copy theme</b> and <b>Paste theme</b>) share a look with friends. <b>Reset to Dark</b> goes back to the standard look.</li>
+    <li><b>Save theme file</b> and <b>Load theme file</b> (or <b>Copy theme</b> and <b>Paste theme</b>) share a look with friends. <b>Back to the standard look</b> goes back to Panel.</li>
   </ul>
   <div class="two">
     <figure><img src="img/theme-light.png"><figcaption>The Light look.</figcaption></figure>
@@ -682,47 +730,48 @@
 
 <!-- 16 -->
 <section id="moderation">
-  <h2>16. Running a space</h2>
+  <h2>16. Running a group</h2>
+  <p>Everything for running a group is in <b>▾ More</b> next to its name, under <b>Running the group</b>. You see the parts your role allows.</p>
   <h3>Roles and permissions</h3>
-  <p>Every space has the built-in roles from chapter 5. Owners and admins (and anyone given the permission to manage roles) can open <b>space menu → 🛡 Roles &amp; permissions</b> to change what each role may do, and to make roles of their own.</p>
+  <p>Every group has the built-in roles from chapter 5. Owners and admins (and anyone given the permission to manage roles) can open <b>▾ More → 🛡 Who can do what (roles)</b> to change what each role may do, and to make roles of their own.</p>
   <figure><img src="img/roles.png"><figcaption>The table of roles and what they may do.</figcaption></figure>
   <ul>
     <li><b>Everyone</b> is what every member can do. <b>Moderator</b> adds to that for moderators.</li>
     <li><b>＋ New role</b> makes a role with a name and a colour. People with a role get its permissions on top of their own, and their name shows in its colour.</li>
-    <li>Tick or untick a box to change a permission. Permissions marked <i>(space)</i> are about the space as a whole; the others can also be set per channel.</li>
+    <li>Tick or untick a box to change a permission. Permissions marked <i>(group)</i> are about the group as a whole; the others can also be set per room.</li>
     <li>The arrows under a role move it up or down: higher roles are listed first. You can only change roles below your own, and only hand out permissions you have yourself. Admins and the owner can always do everything.</li>
   </ul>
-  <p>To give someone a role, click them in the member list and choose <b>🛡 Roles…</b>.</p>
+  <p>To give someone a role, click them in the people list and choose <b>🛡 Roles…</b>.</p>
   <figure class="half"><img src="img/member-roles.png"><figcaption>Giving Dan the Builders role.</figcaption></figure>
-  <h3>Permissions per channel</h3>
-  <p>Open a channel's ⚙ and click <b>🛡 Permissions</b>. Each box goes through three settings when you click it: <b>/</b> (the same as in the rest of the space), <b>✓</b> (allowed here) and <b>✕</b> (not allowed here). Channels inside it follow along unless they have their own settings. Some examples:</p>
+  <h3>Permissions per room</h3>
+  <p>Open a room's ⚙ and click <b>🛡 Permissions</b>. Each box goes through three settings when you click it: <b>/</b> (the same as in the rest of the group), <b>✓</b> (allowed here) and <b>✕</b> (not allowed here). Rooms inside it follow along unless they have their own settings. Some examples:</p>
   <ul>
-    <li><b>An announcements channel</b>: ✕ on <i>Send messages</i> for Everyone. Everyone can read it; only admins and the roles you tick can write.</li>
-    <li><b>A private channel</b>: <b>🔒 Make private</b> hides it from everyone except admins; then ✓ <i>See the channel</i> for the roles that should get in.</li>
-    <li><b>A quiet room</b>: ✕ on <i>Attach files</i> or <i>Add reactions</i>.</li>
+    <li><b>An announcements room</b>: ✕ on <i>Send messages</i> for Everyone. Everyone can read it; only admins and the roles you tick can write.</li>
+    <li><b>A private room</b>: <b>🔒 Make private</b> hides it from everyone except admins; then ✓ <i>See the room</i> for the roles that should get in.</li>
+    <li><b>A words-only room</b>: ✕ on <i>Attach files</i> or <i>Add reactions</i>.</li>
   </ul>
   <figure><img src="img/channel-perms.png"><figcaption>Only admins can write in #announcements.</figcaption></figure>
   <h3>Moderation</h3>
-  <p><b>Right-click someone</b> (on a phone: press and hold) for everything you can do with them: in the member list, under a voice channel, or on their name above a message. Clicking them in the member list or a voice channel opens the same menu. What's in it depends on your role.</p>
+  <p><b>Right-click someone</b> (on a phone: press and hold) for everything you can do with them: in the people list, under a talk room, or on their name above a message. Clicking them in the people list or a talk room opens the same menu. What's in it depends on your role.</p>
   <figure><img src="img/member-menu.png"><figcaption>The menu for Dan, as seen by the owner.</figcaption></figure>
   <ul>
     <li><b>Their volume</b>: when they're in your call, the menu starts with their voice and stream volume, a noise filter and <b>Mute for me</b>.</li>
     <li><b>👤 Profile</b>, <b>Message privately</b> and <b>Mention</b>: for everyone.</li>
-    <li><b>✎ Nickname…</b>: their name in this space only (your own, or other people's if you're a moderator).</li>
+    <li><b>✎ Nickname…</b>: their name in this group only (your own, or other people's if you're a moderator).</li>
     <li><b>＋ Add friend</b> and <b>🚫 Block</b>.</li>
     <li><b>📋 Copy user ID</b>: copies their address, like <code>dan@your-host</code>, to paste to someone else, who can put it in <b>Friends → Add friend</b>. <b>📋 Copy name</b> copies the name they show.</li>
-    <li><b>🛡 Roles…</b>: give them roles of the space (see above).</li>
+    <li><b>🛡 Roles…</b>: give them roles of the group (see above).</li>
     <li><b>Make admin</b> (owner only), <b>Make moderator</b> (owner and admins), <b>Make member</b>: change roles. Nobody can change their own role or that of someone at their level or above.</li>
-    <li><b>Remove from space</b> (kick): they can come back with an invite code.</li>
-    <li><b>Ban from space</b>: removes them and stops them from rejoining. You can give a reason that only moderators see. The space menu's <b>Banned people</b> lists them, with <b>Unban</b>.</li>
+    <li><b>Remove from the group</b> (kick): they can come back with an invite link.</li>
+    <li><b>Ban from the group</b>: removes them and stops them from rejoining. You can give a reason that only moderators see. <b>▾ More → Banned people</b> lists them, with <b>Unban</b>.</li>
   </ul>
-  <h3>Voice channels: mute, deafen and move people</h3>
-  <p>Moderators, admins and the owner see more in the menu of someone who is in a voice channel. They can use it on people below them, and the owner on everyone:</p>
+  <h3>Talk rooms: mute, deafen and move people</h3>
+  <p>Moderators, admins and the owner see more in the menu of someone who is in a talk room. They can use it on people below them, and the owner on everyone:</p>
   <ul>
     <li><b>🔇 Mute for everyone</b>: nobody hears them, and they can't unmute themselves until you choose <b>🎙 Unmute for everyone</b>. It stays when they leave and come back. A 🔇 shows next to their name.</li>
     <li><b>🔕 Deafen</b>: they hear nobody and can't talk either, until you <b>🎧 Undeafen</b> them.</li>
-    <li><b>➜ Move to another voice channel…</b>: pick the channel. Their comms goes there by itself and tells them who moved them.</li>
-    <li><b>Drag and drop</b>: on a computer you can also grab someone under a voice channel and drop them on another voice channel.</li>
+    <li><b>➜ Move to another talk room…</b>: pick the room. Their comms goes there by itself and tells them who moved them.</li>
+    <li><b>Drag and drop</b>: on a computer you can also grab someone under a talk room and drop them on another talk room.</li>
     <li><b>⏏ Disconnect from voice</b>: takes them out of the call. They can join again.</li>
   </ul>
   <p>These come with the <b>Mute and deafen people</b> and <b>Move people</b> permissions, which moderators have from the start. You can give them to other roles too.</p>
@@ -730,72 +779,72 @@
   <p><b>⏸ Time-out…</b> in someone's menu gives them a break from 1 minute to a week, with a reason that goes in the activity log. During a time-out they can read but not write, react, attach files, join calls or play sounds, and they're taken out of any call they're in. <b>End the time-out</b> in the same box lifts it early.</p>
   <figure class="half"><img src="img/timeout.png"><figcaption>A time-out for Dan.</figcaption></figure>
   <h3>Nicknames</h3>
-  <p>Everyone can set a <b>nickname</b> for themselves in a space (their own menu → <b>✎ Nickname…</b>); moderators can change other people's. It shows instead of their display name in that space only.</p>
+  <p>Everyone can set a <b>nickname</b> for themselves in a group (their own menu → <b>✎ Nickname…</b>); moderators can change other people's. It shows instead of their display name in that group only.</p>
   <figure class="half"><img src="img/nickname.png"><figcaption>Giving Dan a nickname in Game Night.</figcaption></figure>
   <h3>Slow mode</h3>
-  <p>In a channel's ⚙ settings, <b>Slow mode</b> lets each person send one message every few seconds up to every hour. The top of the channel says so, and the message box counts down. Moderators aren't slowed down.</p>
+  <p>In a room's ⚙ settings, <b>Slow mode</b> lets each person send one message every few seconds up to every hour. The top of the room says so, and the message box counts down. Moderators aren't slowed down.</p>
   <h3>Word and spam filters</h3>
-  <p><b>space menu → 🧹 Automatic filters</b> stops messages before they're posted, and tells the writer why:</p>
+  <p><b>▾ More → 🧹 Automatic filters</b> stops messages before they're posted, and tells the writer why:</p>
   <ul>
     <li><b>Words and phrases that aren't allowed</b>: one per line; <code>bad*</code> also catches "badly", and whole phrases work too.</li>
     <li><b>No links</b>, <b>No invites to other chat apps</b>, <b>No shouting</b> (mostly capitals), <b>No flooding</b> (more than 5 messages in 10 seconds, or the same message again and again), and the most people one message may @mention.</li>
     <li><b>When a message is stopped</b>: just don't send it, or also give a 10-minute time-out.</li>
     <li><b>Roles the filters leave alone</b>. Moderators, admins and bots are never filtered. Every stopped message goes in the activity log.</li>
   </ul>
-  <figure><img src="img/filters.png"><figcaption>The space's filters.</figcaption></figure>
+  <figure><img src="img/filters.png"><figcaption>The group's filters.</figcaption></figure>
   <h3>Reports</h3>
-  <p>Messages people report with 🚩 go to <b>space menu → 🚩 Reports</b> (the menu shows how many are open). Each report keeps a copy of the message as it was, so it stays even if the writer deletes it. <b>Show it</b>, <b>Delete it</b>, <b>Time-out…</b> and <b>Ban…</b> are right there; then click <b>Done</b>, or <b>Nothing wrong</b>. <b>Handled ones</b> shows the old reports.</p>
+  <p>Messages people report with 🚩 go to <b>▾ More → 🚩 Reports</b> (the menu shows how many are open). Each report keeps a copy of the message as it was, so it stays even if the writer deletes it. <b>Show it</b>, <b>Delete it</b>, <b>Time-out…</b> and <b>Ban…</b> are right there; then click <b>Done</b>, or <b>Nothing wrong</b>. <b>Handled ones</b> shows the old reports.</p>
   <figure><img src="img/reports.png"><figcaption>An open report.</figcaption></figure>
   <h3>The activity log</h3>
-  <p><b>space menu → 📜 Activity log</b> lists what moderators and admins did: deleted messages, kicks, bans, time-outs, role changes, channel changes, new invite codes and more, with who and when. Pick a kind of action to see only those.</p>
+  <p><b>▾ More → 📜 Activity log</b> lists what moderators and admins did: deleted messages, kicks, bans, time-outs, role changes, room changes, new invite links and more, with who and when. Pick a kind of action to see only those.</p>
   <figure><img src="img/audit.png"><figcaption>The activity log.</figcaption></figure>
-  <h3>Invite codes</h3>
-  <p><b>space menu → 🔗 Invite codes</b> shows the main code, which never runs out, and <b>codes that run out</b>: each works for an hour up to 30 days (or ever) and for a number of uses, with a note of who it's for. The list shows how often each was used; 🗑 stops one at once.</p>
-  <figure><img src="img/invites.png"><figcaption>Invite codes.</figcaption></figure>
-  <h3>People limits on voice channels</h3>
-  <p>In a voice channel's ⚙ settings, <b>Most people</b> sets how many can be in its call (0 means no limit). When it's full, the next person is told so. People who manage channels can still join.</p>
-  <figure class="half"><img src="img/people-limit.png"><figcaption>A voice channel for two.</figcaption></figure>
+  <h3>Invite links</h3>
+  <p><b>▾ More → 🔗 Invite links</b> shows the main link, which never runs out, and <b>links that run out</b>: each works for an hour up to 30 days (or ever) and for a number of uses, with a note of who it's for. The list shows how often each was used; 🗑 stops one at once.</p>
+  <figure><img src="img/invites.png"><figcaption>Invite links.</figcaption></figure>
+  <h3>People limits on talk rooms</h3>
+  <p>In a talk room's ⚙ settings, <b>Most people</b> sets how many can be in its call (0 means no limit). When it's full, the next person is told so. People who manage rooms can still join.</p>
+  <figure class="half"><img src="img/people-limit.png"><figcaption>A talk room for two.</figcaption></figure>
   <h3>Good habits</h3>
   <ul>
-    <li>Put the rules in the wiki and pin a message pointing to them.</li>
-    <li>Make a new invite code if the old one was shared too widely.</li>
+    <li>Put the rules in Notes and pin a message pointing to them.</li>
+    <li>Make a new invite link if the old one was shared too widely.</li>
     <li>Give trusted friends the moderator role so someone can always help.</li>
   </ul>
-  <h3>The space's own emojis</h3>
-  <p><b>space menu → 😀 Emojis</b> adds pictures (PNG, GIF, WebP or JPEG, up to 512 KB, square looks best) as emojis everyone in the space can use as <code>:name:</code> and as reactions. Up to 200 per space.</p>
-  <figure class="half"><img src="img/emojis.png"><figcaption>The space's emojis.</figcaption></figure>
+  <h3>The group's own emojis</h3>
+  <p><b>▾ More → 😀 Emojis</b> adds pictures (PNG, GIF, WebP or JPEG, up to 512 KB, square looks best) as emojis everyone in the group can use as <code>:name:</code> and as reactions. Up to 200 per group.</p>
+  <figure class="half"><img src="img/emojis.png"><figcaption>The group's emojis.</figcaption></figure>
   <h3>Stickers and the sound pad</h3>
-  <p><b>space menu → 🖼 Stickers</b> adds stickers (PNG, GIF, WebP or JPEG up to 1 MB, up to 100 per space). <b>space menu → 🔉 Sound pad</b> adds short sounds (MP3, OGG, WAV, WebM or M4A up to 1 MB, up to 48 per space), each with an emoji and a loudness; click a sound's emoji to hear it. Both need the permission to manage emojis.</p>
+  <p><b>▾ More → 🖼 Stickers</b> adds stickers (PNG, GIF, WebP or JPEG up to 1 MB, up to 100 per group). <b>▾ More → 🔉 Sound pad</b> adds short sounds (MP3, OGG, WAV, WebM or M4A up to 1 MB, up to 48 per group), each with an emoji and a loudness; click a sound's emoji to hear it. Both need the permission to manage emojis.</p>
   <div class="two">
-    <figure><img src="img/stickers.png"><figcaption>The space's stickers.</figcaption></figure>
-    <figure><img src="img/sounds.png"><figcaption>The space's sound pad.</figcaption></figure>
+    <figure><img src="img/stickers.png"><figcaption>The group's stickers.</figcaption></figure>
+    <figure><img src="img/sounds.png"><figcaption>The group's sound pad.</figcaption></figure>
   </div>
   <h3>Webhooks: let other programs post</h3>
-  <p>A webhook is a secret address that another program can post messages to, without an account: a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, GitHub, or a script of your own. Open <b>space menu → 🔌 Webhooks &amp; bots</b>, type a name, pick the channel and click <b>＋ Webhook</b>. <b>Copy</b> gives you the address to paste into the other program.</p>
+  <p>A webhook is a secret address that another program can post messages to, without an account: a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, GitHub, or a script of your own. Open <b>▾ More → 🔌 Bots and connections</b>, type a name, pick the room and click <b>＋ Webhook</b>. <b>Copy</b> gives you the address to paste into the other program.</p>
   <ul>
     <li><b>GitHub</b>: in the repository's settings, add a webhook with <b>Copy for GitHub</b> as the payload URL and content type <code>application/json</code>. Pushes, pull requests, issues, comments, releases and finished workflow runs appear as short summaries.</li>
     <li><b>How to post to a webhook</b> in the same box shows an example. Messages from webhooks have a <b>HOOK</b> badge.</li>
-    <li>Keep the address private: anyone who has it can post in that channel. 🗑 deletes a webhook, and its address stops working at once.</li>
+    <li>Keep the address private: anyone who has it can post in that room. 🗑 deletes a webhook, and its address stops working at once.</li>
   </ul>
   <div class="two">
-    <figure><img src="img/integrations.png"><figcaption>Webhooks &amp; bots.</figcaption></figure>
+    <figure><img src="img/integrations.png"><figcaption>Bots and connections.</figcaption></figure>
     <figure><img src="img/webhooks-chat.png"><figcaption>A printer, GitHub and a bot posting.</figcaption></figure>
   </div>
   <h3>Bots</h3>
   <p>A bot is a program with an account of its own that can chat, react, make polls and moderate: a quiz game, a dice roller, a word filter, a welcome message. Messages from bots have a <b>BOT</b> badge.</p>
   <ol class="steps">
     <li>Whoever writes the bot makes its account in <b>Settings → Bots</b> and copies its <b>key</b> (shown only once) into the bot program.</li>
-    <li>Someone who runs the space adds it in <b>space menu → 🔌 Webhooks &amp; bots</b>, by its name.</li>
+    <li>Someone who runs the group adds it in <b>▾ More → 🔌 Bots and connections</b>, by its name.</li>
     <li>What the bot may do is set with roles, like for people. To let it delete messages or kick people, give it a role with those permissions.</li>
   </ol>
   <figure><img src="img/settings-bots.png"><figcaption>Settings → Bots.</figcaption></figure>
-  <p>For people who write bots: every host offers a ready-made JavaScript bot kit at <code>/sdk/comms-bot.mjs</code>, with a guide at <code>/sdk/bot-api.md</code> that explains it and the API for other languages, and two example bots (<code>/sdk/dice-and-trivia.mjs</code>, <code>/sdk/word-filter.mjs</code>). Bots can't join voice calls, start private conversations or make spaces.</p>
+  <p>For people who write bots: every host offers a ready-made JavaScript bot kit at <code>/sdk/comms-bot.mjs</code>, with a guide at <code>/sdk/bot-api.md</code> that explains it and the API for other languages, and two example bots (<code>/sdk/dice-and-trivia.mjs</code>, <code>/sdk/word-filter.mjs</code>). Bots can't join voice calls, start private chats or make groups.</p>
 </section>
 
 <!-- 17 -->
 <section id="hosting">
   <h2>17. Hosting your own server</h2>
-  <p>A host keeps your group's accounts, spaces, messages and files. Anyone can run one; there are three ways.</p>
+  <p>A server (comms also calls it a <b>host</b>) keeps accounts, groups, messages and files. Anyone can run one; there are three ways.</p>
   <h3>From the comms app (easiest)</h3>
   <figure><img src="img/settings-host.png"><figcaption>Settings → Host a server.</figcaption></figure>
   <ol class="steps">
@@ -824,7 +873,7 @@
     <tr><td><code>--max-upload-mb</code></td><td>The biggest file, in MB (500).</td></tr>
     <tr><td><code>--no-registration</code></td><td>Stop new accounts being made.</td></tr>
     <tr><td><code>--files-dir</code></td><td>Keep uploads in another folder.</td></tr>
-    <tr><td><code>--allow-private-game-servers</code></td><td>Let the Servers tab check servers on private network addresses.</td></tr>
+    <tr><td><code>--allow-private-game-servers</code></td><td>Let the Game servers tab check servers on private network addresses.</td></tr>
   </table>
   <p>Browsers only allow microphones and cameras on secure (HTTPS) pages, so put a host on the internet behind HTTPS. The comms README explains a one-line installer for a Linux server that sets up HTTPS for you.</p>
   <h3>Host usage: bandwidth, the server and what it costs</h3>
@@ -834,7 +883,7 @@
     <li><b>Spending</b>: what the hosting has cost so far this month, the account's balance, and the server's plan and price. This needs a <i>read-only</i> DigitalOcean API key in <code>COMMS_DO_TOKEN</code>. It also estimates what files in Cloudflare R2 cost (the first 10 GB are free) and anything over the plan's bandwidth.</li>
     <li><b>Bandwidth this month</b>: what the server sent (what a plan's allowance counts) and received, a bar for each day, and earlier months. The host counts its own traffic every minute and keeps the count through restarts.</li>
     <li><b>Server</b>: disk space, memory, how busy it is and how long it has been running.</li>
-    <li><b>comms</b>: accounts, spaces, messages, files, the database's size, and who's on and in calls right now, including calls going through the relay.</li>
+    <li><b>comms</b>: accounts, groups, messages, files, the database's size, and who's on and in calls right now, including calls going through the relay.</li>
     <li><b>Files in the bucket</b>, when uploads are kept in one.</li>
   </ul>
   <table>
@@ -852,8 +901,8 @@
   <h2>18. comms on a phone</h2>
   <p>The Android app has everything the computer version has except sharing your screen (Android doesn't allow it in apps like comms; you can still watch other people's screens). On a phone, comms shows one panel at a time: the list, then the chat. The ← arrow at the top (or the phone's back button) goes back.</p>
   <figure class="phones">
-    <div><img src="img/phone-channels.png"><figcaption>The space and its channels.</figcaption></div>
-    <div><img src="img/phone-typing.png"><figcaption>A channel, with voice typing.</figcaption></div>
+    <div><img src="img/phone-channels.png"><figcaption>The group and its rooms.</figcaption></div>
+    <div><img src="img/phone-typing.png"><figcaption>A chat room.</figcaption></div>
     <div><img src="img/phone-call.png"><figcaption>A call.</figcaption></div>
   </figure>
   <ul>
@@ -869,10 +918,14 @@
   <h2>19. Questions and problems</h2>
   <h4>Windows says "Windows protected your PC".</h4>
   <p>Click <b>More info</b>, then <b>Run anyway</b>. It shows for programs without a paid certificate.</p>
-  <h4>The sign-in box says it can't reach the host.</h4>
-  <p>Check the address for typing mistakes. If the host is on someone's home computer, it must be running and, for people outside that home, its port must be forwarded on their router.</p>
+  <h4>The sign-in screen says it can't reach the server.</h4>
+  <p>Check the address for typing mistakes. If the server is on someone's home computer, it must be running and, for people outside that home, its port must be forwarded on their router.</p>
   <h4>I forgot my password.</h4>
-  <p>The person who runs the host can remove your account so you can make a new one, but your old private messages can't be recovered: nobody has the key but you.</p>
+  <p>The person who runs the server can remove your account so you can make a new one, but your old private messages can't be recovered: nobody has the key but you.</p>
+  <h4>Where did a button go?</h4>
+  <p>Since version 0.1.23 the less-used buttons are behind <b>More</b>: on the group, on the room, on each message, and <b>＋ Add</b> in the message box. The table in chapter 4 says what is where.</p>
+  <h4>I liked the old look better.</h4>
+  <p>Open <b>Settings → Appearance</b> and choose <b>Dark</b>, or any other look.</p>
   <h4>People can't hear me.</h4>
   <p>Check you're not muted (🎙 at the bottom left). In <b>Settings → Voice &amp; audio</b>, pick the right microphone and use <b>Test microphone</b>: the meter should move when you speak and go past the noise gate line. Try turning the noise gate off.</p>
   <h4>I hear an echo.</h4>

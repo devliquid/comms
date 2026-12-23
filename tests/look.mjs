@@ -124,7 +124,7 @@ try {
 
   console.log('themes');
   await A.eval(`settingsDialog('look'); return 1`);
-  ok(await A.until(`return document.querySelectorAll('.preset').length === 7`), 'Appearance shows 7 looks');
+  ok(await A.until(`return document.querySelectorAll('.preset').length === 8`), 'Appearance shows 8 looks (Panel first)');
   await A.eval(`document.querySelector('[data-preset=midnight]').click(); return 1`);
   ok(await A.eval(`return getComputedStyle(document.documentElement).getPropertyValue('--bg0').trim() === '#0b0d1a'`), 'choosing Midnight changes the colours at once');
   await A.eval(`const i = document.querySelector('[data-var=accent]'); i.value = '#ff3366'; i.dispatchEvent(new Event('input')); return 1`);

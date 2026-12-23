@@ -170,6 +170,7 @@ try {
   // the space
   await step('new space', async () => { await A.eval(click('[data-act=new-space]')); await A.until(`return !!document.querySelector('#ns-name')`); await A.eval(`${set('#ns-name', 'Game Night')} return 1`); await A.shot('new-space.png'); await A.eval(click('#ns-create')); });
   await A.until(`return accounts[0].state.spaces.length === 1`);
+  await step('new group', async () => { await A.until(`return !!document.querySelector('.helpful .steps')`); await A.shot('new-group.png'); });
   const sp = await A.eval(`return accounts[0].state.spaces[0]`);
   for (const u of [bob, cat, dan]) await api(u, 'POST', '/api/spaces/join', { code: sp.invite });
   const ann = { token: await A.eval(`return accounts[0].token`) };
@@ -188,7 +189,7 @@ try {
   await say(dan, lobby.id, 'Count me in. Do we still have the boat from last week?');
   const m4 = await say(bob, lobby.id, 'We do, it is parked at the dock by the meadow base.');
   await say(cat, lobby.id, '@ann can you bring the spare iron? We are short for the new swords.');
-  const m6 = await say(dan, lobby.id, 'Rules for tonight are in the wiki, please give them a quick read.');
+  const m6 = await say(dan, lobby.id, 'Rules for tonight are in Notes, please give them a quick read.');
   await api(bob, 'POST', `/api/messages/${m6.id}/pin`, { pinned: true });
   for (const [u, e] of [[bob, '👍'], [cat, '👍'], [dan, '🎉']]) await api(u, 'POST', `/api/messages/${m2.id}/reactions`, { emoji: e });
   await api(cat, 'POST', `/api/messages/${m4.id}/reactions`, { emoji: '⛵' });
@@ -215,11 +216,21 @@ try {
     g.fillStyle = '#ffe28a'; g.beginPath(); g.arc(256, 300, 90, 0, Math.PI * 2); g.fill(); g.fillStyle = '#1e2a38'; g.fillRect(0, 330, 512, 182);
     const f = new File([await new Promise(r => cv.toBlob(r, 'image/png'))], 'ann.png', { type: 'image/png' });
     const pic = await squarePicture(f); const up = await upload(accounts[0], pic, pic.name); await accounts[0].api('PATCH', '/api/me', { pic: up.path }); accounts[0].state.pic = up.path; setPic(accounts[0], accounts[0].state.user.id, up.path); render(); return 1`));
+  // Cat and Dan talk in Hangout, so Live now and Home have something to show
+  const hangout = sp.channels.find((c) => c.kind === 'voice');
+  for (const u of [cat, dan]) u.ws.send(JSON.stringify({ t: 'voice_join', room: 'ch:' + hangout.id }));
+  await A.until(`return document.querySelectorAll('.live-room .vu').length >= 2`);
   await step('channel', () => A.shot('channel.png'));
+  await step('home page', async () => { await A.eval(click('[data-act=home]')); await A.until(`return !!document.querySelector('.lcard')`); await A.shot('home.png'); await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await A.until(`return document.querySelectorAll('.msg').length >= 6`); });
+  for (const u of [cat, dan]) u.ws.send(JSON.stringify({ t: 'voice_leave' }));
+  await A.until(`return !document.querySelector('.live-room')`);
   await step('message tools', async () => {
     await A.eval(`const st = document.createElement('style'); st.id = 'demo-hover'; st.textContent = '.msg.demo .tools { display: flex !important; } .msg.demo { background: rgba(255,255,255,.04); }'; document.head.appendChild(st); [...document.querySelectorAll('.msg')].find(m => m.textContent.includes('parked at the dock')).classList.add('demo'); return 1`);
     await A.shot('message-tools.png');
+    await A.eval(`document.querySelector('.msg.demo .tools [data-act=more-box]').click(); return 1`); await A.until(`return !!document.querySelector('#menu')`); await A.shot('message-more.png'); await A.eval(`closeMenu(); return 1`);
   });
+  await step('add menu', async () => { await A.eval(`document.querySelector('.composer [data-act=more-box]').click(); return 1`); await A.until(`return !!document.querySelector('#menu')`); await A.shot('add-menu.png'); await A.eval(`closeMenu(); return 1`); });
+  await step('room menu', async () => { await A.eval(`document.querySelector('.main-head [data-act=more-box]').click(); return 1`); await A.until(`return !!document.querySelector('#menu')`); await A.shot('room-more.png'); await A.eval(`closeMenu(); return 1`); });
   await step('emoji picker', async () => { await A.eval(`const m = document.querySelector('.msg.demo'); const r = m.getBoundingClientRect(); emojiPicker(r.right - 340, r.top + 30, () => {}); return 1`); await A.shot('emoji.png'); await A.eval(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); document.querySelectorAll('.emoji-pick, .menu').forEach(e => e.remove()); return 1`); });
   await step('reply', async () => { await A.eval(`startReply(accounts[0], ${m4.id}); ${set('textarea[data-draft=main]', 'Great, I will meet you at the dock')} document.querySelector('.msg.demo')?.classList.remove('demo'); return 1`); await A.shot('reply.png'); await A.eval(`await send('main'); return 1`); });
   await step('thread', async () => { await A.eval(`document.querySelector('[data-act=thread][data-id="${m4.id}"]')?.click() || (view.thread = ${m4.id}, renderRight()); return 1`); await A.until(`return !!document.querySelector('#right textarea[data-draft=thread]')`); await A.shot('thread.png'); await A.eval(`view.thread = null; renderRight(); return 1`); });
@@ -384,9 +395,14 @@ try {
 
   // a call with Bob (in a second browser) and watch together
   const B = await openBrowser('bob', 9462);
+  // what a friend sees when they open an invite link
+  await step('invite link', async () => {
+    await B.go('http://game-night.local/#join=' + sp.invite); await B.until(`return !!document.querySelector('#au-invite')`); await sleep(500); await B.shot('welcome-invite.png');
+  });
   await step('call', async () => {
     await B.go(HOST + '/');
     await B.until(`return !!document.querySelector('#au-name')`);
+    await B.eval(`${click('[data-mode=in]')} return 1`);
     await B.eval(`${set('#au-name', 'bob')} ${set('#au-pw', 'pass bob')} ${click('#au-go')} return 1`);
     await B.until(`return accounts[0] && accounts[0].conn && accounts[0].state.spaces.length === 1`, 20000);
     await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`);
@@ -472,7 +488,7 @@ try {
       await freshSpace(acc, acc.space(${sp.id})); return 1`);
     await A.eval(`stickersDialog(accounts[0], accounts[0].space(${sp.id})); return 1`); await sleep(800); await A.shot('stickers.png'); await A.eval(close);
     await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); return 1`); await sleep(400);
-    await A.eval(`document.querySelector('[data-act=sticker-pick]').click(); return 1`); await sleep(500); await A.shot('sticker-pick.png');
+    await A.eval(`document.querySelector('.composer [data-act=more-box]').click(); return 1`); await sleep(200); await A.eval(`[...document.querySelectorAll('#menu button')].find((b) => b.textContent.includes('sticker')).click(); return 1`); ok(await A.until(`return !!document.querySelector('.sticker-grid')`), 'the sticker window opens from + Add'); await sleep(500); await A.shot('sticker-pick.png');
     await A.eval(`document.querySelector('.sticker-grid [data-st]').click(); return 1`); await sleep(1200);
   });
 
@@ -628,6 +644,22 @@ try {
     await A.eval(`Theme.save({ ...Theme.get(), preset: 'forest' }); Theme.apply(); return 1`); await sleep(500); await A.shot('theme-forest.png'); await A.eval(`Theme.save({ ...Theme.get(), preset: 'dark' }); Theme.apply(); return 1`); });
   await A.eval(`closeModal(); return 1`);
 
+  // comms on a phone: the same pages at a phone's size
+  await step('phone', async () => {
+    await A.eval(`closeModal(); if (Voice.call) hangup?.(); return 1`).catch(() => {});
+    await B.eval(`closeModal(); document.querySelectorAll('.toast').forEach(t => t.remove()); return 1`);
+    await B.cmd('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true });
+    await B.go(HOST + '/'); await B.until(`return accounts[0] && accounts[0].conn && accounts[0].state.spaces.length`, 20000);
+    await A.eval(`go({ kind: 'space', spaceId: ${sp.id}, channelId: ${lobby.id}, tab: 'channels' }); if (!Voice.call) document.querySelector('[data-act=voice][data-id="${hangout.id}"]').click(); return 1`); await A.until(`return !!Voice.call`, 10000);
+    await B.eval(`navigator.mediaDevices.getDisplayMedia = undefined; return 1`); // like the Android app
+    await B.eval(`document.querySelector('.rail [data-act=space]').click(); return 1`); await sleep(500);
+    await B.eval(`document.querySelector('.app').classList.remove('open'); return 1`);
+    await B.shot('phone-channels.png');
+    await B.eval(`document.querySelector('.side [data-act=channel][data-id="${lobby.id}"]').click(); return 1`); await sleep(700);
+    await B.shot('phone-typing.png');
+    await B.eval(`document.querySelector('[data-act=voice][data-id="${hangout.id}"]').click(); return 1`); await B.until(`return Voice.call && !!document.querySelector('.vtile')`, 15000); await sleep(3500);
+    await B.shot('phone-call.png');
+  });
   console.log('pictures: ' + taken.length + ' — ' + taken.join(', '));
   ok(A.errors.length === 0, 'no script errors' + (A.errors.length ? ' — ' + A.errors.join(' | ') : ''));
 } catch (e) {

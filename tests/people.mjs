@@ -99,6 +99,7 @@ const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`
 async function signIn(p, name) {
   await p.go(HOST + '/');
   await p.until(`return !!document.querySelector('#au-name')`);
+  await p.eval(click('[data-mode=in]'));
   await p.eval(`${set('#au-name', name)} ${set('#au-pw', 'pass ' + name)} ${click('#au-go')}`);
   return p.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 20000);
 }
@@ -578,6 +579,7 @@ try {
     const D = await openBrowser('dan', 9393);
     await D.go(HOST + '/');
     await D.until(`return !!document.querySelector('#au-name')`);
+    await D.eval(click('[data-mode=in]'));
     await D.eval(`${set('#au-name', 'dan')} ${set('#au-pw', 'pass dan')} ${click('#au-go')}`);
     ok(await D.until(`return !!document.querySelector('#au-code') && !accounts.length`), 'after the right password the sign-in screen asks for the code');
     await D.shot('two-step.png');

@@ -55,10 +55,10 @@ pub async fn add_sticker(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json
         let c = s.db.lock().unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM stickers WHERE space_id=?1", [space], |r| r.get(0)).map_err(dberr)?;
         if n >= 100 {
-            return Err(bad("a space can have 100 stickers"));
+            return Err(bad("a group can have 100 stickers"));
         }
         c.execute("INSERT INTO stickers(space_id, name, url, created_by, created) VALUES(?1,?2,?3,?4,?5)", params![space, name, url, u.id, db::now()])
-            .map_err(|_| bad("this space already has a sticker with that name"))?;
+            .map_err(|_| bad("this group already has a sticker with that name"))?;
         crate::moderation::log_with(&c, space, u.id, "sticker_add", None, &name);
     }
     space_changed(&s, space);
@@ -87,7 +87,7 @@ pub fn sticker_file(s: &AppState, space: i64, id: i64) -> Result<Value, ApiErr> 
         .query_row("SELECT name, url FROM stickers WHERE id=?1 AND space_id=?2", params![id, space], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()
         .map_err(dberr)?
-        .ok_or(bad("that sticker isn't in this space"))?;
+        .ok_or(bad("that sticker isn't in this group"))?;
     let ty = mime_guess::from_path(&url).first().map(|m| m.essence_str().to_string()).unwrap_or_else(|| "image/png".into());
     Ok(json!({"url": url, "name": name, "type": ty, "sticker": id}))
 }
@@ -119,7 +119,7 @@ pub async fn add_sound(State(s): S, h: HeaderMap, Path(space): Path<i64>, Json(r
         let c = s.db.lock().unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM sounds WHERE space_id=?1", [space], |r| r.get(0)).map_err(dberr)?;
         if n >= 48 {
-            return Err(bad("a space can have 48 sounds"));
+            return Err(bad("a group can have 48 sounds"));
         }
         c.execute(
             "INSERT INTO sounds(space_id, name, emoji, url, volume, created_by, created) VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -166,7 +166,7 @@ pub fn may_enter(s: &AppState, room: &str, user: i64) -> Result<bool, String> {
     if limit > 0 {
         let here: std::collections::HashSet<i64> = s.voice.lock().unwrap().get(room).map(|l| l.iter().map(|u| u.user_id).filter(|u| *u != user).collect()).unwrap_or_default();
         if here.len() as i64 >= limit && !can_in(s, space, user, ch, "manage_channels") {
-            return Err(format!("This channel is full ({limit} of {limit} people)."));
+            return Err(format!("This room is full ({limit} of {limit} people)."));
         }
     }
     Ok(kind != "stage" || can_in(s, space, user, ch, "stage"))

@@ -9,7 +9,10 @@ const Theme = (() => {
   ];
   const DARK = { bg0: '#0d1117', bg1: '#121821', bg2: '#18202b', bg3: '#212b38', bg4: '#2b3746', line: '#263140', text: '#e6edf3', dim: '#93a1b1', faint: '#627083', accent: '#1db99a', warm: '#f0b44c', danger: '#e5534b', ok: '#3fb950' };
   const LIGHT = { bg0: '#e9edf2', bg1: '#f3f5f8', bg2: '#ffffff', bg3: '#eef1f5', bg4: '#dde3ea', line: '#d4dbe3', text: '#1b232c', dim: '#56636f', faint: '#8693a0', accent: '#13967c', warm: '#c98a16', danger: '#d1433b', ok: '#2f9e44' };
+  // Panel: the Devliquid look (near-black glass, cyan lines, cut corners). The standard look since 0.1.23.
+  const PANEL = { bg0: '#060a10', bg1: '#0a111a', bg2: '#070d14', bg3: '#0f1d29', bg4: '#173a4f', line: '#16364a', text: '#cfe9f5', dim: '#7a9db2', faint: '#4f6d80', accent: '#27e1ff', warm: '#ffb347', danger: '#ff3b4e', ok: '#2bff88' };
   const PRESETS = {
+    panel: { name: 'Panel', base: 'dark', colors: PANEL },
     dark: { name: 'Dark', base: 'dark', colors: DARK },
     light: { name: 'Light', base: 'light', colors: LIGHT },
     midnight: { name: 'Midnight', base: 'dark', colors: { ...DARK, bg0: '#0b0d1a', bg1: '#10142a', bg2: '#151a35', bg3: '#1f2648', bg4: '#2a3260', line: '#232a4f', dim: '#9aa3c7', faint: '#646d96', accent: '#8b7cf6', warm: '#f5b971' } },
@@ -25,11 +28,17 @@ const Theme = (() => {
     mono: ['Monospace', '"Cascadia Code", Consolas, "DejaVu Sans Mono", monospace'],
     dyslexic: ['Easy reading', '"OpenDyslexic", "Comic Sans MS", "Verdana", sans-serif'],
   };
-  const DEFAULT = { preset: 'dark', base: 'dark', colors: {}, font: 'system', customFont: '', scale: 100, density: 'cozy', radius: 10, css: '' };
+  const DEFAULT = { preset: 'panel', base: 'dark', colors: {}, font: 'system', customFont: '', scale: 100, density: 'cozy', radius: 10, css: '' };
 
   function get() {
     let t = store.get('lookV2', null);
-    if (!t) t = { ...DEFAULT, preset: store.get('theme') === 'light' ? 'light' : 'dark', base: store.get('theme') === 'light' ? 'light' : 'dark' };
+    if (!t) t = store.get('theme') === 'light' ? { ...DEFAULT, preset: 'light', base: 'light' } : { ...DEFAULT };
+    // Once: whoever still had the plain old Dark look (nothing of their own in it) gets the new Panel look.
+    // Picking Dark again in Appearance keeps Dark from then on.
+    else if (!store.get('panelOnce', false)) {
+      store.set('panelOnce', true);
+      if (t.preset === 'dark' && !Object.keys(t.colors || {}).length && !t.css) { t = { ...t, preset: 'panel' }; store.set('lookV2', t); }
+    }
     return { ...DEFAULT, ...t, colors: { ...(t.colors || {}) } };
   }
   function colorsOf(t) { return { ...(PRESETS[t.preset] || PRESETS[t.base] || PRESETS.dark).colors, ...t.colors }; }
@@ -46,10 +55,11 @@ const Theme = (() => {
   function apply(t = get()) {
     const root = document.documentElement, c = colorsOf(t);
     root.classList.toggle('light', t.base === 'light');
+    root.classList.toggle('look-panel', t.preset === 'panel');
     for (const [k] of VARS) root.style.setProperty('--' + k, c[k]);
     root.style.setProperty('--accent2', darker(c.accent, 0.8));
     root.style.setProperty('--on-accent', lum(c.accent) > 0.35 ? '#05130f' : '#ffffff');
-    root.style.setProperty('--radius', (+t.radius || 0) + 'px');
+    root.style.setProperty('--radius', (t.preset === 'panel' && +t.radius === 10 ? 3 : (+t.radius || 0)) + 'px'); // the Panel look has small corners unless you moved the slider
     const font = t.font === 'custom' ? t.customFont : (FONTS[t.font] || FONTS.system)[1];
     if (font) root.style.setProperty('--font', font); else root.style.removeProperty('--font');
     root.style.setProperty('color-scheme', t.base === 'light' ? 'light' : 'dark');
@@ -59,7 +69,7 @@ const Theme = (() => {
     if (!st) { st = document.createElement('style'); st.id = 'user-css'; document.head.appendChild(st); }
     st.textContent = t.css || '';
   }
-  function save(t) { store.set('lookV2', t); store.set('theme', t.base); apply(t); }
+  function save(t) { store.set('panelOnce', true); store.set('lookV2', t); store.set('theme', t.base); apply(t); }
   function exportJson(t = get()) { return JSON.stringify({ comms_theme: 1, base: t.base, preset: t.preset, colors: colorsOf(t), font: t.font, customFont: t.customFont, scale: t.scale, density: t.density, radius: t.radius, css: t.css }, null, 2); }
   function importJson(text) {
     const v = JSON.parse(text);
@@ -83,7 +93,7 @@ const Theme = (() => {
       <div><label>Corners <span class="faint" id="th-radius-v">${t.radius}px</span></label><input type="range" id="th-radius" min="0" max="20" value="${t.radius}"></div></div>
       <label>Your own CSS <span class="faint">(applies to this device only; for example <code>.msg .author { color: hotpink }</code>)</span></label>
       <textarea id="th-css" class="mono" rows="6" spellcheck="false" placeholder="/* changes show as you type */">${esc(t.css)}</textarea>
-      <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button id="th-export">Save theme file</button><button id="th-copy">Copy theme</button><button id="th-import">Load theme file</button><button id="th-paste">Paste theme</button><span class="grow"></span><button class="ghost" id="th-reset">Reset to Dark</button></div>
+      <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button id="th-export">Save theme file</button><button id="th-copy">Copy theme</button><button id="th-import">Load theme file</button><button id="th-paste">Paste theme</button><span class="grow"></span><button class="ghost" id="th-reset">Back to the standard look</button></div>
       <input type="file" id="th-file" accept=".json,application/json" hidden>
       <label class="check" style="margin-top:14px"><input type="checkbox" id="l-n" ${store.get('notify', true) ? 'checked' : ''}> Desktop notifications for private messages and mentions</label>`;
     const upd = (patch) => { t = { ...t, ...patch }; save(t); };
@@ -103,7 +113,7 @@ const Theme = (() => {
     $('#th-import').onclick = () => $('#th-file').click();
     $('#th-file').onchange = async (e) => { const f = e.target.files[0]; if (f) load(await f.text()); };
     $('#th-paste').onclick = async () => { let text = ''; try { text = await navigator.clipboard.readText(); } catch (e) {} if (!text) { const v = await ask('Paste a theme', [{ id: 't', label: 'Theme text', value: '' }], 'Load'); text = v ? v.t : ''; } if (text) load(text); };
-    $('#th-reset').onclick = () => { if (!confirm('Go back to the Dark look and remove your own colours and CSS?')) return; t = { ...DEFAULT }; save(t); redraw(); };
+    $('#th-reset').onclick = () => { if (!confirm('Go back to the standard Panel look and remove your own colours and CSS?')) return; t = { ...DEFAULT }; save(t); redraw(); };
     $('#l-n').onchange = (e) => { store.set('notify', e.target.checked); if (e.target.checked && 'Notification' in window) Notification.requestPermission(); };
   }
   return { get, apply, save, editor, exportJson, importJson, PRESETS };

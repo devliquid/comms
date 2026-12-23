@@ -50,7 +50,7 @@ async function connect(name, listUrl) {
   };
 }
 // A screenshot of the whole phone screen (status bar included).
-const phoneShot = (file) => fs.writeFileSync(path.join(scratch, file), execFileSync(ADB, ['exec-out', 'screencap', '-p']));
+const phoneShot = (file) => fs.writeFileSync(path.join(scratch, file), execFileSync(ADB, ['exec-out', 'screencap', '-p'], { maxBuffer: 64 << 20 }));
 
 const set = (sel, v) => `{ const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)}; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); }`;
 const click = (sel) => `document.querySelector(${JSON.stringify(sel)}).click();`;

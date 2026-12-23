@@ -114,7 +114,7 @@ try {
   ok((await tabs(A)).includes('Host usage'), 'Settings has Host usage for her');
   ok(await A.until(`return document.querySelector('#sec').textContent.includes('$4.17')`, 8000), 'the page shows what was spent this month');
   const text = await A.eval(`return document.querySelector('#sec').textContent`);
-  for (const w of ['Bandwidth this month', 's-1vcpu-1gb', '$6.00 a month', 'Accounts', 'Spaces', 'On now'])
+  for (const w of ['Bandwidth this month', 's-1vcpu-1gb', '$6.00 a month', 'Accounts', 'Groups', 'On now'])
     ok(text.includes(w), `the page shows \u201c${w}\u201d`, text.slice(0, 300));
   ok(/of 1,000 GB/.test(text) || !u.bandwidth.days.length, 'the allowance comes from the plan (1 TB)', text.slice(0, 400));
   await A.eval(`document.querySelector('#us-refresh').click(); return 1`);

@@ -74,7 +74,7 @@ function togetherButton(c) {
   return `<button class="${Together.act ? 'on' : ''}" data-act="tg-menu" title="Do something together: whiteboard, party games, live captions, instant replay">✨ Together</button>`;
 }
 function tgMenu(el) {
-  const r = el.getBoundingClientRect(), c = Voice.call; if (!c) return;
+  const r = rectOf(el), c = Voice.call; if (!c) return;
   const items = [
     { label: '🖍 Whiteboard', fn: () => tgSetActivity({ kind: 'board' }) },
     { label: '🎲 Party games…', fn: () => typeof gamesDialog === 'function' && gamesDialog() },

@@ -38,8 +38,8 @@ async function profileCard(acc, uid, spaceId) {
     ${p.status_text ? `<div class="pf-status">${esc(p.status_text)}</div>` : ''}
     ${quiet ? `<div class="pf-quiet">⏸ In a time-out until ${new Date(quiet).toLocaleString()}</div>` : ''}
     ${p.about ? `<h4>About</h4><div class="pf-about">${md(p.about)}</div>` : me ? '<p class="small faint">Add a few lines about yourself under Settings → Profile.</p>' : ''}
-    <h4>On comms since</h4><div class="small">${new Date(p.created).toLocaleDateString()}${p.here ? ` · in ${esc(sp ? sp.name : 'this space')} since ${new Date(p.here.joined).toLocaleDateString()}` : ''}</div>
-    ${!me && p.mutual.length ? `<h4>Spaces you share</h4><div class="small">${p.mutual.map((s) => esc(s.name)).join(' · ')}</div>` : ''}
+    <h4>On comms since</h4><div class="small">${new Date(p.created).toLocaleDateString()}${p.here ? ` · in ${esc(sp ? sp.name : 'this group')} since ${new Date(p.here.joined).toLocaleDateString()}` : ''}</div>
+    ${!me && p.mutual.length ? `<h4>Groups you share</h4><div class="small">${p.mutual.map((s) => esc(s.name)).join(' · ')}</div>` : ''}
     ${me ? '<div class="actions"><button data-x="edit">Edit profile</button></div>' : p.bot ? '' : `<div class="actions pf-acts">
       <button data-x="msg">✉ Message</button>
       ${fr ? `<button data-x="fr" data-v="${fr[1]}" title="${fr[2]}">${fr[0]}${p.friend === 'in' ? ' · Accept' : ''}</button>${p.friend === 'in' ? '<button data-x="fr-no">Not now</button>' : ''}` : '<button data-x="fr" data-v="friend-add">＋ Add friend</button>'}
@@ -75,7 +75,7 @@ function profileSettings(sec) {
       <p class="small faint">A wide picture works best (about 3 : 1), up to 4 MB.</p>
       <label>About me <span class="faint">(people see it on your profile card; **bold**, links and emoji work)</span></label><textarea id="pf-about" rows="4" maxlength="400">${esc(st.about || '')}</textarea>
       <div class="row"><span class="small faint grow" id="pf-n">${(st.about || '').length} / 400</span><button class="primary" id="pf-save">Save</button></div>
-      <p class="small dim">You can have a different name in each space: right-click yourself in the member list of a space and choose <b>Nickname</b>.</p>`;
+      <p class="small dim">You can have a different name in each group: right-click yourself in the people list of a group and choose <b>Nickname</b>.</p>`;
     const save = async (body) => { try { await acc.api('PATCH', '/api/me', body); Object.assign(st, body); draw(); toast('Saved'); } catch (e) { toast(e.message, true); } };
     sec.querySelectorAll('[data-ban]').forEach((x) => (x.onclick = () => save({ banner: x.dataset.ban })));
     $('#pf-col').onchange = (e) => save({ banner: e.target.value });
@@ -124,7 +124,7 @@ async function squarePicture(file) {
 
 async function nickDialog(acc, sp, m) {
   const me = m.id === acc.state.user.id;
-  const v = await ask(me ? `Your nickname in ${sp.name}` : `Nickname for ${m.account_display || m.display}`, [{ id: 'n', label: 'Nickname (empty to use the normal name)', value: m.nick || '' }], 'Save', `<p class="small dim">${me ? 'Only this space sees it. Your name everywhere else stays ' + esc(m.account_display || m.display) + '.' : 'Only this space sees it.'}</p>`);
+  const v = await ask(me ? `Your nickname in ${sp.name}` : `Nickname for ${m.account_display || m.display}`, [{ id: 'n', label: 'Nickname (empty to use the normal name)', value: m.nick || '' }], 'Save', `<p class="small dim">${me ? 'Only this group sees it. Your name everywhere else stays ' + esc(m.account_display || m.display) + '.' : 'Only this group sees it.'}</p>`);
   if (v) acc.api('PUT', `/api/spaces/${sp.id}/members/${m.id}/nick`, { nick: v.n }).catch((e) => toast(e.message, true));
 }
 
@@ -149,11 +149,11 @@ function renderFriends(main, acc) {
     const btn = (p) => p.friend === 'out' ? '<button disabled>Request sent</button>' : p.friend === 'in' ? `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Accept</button>` : `<button class="primary" data-act="friend-accept" data-name="${esc(p.name)}">Add friend</button>`;
     others = `<h4 class="online-head">On ${esc(acc.host)} right now${acc.onlinePeople ? ` · ${ppl.length}` : ''}</h4>` + (!acc.onlinePeople ? '<p class="dim">Looking…</p>' : ppl.length ? ppl.map((p) => `<div class="friend online-person" data-act="profile" data-uid="${p.id}"><div style="position:relative">${avatar(p.display, '', '', p.id)}<span class="sdot ${statusClass(p.status, true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${esc(p.status_text || STATUS[p.status || ''] || 'Online')}</div></div>${btn(p)}</div>`).join('') : '<p class="dim">Nobody else is on right now.</p>') + `<p class="small faint">People can hide themselves from this list in Settings → Privacy.</p>`;
   }
-  const invites = tab === 'requests' ? (acc.state.space_invites || []).map((iv) => `<div class="friend"><div class="tile-mini">${esc(initials(iv.name))}</div><div class="grow" style="min-width:0"><b>${esc(iv.name)}</b><div class="small dim">${esc(iv.from.display)} invited you to this space</div></div><button class="primary" data-act="space-invite-join" data-id="${iv.space_id}">Join</button><button data-act="space-invite-no" data-id="${iv.space_id}">No thanks</button></div>`).join('') : '';
+  const invites = tab === 'requests' ? (acc.state.space_invites || []).map((iv) => `<div class="friend"><div class="tile-mini">${esc(initials(iv.name))}</div><div class="grow" style="min-width:0"><b>${esc(iv.name)}</b><div class="small dim">${esc(iv.from.display)} invited you to this group</div></div><button class="primary" data-act="space-invite-join" data-id="${iv.space_id}">Join</button><button data-act="space-invite-no" data-id="${iv.space_id}">No thanks</button></div>`).join('') : '';
   main.innerHTML = `<div class="main-head"><span class="title">👥 Friends</span><div class="subtabs inline">${[['online', 'Online'], ['all', 'All'], ['requests', 'Requests' + (reqs ? ` <span class="badge sm">${reqs}</span>` : '')], ['blocked', 'Blocked']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="friends-tab" data-tab="${k}">${l}</button>`).join('')}</div></div>
     <div class="friends-page"><div class="row" style="gap:8px"><input id="fr-name" class="grow" placeholder="Add a friend by their name on ${esc(acc.host)}"><button class="primary" data-act="friend-new">Send request</button></div>
     ${tab === 'blocked' ? (blocks.length ? blocks.map((b) => `<div class="friend"><span class="grow mono">${esc(b.addr)}</span><button data-act="unblock" data-addr="${esc(b.addr)}">Unblock</button></div>`).join('') : '<p class="dim">You haven\'t blocked anyone.</p>')
-      : (tab === 'online' ? '<h4 class="online-head">Friends</h4>' : '') + invites + (list.length ? list.map(row).join('') : invites ? '' : `<p class="dim">${tab === 'online' ? 'None of your friends are on right now.' : tab === 'requests' ? 'No friend requests or invitations.' : 'No friends yet. Add people by their name, from Online, or from their profile card (click a name in any space).'}</p>`) + others}</div>`;
+      : (tab === 'online' ? '<h4 class="online-head">Friends</h4>' : '') + invites + (list.length ? list.map(row).join('') : invites ? '' : `<p class="dim">${tab === 'online' ? 'None of your friends are on right now.' : tab === 'requests' ? 'No friend requests or invitations.' : 'No friends yet. Add people by their name, from Online, or from their profile card (click a name in any group).'}</p>`) + others}</div>`;
   $('#right').innerHTML = '';
   const inp = $('#fr-name'); if (inp) inp.onkeydown = (e) => { if (e.key === 'Enter') addFriend(acc, inp.value); };
 }
@@ -187,7 +187,7 @@ async function declineInvite(acc, id) {
 }
 function spaceInviteCard(acc, id) {
   const iv = (acc.state.space_invites || []).find((x) => x.space_id === id); if (!iv) return;
-  const m = modal(`<h3>Join ${esc(iv.name)}?</h3><p><b>${esc(iv.from.display)}</b> <span class="faint">${esc(iv.from.name)}</span> invited you to this space on ${esc(acc.host)}. Once you join, it stays on your left bar.</p>
+  const m = modal(`<h3>Join ${esc(iv.name)}?</h3><p><b>${esc(iv.from.display)}</b> <span class="faint">${esc(iv.from.name)}</span> invited you to this group on ${esc(acc.host)}. Once you join, it stays on your left bar.</p>
     <div class="actions"><button data-x="no" style="margin-right:auto">No thanks</button><button data-x="later">Later</button><button class="primary" data-x="join">Join</button></div>`);
   m.querySelector('[data-x=join]').onclick = () => joinInvite(acc, id);
   m.querySelector('[data-x=no]').onclick = () => declineInvite(acc, id);
@@ -202,12 +202,12 @@ async function invitePeopleDialog(acc, sp) {
     const fids = new Set(friends.map((f) => f.id));
     const others = (acc.onlinePeople || []).filter((p) => !members.has(p.id) && !fids.has(p.id));
     const on = (id) => acc.online.has(id);
-    const row = (p, friend) => `<div class="friend"><div style="position:relative">${avatar(p.display, '', '', p.id)}<span class="sdot ${statusClass(p.status, friend ? on(p.id) : true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${friend ? (on(p.id) ? 'Friend · online' : 'Friend') : 'Online now'}</div></div>${done[p.id] ? `<button disabled>${esc(done[p.id])}</button>` : `<button class="primary" data-add="${p.id}" title="${friend ? 'Adds them straight in: the space shows up on their left bar' : 'The space shows up on their left bar as an invitation they can join'}">${friend ? 'Add' : 'Invite'}</button>`}</div>`;
+    const row = (p, friend) => `<div class="friend"><div style="position:relative">${avatar(p.display, '', '', p.id)}<span class="sdot ${statusClass(p.status, friend ? on(p.id) : true)}"></span></div><div class="grow" style="min-width:0"><b>${esc(p.display)}</b> <span class="faint small">${esc(p.name)}</span><div class="small dim">${friend ? (on(p.id) ? 'Friend · online' : 'Friend') : 'Online now'}</div></div>${done[p.id] ? `<button disabled>${esc(done[p.id])}</button>` : `<button class="primary" data-add="${p.id}" title="${friend ? 'Adds them straight in: the group shows up on their left bar' : 'The group shows up on their left bar as an invitation they can join'}">${friend ? 'Add' : 'Invite'}</button>`}</div>`;
     return `<h4 class="online-head">Your friends</h4>${friends.length ? friends.map((f) => row(f, true)).join('') : '<p class="dim small">No friends to add. Make friends in 👥 Friends.</p>'}
       <h4 class="online-head">Online on ${esc(acc.host)}</h4>${!acc.onlinePeople ? '<p class="dim small">Looking…</p>' : others.length ? others.map((p) => row(p, false)).join('') : '<p class="dim small">Nobody else is on right now.</p>'}`;
   };
   const m = modal(`<h3>Invite people to ${esc(sp.name)}</h3><div class="invite-people">${draw()}</div>
-    <div class="actions"><button data-x="codes" style="margin-right:auto" title="For people who aren't on yet, or are on another host">🔗 Invite codes…</button><button class="primary" data-x="c">Done</button></div>`);
+    <div class="actions"><button data-x="codes" style="margin-right:auto" title="For people who aren't on comms yet, or are on another server">🔗 Invite links…</button><button class="primary" data-x="c">Done</button></div>`);
   const box = m.querySelector('.invite-people');
   const wire = () => box.querySelectorAll('[data-add]').forEach((b) => (b.onclick = async () => {
     const id = +b.dataset.add; b.disabled = true;
@@ -229,7 +229,7 @@ async function reloadFriends(acc) {
 
 // ---------- time-outs ----------
 function myQuiet(acc, sp) { const me = sp && sp.members.find((x) => x.id === acc.state.user.id); return me && me.quiet_until && me.quiet_until > Date.now() ? me.quiet_until : 0; }
-function quietNote(acc, sp) { const q = myQuiet(acc, sp); return q ? `<div class="quiet-note">⏸ You're in a time-out in this space until ${new Date(q).toLocaleString()}. You can read, but not write, react or talk.</div>` : ''; }
+function quietNote(acc, sp) { const q = myQuiet(acc, sp); return q ? `<div class="quiet-note">⏸ You're in a time-out in this group until ${new Date(q).toLocaleString()}. You can read, but not write, react or talk.</div>` : ''; }
 function slowNote(ch) { return ch && ch.slow ? `<span class="slow-tag" title="Slow mode: each person can write once every ${fmtWait(ch.slow)}">🐢 ${fmtWait(ch.slow)}</span>` : ''; }
 function fmtWait(s) { return s >= 3600 ? s / 3600 + ' h' : s >= 60 ? s / 60 + ' min' : s + ' s'; }
 async function timeoutDialog(acc, sp, m) {
@@ -258,43 +258,43 @@ function socialMemberItems(acc, sp, m, items) {
   }
   if (m.id !== me && can(sp, 'timeout') && theirs < mine && theirs < 2) items.push({ label: m.quiet_until ? '⏸ Time-out (on)…' : '⏸ Time-out…', fn: () => timeoutDialog(acc, sp, m) });
 }
-function socialSpaceItems(acc, sp, items) {
+function socialSpaceItems(acc, sp, items, own = items) {
   const at = items.findIndex((i) => /Invite people/.test(i.label));
-  // Invite people… (friends and people online) comes first; the codes to share sit right after it
-  if (can(sp, 'invite')) items.splice(at >= 0 ? at + 1 : 2, 0, { label: '🔗 Invite codes', fn: () => invitesDialog(acc, sp) });
+  // Invite people… (friends and people online) comes first; the links to share sit right after it
+  if (can(sp, 'invite')) items.splice(at >= 0 ? at + 1 : 0, 0, { label: '🔗 Invite links', fn: () => invitesDialog(acc, sp) });
   const mod = [];
   if (can(sp, 'handle_reports')) mod.push({ label: `🚩 Reports${sp.open_reports ? ' (' + sp.open_reports + ')' : ''}`, fn: () => reportsDialog(acc, sp) });
   if (can(sp, 'view_audit')) mod.push({ label: '📜 Activity log', fn: () => auditDialog(acc, sp) });
   if (can(sp, 'manage_filters')) mod.push({ label: '🧹 Automatic filters', fn: () => filtersDialog(acc, sp) });
   if (can(sp, 'manage_emojis') && typeof stickersDialog === 'function') mod.push({ label: '🖼 Stickers', fn: () => stickersDialog(acc, sp) }, { label: '🔉 Sound pad', fn: () => soundsDialog(acc, sp) });
-  const after = items.findIndex((i) => /Emojis/.test(i.label));
-  items.splice(after >= 0 ? after + 1 : items.length - 1, 0, ...mod);
+  const after = own.findIndex((i) => /Emojis/.test(i.label));
+  own.splice(after >= 0 ? after + 1 : Math.max(0, own.length - 1), 0, ...mod);
 }
 
-// ---------- invite codes ----------
+// ---------- invite links (each holds a code) ----------
 async function invitesDialog(acc, sp) {
   let data;
   const load = async () => { data = await acc.api('GET', `/api/spaces/${sp.id}/invites`); };
   try { await load(); } catch (e) { toast(e.message, true); return; }
   const left = (i) => i.spent ? '<span class="err-t">used up or expired</span>' : [i.max_uses ? `${i.uses} / ${i.max_uses} used` : `${i.uses} used`, i.expires ? 'until ' + new Date(i.expires).toLocaleString() : 'never expires'].join(' · ');
   const draw = () => `<div class="row"><h3 class="grow" style="margin:0">✉ Invite people to ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
-    <p class="dim small">They sign in to <b>${esc(acc.host)}</b> (or make an account there), press ＋ and paste a code.</p>
-    <label>The space's main code <span class="faint">(never runs out)</span></label><div class="row"><div class="key grow" style="margin:0">${esc(data.main)}</div><button data-copy="${esc(data.main)}">Copy</button>${can(sp, 'manage_servers') || rank(sp.role) >= 2 ? '<button data-x="reset" title="Make a new main code; the old one stops working">New</button>' : ''}</div>
-    <h4>Codes that run out</h4>
-    <div class="inv-list">${data.invites.map((i) => `<div class="inv ${i.spent ? 'spent' : ''}"><code>${esc(i.code)}</code><div class="grow small">${i.note ? '<b>' + esc(i.note) + '</b> · ' : ''}${left(i)}<div class="faint">by ${esc(i.by || '?')}</div></div>${i.spent ? '' : `<button data-copy="${esc(i.code)}">Copy</button>`}<button class="icon" data-del="${esc(i.code)}" title="Remove">🗑</button></div>`).join('') || '<p class="faint small">None yet.</p>'}</div>
+    <p class="dim small">Send them a link. They open it (or paste it into comms under ＋ Join or make), choose a name, and they're in.</p>
+    <label>The group's main link <span class="faint">(never runs out)</span></label><div class="row"><div class="key grow" style="margin:0;overflow-wrap:anywhere">${esc(inviteLink(acc, data.main))}</div><button data-copy="${esc(inviteLink(acc, data.main))}">Copy</button>${can(sp, 'manage_servers') || rank(sp.role) >= 2 ? '<button data-x="reset" title="Make a new main link; the old one stops working">New</button>' : ''}</div>
+    <h4>Links that run out</h4>
+    <div class="inv-list">${data.invites.map((i) => `<div class="inv ${i.spent ? 'spent' : ''}"><code title="${esc(inviteLink(acc, i.code))}">${esc(i.code)}</code><div class="grow small">${i.note ? '<b>' + esc(i.note) + '</b> · ' : ''}${left(i)}<div class="faint">by ${esc(i.by || '?')}</div></div>${i.spent ? '' : `<button data-copy="${esc(inviteLink(acc, i.code))}">Copy link</button>`}<button class="icon" data-del="${esc(i.code)}" title="Remove">🗑</button></div>`).join('') || '<p class="faint small">None yet.</p>'}</div>
     <div class="grid3"><div><label>Works for</label><select id="iv-h">${[[1, '1 hour'], [6, '6 hours'], [24, '1 day'], [168, '7 days'], [720, '30 days'], [0, 'Ever']].map(([v, l]) => `<option value="${v}" ${v === 24 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label>People who can join with it</label><select id="iv-n">${[[1, '1'], [5, '5'], [10, '10'], [25, '25'], [100, '100'], [0, 'Any number']].map(([v, l]) => `<option value="${v}" ${v === 0 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label>Note <span class="faint">(optional)</span></label><input id="iv-note" maxlength="60" placeholder="for the gaming club"></div></div>
-    <div class="actions"><button class="primary" data-x="new">Make a code</button></div>`;
+    <div class="actions"><button class="primary" data-x="new">Make a link</button></div>`;
   const m = modal(draw(), 'wide');
   const wire = () => {
     m.querySelector('[data-x=c]').onclick = closeModal;
-    m.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast('Invite code copied'); }));
+    m.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { navigator.clipboard.writeText(b.dataset.copy); toast('Invite link copied'); }));
     m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { try { await acc.api('DELETE', '/api/invites/' + b.dataset.del); await load(); m.innerHTML = draw(); wire(); } catch (e) { toast(e.message, true); } }));
     const rs = m.querySelector('[data-x=reset]');
-    if (rs) rs.onclick = async () => { if (!confirm('Make a new main code? The old one stops working.')) return; try { const v = await acc.api('POST', `/api/spaces/${sp.id}/invite`); sp.invite = v.invite; await load(); m.innerHTML = draw(); wire(); } catch (e) { toast(e.message, true); } };
+    if (rs) rs.onclick = async () => { if (!confirm('Make a new main link? The old one stops working.')) return; try { const v = await acc.api('POST', `/api/spaces/${sp.id}/invite`); sp.invite = v.invite; await load(); m.innerHTML = draw(); wire(); } catch (e) { toast(e.message, true); } };
     m.querySelector('[data-x=new]').onclick = async () => {
-      try { const v = await acc.api('POST', `/api/spaces/${sp.id}/invites`, { hours: +$('#iv-h').value, max_uses: +$('#iv-n').value, note: $('#iv-note').value }); navigator.clipboard.writeText(v.code).catch(() => {}); await load(); m.innerHTML = draw(); wire(); toast('Made ' + v.code + ' and copied it'); } catch (e) { toast(e.message, true); }
+      try { const v = await acc.api('POST', `/api/spaces/${sp.id}/invites`, { hours: +$('#iv-h').value, max_uses: +$('#iv-n').value, note: $('#iv-note').value }); navigator.clipboard.writeText(inviteLink(acc, v.code)).catch(() => {}); await load(); m.innerHTML = draw(); wire(); toast('Made a new link and copied it'); } catch (e) { toast(e.message, true); }
     };
   };
   wire();
@@ -304,7 +304,7 @@ async function invitesDialog(acc, sp) {
 const AUDIT = {
   kick: ['👢', 'removed {t}'], ban: ['⛔', 'banned {t}'], unban: ['↩', 'unbanned {t}'], role: ['🛡', 'made {t} {d}'], timeout: ['⏸', 'gave {t} a time-out'], untimeout: ['▶', 'ended the time-out of {t}'],
   nick: ['✎', 'changed the nickname of {t}'], delete_message: ['🗑', 'deleted a message by {t}'], filter: ['🧹', 'filters stopped a message by {t}'], filters: ['🧹', 'changed the automatic filters'],
-  channel_create: ['＋', 'made the channel'], channel_edit: ['⚙', 'edited'], channel_delete: ['🗑', 'deleted the channel'], slow_mode: ['🐢', 'set slow mode'], space_rename: ['✎', 'renamed the space'],
+  channel_create: ['＋', 'made the room'], channel_edit: ['⚙', 'edited'], channel_delete: ['🗑', 'deleted the room'], slow_mode: ['🐢', 'set slow mode'], space_rename: ['✎', 'renamed the group'],
   invite_create: ['✉', 'made an invite code'], invite_delete: ['✉', 'removed an invite code'], invite_reset: ['✉', 'made a new main invite code'], join: ['👋', 'joined'], report_closed: ['🚩', 'closed a report about {t}'],
   sticker_add: ['🖼', 'added a sticker'], sticker_delete: ['🖼', 'removed a sticker'], sound_add: ['🔉', 'added a sound'], sound_delete: ['🔉', 'removed a sound'], stage_speaker: ['🎤', 'brought {t} up to speak'], stage_listener: ['🎧', 'moved {t} back to listening'],
 };
@@ -353,7 +353,7 @@ async function filtersDialog(acc, sp) {
 
 // ---------- reports ----------
 async function reportMsg(acc, id) {
-  const v = await ask('Report this message to the moderators', [{ id: 'r', label: 'What\'s wrong with it? (optional)', value: '' }], 'Report', '<p class="small dim">The moderators of this space see the message, who wrote it, and your note. The writer isn\'t told who reported it.</p>');
+  const v = await ask('Report this message to the moderators', [{ id: 'r', label: 'What\'s wrong with it? (optional)', value: '' }], 'Report', '<p class="small dim">The moderators of this group see the message, who wrote it, and your note. The writer isn\'t told who reported it.</p>');
   if (!v) return;
   try { await acc.api('POST', `/api/messages/${id}/report`, { reason: v.r }); toast('Thanks. The moderators will have a look.'); } catch (e) { toast(e.message, true); }
 }
@@ -373,7 +373,7 @@ async function reportsDialog(acc, sp, closed = false) {
   const close = async (r, outcome) => { try { await acc.api('POST', '/api/reports/' + r.id, { outcome }); closeModal(); reportsDialog(acc, sp, closed); } catch (e) { toast(e.message, true); } };
   m.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => { const r = list[+b.dataset.go]; closeModal(); view.channelId = r.channel_id; go({ kind: 'space', spaceId: sp.id, channelId: r.channel_id, tab: 'channels' }); setTimeout(() => jumpTo && jumpTo(acc, r.message_id), 400); }));
   m.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { const r = list[+b.dataset.del]; if (!confirm('Delete the reported message?')) return; try { await acc.api('DELETE', '/api/messages/' + r.message_id); await close(r, 'deleted the message'); } catch (e) { toast(e.message, true); } }));
-  m.querySelectorAll('[data-to]').forEach((b) => (b.onclick = () => { const r = list[+b.dataset.to]; const mb = sp.members.find((x) => x.id === r.author_id); if (mb) { closeModal(); timeoutDialog(acc, sp, mb); acc.api('POST', '/api/reports/' + r.id, { outcome: 'time-out' }).catch(() => {}); } else toast('They have left the space', true); }));
+  m.querySelectorAll('[data-to]').forEach((b) => (b.onclick = () => { const r = list[+b.dataset.to]; const mb = sp.members.find((x) => x.id === r.author_id); if (mb) { closeModal(); timeoutDialog(acc, sp, mb); acc.api('POST', '/api/reports/' + r.id, { outcome: 'time-out' }).catch(() => {}); } else toast('They have left the group', true); }));
   m.querySelectorAll('[data-ban]').forEach((b) => (b.onclick = async () => { const r = list[+b.dataset.ban]; const name = r.message.author ? r.message.author.display : 'them'; if (!confirm(`Ban ${name} from ${sp.name}?`)) return; try { await acc.api('POST', `/api/spaces/${sp.id}/bans`, { user_id: r.author_id, reason: 'reported: ' + (r.reason || '').slice(0, 150) }); await close(r, 'banned'); } catch (e) { toast(e.message, true); } }));
   m.querySelectorAll('[data-ok]').forEach((b) => (b.onclick = () => close(list[+b.dataset.ok], 'handled')));
   m.querySelectorAll('[data-dis]').forEach((b) => (b.onclick = () => close(list[+b.dataset.dis], 'nothing wrong')));
@@ -404,7 +404,7 @@ function socialEvent(acc, ev) {
         const act = (fn) => () => { const sid = id(); if (sid) fn(acc, sid); else toast('That invitation is no longer there', true); };
         toast(`${ev.from} invited you to ${ev.space}: it's on your left bar`, false, [['Join', act(joinInvite)], ['Decline', act(declineInvite), 'plain']],
           { open: act((a, sid) => { showMain(true); spaceInviteCard(a, sid); }), key: 'space:' + (ev.space_id || ev.space), ms: 60000 });
-        if (typeof notify === 'function') notify(acc, 'Space invitation', `${ev.from} invited you to ${ev.space}`);
+        if (typeof notify === 'function') notify(acc, 'Group invitation', `${ev.from} invited you to ${ev.space}`);
       }
       return true;
     case 'blocks':
@@ -549,7 +549,7 @@ function phoneAlertsSettings(sec) {
     const box = sec.querySelector('#pa-box') || sec.appendChild(Object.assign(document.createElement('div'), { id: 'pa-box' }));
     const free = Android.batteryFree && Android.batteryFree();
     box.innerHTML = `<hr><label class="check"><input type="checkbox" id="pa-on" ${phoneAlertsOn() ? 'checked' : ''}> Alerts while comms is closed</label>
-      <p class="small dim">Mentions, replies to you, private messages, calls and friend requests, even when comms isn't open. Android shows a small "Ready for messages" note while this is on; you can hide it in the phone's notification settings for comms ("Waiting for messages"). Do not disturb and muted channels are respected.</p>
+      <p class="small dim">Mentions, replies to you, private messages, calls and friend requests, even when comms isn't open. Android shows a small "Ready for messages" note while this is on; you can hide it in the phone's notification settings for comms ("Waiting for messages"). Do not disturb and muted rooms are respected.</p>
       ${phoneAlertsOn() ? (free ? '<p class="small ok-t">✓ comms may use the network while the phone sleeps, so alerts arrive on time.</p>' : `<p class="small warn-t">The phone may hold alerts back while it sleeps to save battery.</p><button id="pa-bat">Let alerts arrive on time</button>`) : ''}`;
     $('#pa-on').onchange = (e) => { store.set('phoneAlerts', e.target.checked); syncAlerts(); draw(); };
     const b = $('#pa-bat'); if (b) b.onclick = () => { Android.askBattery(); setTimeout(draw, 4000); };
@@ -718,7 +718,7 @@ function stickerButton(cid) {
 }
 function stickerPicker(el) {
   const acc = curAcc(), sp = acc.space(view.spaceId); if (!sp) return;
-  const r = el.getBoundingClientRect();
+  const r = rectOf(el);
   menu(r.left, r.top - 300, [{ html: `<div class="sticker-grid">${sp.stickers.map((s) => `<button data-st="${s.id}" title="${esc(s.name)}"><img src="${esc(acc.url + s.url)}" alt="${esc(s.name)}"></button>`).join('')}</div>`,
     bind: (d) => d.querySelectorAll('[data-st]').forEach((b) => (b.onclick = async () => {
       closeMenu();
@@ -766,9 +766,9 @@ async function forwardDialog(acc, id) {
   const preview = (m.body || '').slice(0, 200) || (m.files || []).map((f) => (f.voice ? '🎙 voice message' : '📎 ' + f.name)).join(', ');
   const d = modal(`<div class="row"><h3 class="grow" style="margin:0">↪ Forward</h3><button class="icon" data-x="c">✕</button></div>
     <div class="fwd-preview">${fwdLine(fwd)}<div class="small">${esc(preview)}</div></div>
-    <input id="fw-q" placeholder="Find a channel or conversation" autocomplete="off">
+    <input id="fw-q" placeholder="Find a room or chat" autocomplete="off">
     <div class="fw-list" id="fw-list"></div>
-    ${fromDm ? '<p class="small dim">From a private conversation into a channel, the message (and its files) can be read by everyone in that channel and by the host.</p>' : ''}`);
+    ${fromDm ? '<p class="small dim">From a private chat into a room, the message (and its files) can be read by everyone in that room and by the server.</p>' : ''}`);
   d.querySelector('[data-x=c]').onclick = closeModal;
   const draw = () => {
     const q = $('#fw-q').value.trim().toLowerCase();
@@ -861,7 +861,7 @@ function padSounds(c) {
 function soundPadButton(c) { return padSounds(c) ? '<button data-act="sound-pad" title="Play a sound for everyone in the call">🔉 Sounds</button>' : ''; }
 function soundPad(el) {
   const c = Voice.call, sp = padSounds(c); if (!sp) return;
-  const r = el.getBoundingClientRect(), hear = store.get('padHear', true), vol = store.get('padVolume', 0.7);
+  const r = rectOf(el), hear = store.get('padHear', true), vol = store.get('padVolume', 0.7);
   menu(r.left, r.top - 320, [{ html: `<div class="pad-grid">${sp.sounds.map((s) => `<button data-snd="${s.id}" title="${esc(s.name)}"><span class="pad-e">${esc(s.emoji || '🔉')}</span><span class="small">${esc(s.name)}</span></button>`).join('')}</div>
     <div class="row pad-opts small"><label class="row" style="gap:6px"><input type="checkbox" id="pad-hear" ${hear ? 'checked' : ''}> Hear sounds</label><input type="range" id="pad-vol" min="0" max="1" step="0.05" value="${vol}" title="How loud sounds play for you" class="grow"></div>`,
     bind: (d) => {

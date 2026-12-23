@@ -149,7 +149,7 @@ try {
   ok(await A.until(`return [...document.querySelectorAll('.friend:not(.online-person) b')].some(b => b.textContent === 'Bob')`, 5000), 'Friends → Online shows Bob under Friends');
   await B.go('about:blank');
   ok(await A.until(`return ![...document.querySelectorAll('.friend:not(.online-person) b')].some(b => b.textContent === 'Bob')`, 8000), 'when Bob closes comms he leaves the list by himself');
-  await B.go(HOST + '/');
+  await B.eval(`setTimeout(() => history.back(), 50); return 1`); // the browser's Back button
   ok(await A.until(`return [...document.querySelectorAll('.friend:not(.online-person) b')].some(b => b.textContent === 'Bob')`, 15000), 'and when he comes back he shows up again, without Ann reloading');
   await B.until(`return !!document.querySelector('.app .rail') && accounts[0] && accounts[0].conn`, 15000);
 

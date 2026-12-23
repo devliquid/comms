@@ -91,7 +91,7 @@ enum Cmd {
     /// Delete an account from a host (it can be running). Its sessions and space memberships go
     /// with it; spaces it owns must be deleted or handed over first.
     DeleteUser {
-        /// The account's name, e.g. bruce_85.
+        /// The account's name, e.g. ann_85.
         name: String,
         /// The host's data folder (default: $COMMS_DATA or ./comms-data).
         #[arg(long)]

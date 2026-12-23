@@ -76,7 +76,7 @@ async function renderSaved(right, acc, head) {
     const text = m.title ? m.title + ' — ' + plainText(m.body || '') : plainText(m.body || '') || (m.files || []).map((f) => '📎 ' + f.name).join('  ');
     return `<div class="hit" data-act="saved-hit" data-i="${i}">${avatar(m.author.display, 'sm', '', m.author.id)}<div class="grow" style="min-width:0"><div class="small"><b>${esc(m.author.display)}</b> <span class="faint">${where} · ${new Date(m.created).toLocaleDateString()}</span></div><div class="hit-body">${esc(text.slice(0, 300))}</div></div><button class="icon" data-act="unsave" data-i="${i}" title="Remove from Saved">✕</button></div>`;
   };
-  right.innerHTML = `<div class="panel">${head('🔖 Saved')}<div class="messages">${Saved.list.length ? Saved.list.map(row).join('') + '<p class="small faint" style="padding:8px 14px">Saved messages from private conversations are kept on this device only.</p>' : '<div class="empty"><p>Nothing saved yet.</p><p class="small faint">Use 🔖 on any message to keep it here, in spaces and in private conversations.</p></div>'}</div></div>`;
+  right.innerHTML = `<div class="panel">${head('🔖 Saved')}<div class="messages">${Saved.list.length ? Saved.list.map(row).join('') + '<p class="small faint" style="padding:8px 14px">Saved messages from private conversations are kept on this device only.</p>' : '<div class="empty"><p>Nothing saved yet.</p><p class="small faint">Use 🔖 on any message to keep it here, in groups and in private chats.</p></div>'}</div></div>`;
 }
 async function openSaved(acc, m) {
   if (!m) return;
@@ -139,7 +139,7 @@ async function pollVote(acc, pid, mid, i) {
   try { await acc.api('POST', `/api/polls/${pid}/vote`, { options: picks }); } catch (e) { toast(e.message, true); }
 }
 async function pollDialog(acc, cid, preset = '') {
-  if (view.kind !== 'space') { toast('Polls are for channels in a space.', true); return; }
+  if (view.kind !== 'space') { toast('Polls are for rooms in a group.', true); return; }
   const parts = preset.split('|').map((x) => x.trim()).filter(Boolean);
   const opts = parts.length > 1 ? parts.slice(1) : ['', ''];
   const m = modal(`<h3>📊 New poll</h3><label>Question</label><input id="pl-q" maxlength="200" value="${esc(parts[0] || '')}" placeholder="What should we play on Friday?">
@@ -234,7 +234,7 @@ async function slashCommand(acc, cid, text) {
     case 'spoiler': return rest ? `||${rest.replace(/\|\|/g, '|')}||` : null;
     case 'roll': return view.kind === 'space' ? text : localRoll(rest);
     case 'poll': {
-      if (view.kind !== 'space') { toast('Polls are for channels in a space.', true); return null; }
+      if (view.kind !== 'space') { toast('Polls are for rooms in a group.', true); return null; }
       const parts = rest.split('|').map((x) => x.trim()).filter(Boolean);
       if (parts.length >= 3) {
         try { await acc.api('POST', `/api/channels/${view.channelId}/polls`, { question: parts[0], options: parts.slice(1), thread_root: cid === 'thread' ? view.thread : null }); } catch (e) { toast(e.message, true); }
@@ -248,7 +248,7 @@ async function slashCommand(acc, cid, text) {
     }
     case 'help': {
       const w = modal(`<h3>Slash commands</h3><p class="small dim">Type them at the start of a message. Anything else that starts with / is sent as it is.</p><table class="slash-help">${SLASH.filter((c) => view.kind === 'space' || !c[3]).map((c) => `<tr><td><b>/${c[0]}</b> <span class="faint">${esc(c[2])}</span></td><td>${esc(c[1])}</td></tr>`).join('')}</table>
-        <p class="small dim">Also: <code>||hidden text||</code> for a spoiler, <code>\`\`\`js</code> … <code>\`\`\`</code> for code, and <code>:name:</code> for one of the space's own emojis.</p><div class="actions"><button class="primary" data-x="c">Done</button></div>`);
+        <p class="small dim">Also: <code>||hidden text||</code> for a spoiler, <code>\`\`\`js</code> … <code>\`\`\`</code> for code, and <code>:name:</code> for one of the group's own emojis.</p><div class="actions"><button class="primary" data-x="c">Done</button></div>`);
       w.querySelector('[data-x=c]').onclick = closeModal;
       return null;
     }
@@ -282,7 +282,9 @@ function renderForum(main, acc, sp, ch) {
   const data = acc.forum && acc.forum.get(forumKey(ch));
   const tags = ch.tags || [];
   const writer = can(sp, 'send', ch);
-  let h = `<div class="main-head"><span class="title">🗂 ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="icon ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Search ${esc(sp.name)}">🔍</button><button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button><button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Unmute this forum' : 'Mute this forum'}">${chMuted(acc, sp, ch) ? '🔕' : '🔔'}</button>${writer ? `<button class="primary" data-act="forum-new">${view.newPost ? 'Cancel' : '＋ New post'}</button>` : ''}</div>`;
+  let h = `<div class="main-head"><span class="title">🗂 ${esc(ch.name)}</span><span class="topic">${esc(ch.topic || '')}</span><button class="hbtn ${view.panel === 'search' ? 'on' : ''}" data-act="search" title="Find in ${esc(sp.name)}">🔍 Find</button>${moreBox([
+    `<button class="icon ${view.panel === 'saved' ? 'on' : ''}" data-act="saved" title="Saved messages">🔖</button>`,
+    `<button class="icon ${chMuted(acc, sp, ch) ? 'on' : ''}" data-act="mute-ch" data-id="${ch.id}" title="${isMuted(acc, 'ch:' + ch.id) ? 'Turn alerts for this forum back on' : 'No alerts from this forum'}">${chMuted(acc, sp, ch) ? '🔔' : '🔕'}</button>`])}${writer ? `<button class="primary" data-act="forum-new">${view.newPost ? 'Cancel' : '＋ New post'}</button>` : ''}</div>`;
   h += `<div class="forum"><div class="forum-bar"><div class="tags">${['', ...tags].map((t) => `<button class="tag ${Forum.tag === t ? 'on' : ''}" data-act="forum-tag" data-tag="${esc(t)}">${t ? esc(t) : 'All posts'}</button>`).join('')}</div><span class="grow"></span><select id="forum-sort" title="Order"><option value="active">Newest activity</option><option value="new" ${Forum.sort === 'new' ? 'selected' : ''}>Newest posts</option></select></div>`;
   if (view.newPost && writer) {
     h += `<div class="post-new"><input id="fp-title" maxlength="120" placeholder="Title" value="${esc(keep.t || '')}">${tags.length ? `<div class="tags"><span class="small dim">Tags:</span>${tags.map((t) => `<button class="tag fp-tag ${(keep.tags || []).includes(t) ? 'on' : ''}" data-tag="${esc(t)}" type="button">${esc(t)}</button>`).join('')}</div>` : ''}<textarea id="fp-body" rows="5" placeholder="What's it about? Markdown, code blocks and ||spoilers|| work here.">${esc(keep.b || '')}</textarea><div class="row"><span class="grow small faint">Replies go in the post's own thread.</span><button class="primary" data-act="forum-post">Post</button></div></div>`;
@@ -323,9 +325,9 @@ async function rolesDialog(acc, sp) {
     const cols = [{ ...base('member'), label: 'Everyone' }, { ...base('moderator'), label: 'Moderator' }, ...custom.map((r) => ({ ...r, label: r.name }))];
     const admin = rank(sp.role) >= 2;
     const head = cols.map((c, i) => `<th><div class="rcol" ${c.color ? `style="color:${esc(c.color)}"` : ''}>${esc(c.label)}</div>${c.base ? (admin ? '' : '<div class="small faint">admins change it</div>') : `<div class="racts"><button class="icon" data-rename="${c.id}" title="Name and colour">✎</button>${i > 2 ? `<button class="icon" data-up="${c.id}" title="Higher">▲</button>` : ''}${i < cols.length - 1 ? `<button class="icon" data-down="${c.id}" title="Lower">▼</button>` : ''}<button class="icon" data-del="${c.id}" title="Delete the role">🗑</button></div>`}</th>`).join('');
-    const rows = cat.map((p) => `<tr><td>${esc(p.label)}${p.channel ? '' : ' <span class="faint small" title="Set for the whole space; channel permissions can\'t change it">(space)</span>'}</td>${cols.map((c) => `<td><input type="checkbox" data-role="${c.id}" data-perm="${p.key}" ${c.perms.includes(p.key) ? 'checked' : ''} ${(!c.base || admin) && can(sp, p.key) ? '' : 'disabled'}></td>`).join('')}<td class="faint">✓</td></tr>`).join('');
-    return `<div class="row"><h3 class="grow" style="margin:0">🛡 Roles & permissions · ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
-      <p class="small dim">Everyone has the Everyone column. Moderators get theirs on top, and people with a role get that role's too. Higher roles are listed first: you can only change roles below your own and only hand out permissions you have. Admins and the owner can always do everything. To change one channel, open it with ⚙ and press 🛡 Permissions.</p>
+    const rows = cat.map((p) => `<tr><td>${esc(p.label)}${p.channel ? '' : ' <span class="faint small" title="Set for the whole group; room permissions can\'t change it">(group)</span>'}</td>${cols.map((c) => `<td><input type="checkbox" data-role="${c.id}" data-perm="${p.key}" ${c.perms.includes(p.key) ? 'checked' : ''} ${(!c.base || admin) && can(sp, p.key) ? '' : 'disabled'}></td>`).join('')}<td class="faint">✓</td></tr>`).join('');
+    return `<div class="row"><h3 class="grow" style="margin:0">🛡 Who can do what · ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
+      <p class="small dim">Everyone has the Everyone column. Moderators get theirs on top, and people with a role get that role's too. Higher roles are listed first: you can only change roles below your own and only hand out permissions you have. Admins and the owner can always do everything. To change one room, open it with ⚙ and press 🛡 Permissions.</p>
       <div class="matrix-wrap"><table class="matrix"><thead><tr><th></th>${head}<th><div class="rcol">Admin</div></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="actions"><button data-x="new">＋ New role</button><span class="grow"></span><button class="primary" data-x="c">Done</button></div>`;
   };
@@ -360,7 +362,7 @@ async function rolesDialog(acc, sp) {
 }
 function memberRolesDialog(acc, sp, mb) {
   const custom = (sp.roles || []).filter((r) => !r.base).sort((a, b) => b.position - a.position);
-  const m = modal(`<h3>🛡 Roles of ${esc(mb.display)}</h3><p class="small dim">${mb.role === 'member' ? '' : `Also a${mb.role === 'admin' ? 'n' : ''} ${esc(mb.role)} of this space. `}You can give roles that are below your own.</p>
+  const m = modal(`<h3>🛡 Roles of ${esc(mb.display)}</h3><p class="small dim">${mb.role === 'member' ? '' : `Also a${mb.role === 'admin' ? 'n' : ''} ${esc(mb.role)} of this group. `}You can give roles that are below your own.</p>
     ${custom.map((r) => `<label class="check"><input type="checkbox" value="${r.id}" ${(mb.roles || []).includes(r.id) ? 'checked' : ''}> <span ${r.color ? `style="color:${esc(r.color)}"` : ''}>${esc(r.name)}</span></label>`).join('')}
     <div class="err" id="mr-err"></div><div class="actions"><button data-x="c">Cancel</button><button class="primary" data-x="ok">Save</button></div>`);
   m.querySelector('[data-x=c]').onclick = closeModal;
@@ -376,7 +378,7 @@ async function overridesDialog(acc, sp, ch) {
   const cols = [['member', 'Everyone', ''], ['moderator', 'Moderator', ''], ...(sp.roles || []).filter((r) => !r.base).sort((a, b) => b.position - a.position).map((r) => ['role:' + r.id, r.name, r.color])];
   const mark = { allow: '✓', deny: '✕', '': '/' };
   const m = modal(`<div class="row"><h3 class="grow" style="margin:0">🛡 Permissions in ${ch.kind === 'category' ? '' : '#'}${esc(ch.name)}</h3><button class="icon" data-x="c">✕</button></div>
-    <p class="small dim">Click a box to go through <b>/</b> (as everywhere else), <b class="ok">✓</b> (allowed here) and <b class="bad">✕</b> (not allowed here). A ✓ on a role wins over a ✕ on Everyone. Channels inside this one follow these settings unless they have their own. Admins always have every permission.</p>
+    <p class="small dim">Click a box to go through <b>/</b> (as everywhere else), <b class="ok">✓</b> (allowed here) and <b class="bad">✕</b> (not allowed here). A ✓ on a role wins over a ✕ on Everyone. Rooms inside this one follow these settings unless they have their own. Admins always have every permission.</p>
     <div class="matrix-wrap"><table class="matrix ov"><thead><tr><th></th>${cols.map((c) => `<th><div class="rcol" ${c[2] ? `style="color:${esc(c[2])}"` : ''}>${esc(c[1])}</div></th>`).join('')}</tr></thead><tbody>
     ${cat.map((p) => `<tr><td>${esc(p.label)}</td>${cols.map((c) => { const v = state.get(c[0] + '|' + p.key) || ''; return `<td><button class="tri ${v}" data-t="${esc(c[0])}" data-p="${p.key}">${mark[v]}</button></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
     <div class="actions"><button data-x="priv" title="Nobody but admins sees it until you allow roles">🔒 Make private</button><button data-x="clear">Clear all</button><span class="grow"></span><button data-x="c">Cancel</button><button class="primary" data-x="ok">Save</button></div>`, 'wide');
@@ -422,8 +424,8 @@ async function integrationsDialog(acc, sp) {
   try { data = await acc.api('GET', `/api/spaces/${sp.id}/integrations`); } catch (e) { toast(e.message, true); return; }
   const chans = sp.channels.filter((c) => c.kind === 'text' || c.kind === 'forum');
   const url = (h) => acc.url + h.path;
-  const m = modal(`<div class="row"><h3 class="grow" style="margin:0">🔌 Webhooks & bots · ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
-    <h4>Webhooks</h4><p class="small dim">A webhook is a secret address other programs post to: GitHub, a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, your own scripts. Anyone with the address can post in its channel, so keep it private.</p>
+  const m = modal(`<div class="row"><h3 class="grow" style="margin:0">🔌 Bots and connections · ${esc(sp.name)}</h3><button class="icon" data-x="c">✕</button></div>
+    <h4>Webhooks</h4><p class="small dim">A webhook is a secret address other programs post to: GitHub, a 3D printer (OctoPrint, Klipper), Home Assistant, a status page, your own scripts. Anyone with the address can post in its room, so keep it private.</p>
     ${data.webhooks.map((h) => `<div class="intg"><div class="row"><b class="grow">${esc(h.name)}</b><select data-move="${h.id}">${chans.map((c) => `<option value="${c.id}" ${c.id === h.channel_id ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select><button class="icon" data-ren="${h.id}" title="Rename">✎</button><button class="icon" data-delhook="${h.id}" title="Delete">🗑</button></div>
       <div class="row small"><code class="grow hookurl">${esc(url(h))}</code><button class="small" data-copy="${esc(url(h))}">Copy</button><button class="small" data-copy="${esc(url(h) + '/github')}" title="Payload URL for GitHub (content type application/json)">Copy for GitHub</button></div></div>`).join('') || '<p class="faint small">No webhooks yet.</p>'}
     <div class="row intg-new" style="gap:8px"><input id="wh-name" placeholder="Name, like Printer or GitHub" maxlength="40" class="grow"><select id="wh-ch">${chans.map((c) => `<option value="${c.id}" ${c.id === view.channelId ? 'selected' : ''}># ${esc(c.name)}</option>`).join('')}</select><button class="primary" data-x="newhook">＋ Webhook</button></div>
@@ -431,7 +433,7 @@ async function integrationsDialog(acc, sp) {
   -d '{"content": "Print finished: benchy.gcode (42 min)"}' \\
   ${esc(data.webhooks[0] ? url(data.webhooks[0]) : acc.url + '/hooks/ID/KEY')}</pre><p>It takes JSON with <code>content</code> (or <code>text</code>), an optional <code>username</code> to post as, and Discord-style <code>embeds</code> (title, description, url, fields), or plain text. Markdown works. For GitHub, use "Copy for GitHub" as the payload URL with content type <code>application/json</code>: pushes, pull requests, issues, releases and workflow runs show up as short summaries.</p></details>
     <h4>Bots</h4><p class="small dim">Bots are programs with an account of their own, made in Settings → Bots by anyone on ${esc(acc.host)}. What they may do here is set by roles, like for people.</p>
-    ${data.bots.map((b) => `<div class="intg row"><span class="botag">BOT</span><b>${esc(b.display)}</b><span class="faint small grow">@${esc(b.name)}${b.owner ? ' · made by ' + esc(b.owner) : ''}</span><button class="small danger" data-kick="${b.id}">Remove</button></div>`).join('') || '<p class="faint small">No bots in this space.</p>'}
+    ${data.bots.map((b) => `<div class="intg row"><span class="botag">BOT</span><b>${esc(b.display)}</b><span class="faint small grow">@${esc(b.name)}${b.owner ? ' · made by ' + esc(b.owner) : ''}</span><button class="small danger" data-kick="${b.id}">Remove</button></div>`).join('') || '<p class="faint small">No bots in this group.</p>'}
     <div class="row" style="gap:8px"><input id="bt-name" placeholder="The bot's name, like trivia-bot" class="grow"><button class="primary" data-x="addbot">＋ Add bot</button></div>
     <div class="err" id="ig-err"></div>`, 'wide');
   const again = () => integrationsDialog(acc, sp);
@@ -457,15 +459,15 @@ const bot = new Bot({ host: '${esc(acc.host)}', token: process.env.COMMS_BOT_TOK
 bot.command('ping', (msg) => msg.reply('pong'));
 bot.command('roll', (msg) => msg.reply('/roll ' + (msg.text.split(' ')[1] || '1d20')));
 await bot.start();</pre>`;
-  sec.innerHTML = `<p class="dim small">Bots are programs that chat: quiz games, dice, welcome messages, word filters, reminders. Each bot has its own account on <b>${esc(acc.host)}</b> and a key your program signs in with. Then someone who manages integrations in a space adds it there (space menu → Webhooks & bots). Bots can post, react, edit and delete their messages, make polls, and kick or ban if a role allows it. They can't join voice calls, so music bots aren't possible.</p>
-    <div id="bot-list">${bots.map((b) => `<div class="intg"><div class="row"><span class="botag">BOT</span><b>${esc(b.display)}</b><span class="faint small grow">@${esc(b.name)} · ${b.spaces.length ? 'in ' + b.spaces.map((s) => esc(s.name)).join(', ') : 'not in any space yet'}</span><button class="small" data-ren="${b.id}">Rename</button><button class="small" data-key="${b.id}">New key</button><button class="small danger" data-del="${b.id}">Delete</button></div></div>`).join('') || '<p class="faint">You have no bots yet.</p>'}</div>
+  sec.innerHTML = `<p class="dim small">Bots are programs that chat: quiz games, dice, welcome messages, word filters, reminders. Each bot has its own account on <b>${esc(acc.host)}</b> and a key your program signs in with. Then someone who manages integrations in a group adds it there (the group's ▾ More → Bots and connections). Bots can post, react, edit and delete their messages, make polls, and kick or ban if a role allows it. They can't join voice calls, so music bots aren't possible.</p>
+    <div id="bot-list">${bots.map((b) => `<div class="intg"><div class="row"><span class="botag">BOT</span><b>${esc(b.display)}</b><span class="faint small grow">@${esc(b.name)} · ${b.spaces.length ? 'in ' + b.spaces.map((s) => esc(s.name)).join(', ') : 'not in any group yet'}</span><button class="small" data-ren="${b.id}">Rename</button><button class="small" data-key="${b.id}">New key</button><button class="small danger" data-del="${b.id}">Delete</button></div></div>`).join('') || '<p class="faint">You have no bots yet.</p>'}</div>
     <div class="row" style="gap:8px;margin-top:8px"><input id="bot-name" placeholder="name (like trivia-bot)" maxlength="32" class="grow"><input id="bot-disp" placeholder="shown name (like Trivia)" maxlength="40" class="grow"><button class="primary" id="bot-new">＋ New bot</button></div><div class="err" id="bot-err"></div><div id="bot-out"></div>
     <p class="small faint">The bot kit, the full guide and two example bots are on every host: <a href="${esc(acc.url)}/sdk/bot-api.md" target="_blank" rel="noopener">the guide</a>, <a href="${esc(acc.url)}/sdk/comms-bot.mjs" target="_blank" rel="noopener">comms-bot.mjs</a>, <a href="${esc(acc.url)}/sdk/dice-and-trivia.mjs" target="_blank" rel="noopener">dice-and-trivia.mjs</a> and <a href="${esc(acc.url)}/sdk/word-filter.mjs" target="_blank" rel="noopener">word-filter.mjs</a>.</p>`;
   const show = (token, name) => { $('#bot-out').innerHTML = start(token, name); $('#bot-copy').onclick = () => navigator.clipboard.writeText(token).then(() => toast('Key copied')); };
   $('#bot-new').onclick = async () => { try { const b = await acc.api('POST', '/api/bots', { name: $('#bot-name').value, display: $('#bot-disp').value }); await botsSettings(sec); show(b.token, b.display); } catch (e) { $('#bot-err').textContent = e.message; } };
   sec.querySelectorAll('[data-key]').forEach((b) => (b.onclick = async () => { if (!confirm('Make a new key? The old one stops working at once.')) return; try { const v = await acc.api('POST', `/api/bots/${b.dataset.key}/token`); show(v.token, bots.find((x) => x.id === +b.dataset.key).display); } catch (e) { toast(e.message, true); } }));
   sec.querySelectorAll('[data-ren]').forEach((b) => (b.onclick = async () => { const bot = bots.find((x) => x.id === +b.dataset.ren); const v = await ask('Rename bot', [{ id: 'n', label: 'Shown name', value: bot.display }], 'Save'); if (v) { try { await acc.api('PATCH', '/api/bots/' + bot.id, { display: v.n }); } catch (e) { toast(e.message, true); } settingsDialog('bots'); } else settingsDialog('bots'); }));
-  sec.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { if (!confirm('Delete this bot? It leaves every space and its key stops working. Its old messages stay.')) return; try { await acc.api('DELETE', '/api/bots/' + b.dataset.del); botsSettings(sec); } catch (e) { toast(e.message, true); } }));
+  sec.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => { if (!confirm('Delete this bot? It leaves every group and its key stops working. Its old messages stay.')) return; try { await acc.api('DELETE', '/api/bots/' + b.dataset.del); botsSettings(sec); } catch (e) { toast(e.message, true); } }));
 }
 function chatSettings(sec) {
   const ck = (id, key, label, def) => `<label class="check"><input type="checkbox" id="${id}" data-key="${key}" ${store.get(key, def) ? 'checked' : ''}> ${label}</label>`;

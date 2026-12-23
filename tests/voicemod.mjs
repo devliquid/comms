@@ -114,7 +114,7 @@ try {
   console.log('the owner right-clicks Bob in the voice channel');
   ok(await rightClick(A, `.vu[data-uid="${bobId}"]`), 'a menu opens');
   let items = await menuItems(A);
-  for (const want of [/Profile/, /Message privately/, /Mention/, /Nickname/, /Add friend/, /Block/, /Mute for everyone/, /Deafen/, /Move to another voice channel/, /Disconnect/, /Time-out/, /Make moderator/, /Remove from space/, /Ban from space/, /Copy user ID/, /Copy name/])
+  for (const want of [/Profile/, /Message privately/, /Mention/, /Nickname/, /Add friend/, /Block/, /Mute for everyone/, /Deafen/, /Move to another talk room/, /Disconnect/, /Time-out/, /Make moderator/, /Remove from the group/, /Ban from the group/, /Copy user ID/, /Copy name/])
     ok(items.some((t) => want.test(t)), 'it has ' + want.source.replace(/\\/g, ''));
   ok(await A.eval(`return !!document.querySelector('#menu input[type=range]')`), 'and Bob\u2019s volume slider, since he is in her call');
   ok(await A.eval(`return document.querySelectorAll('#menu hr').length >= 3`), 'grouped with lines between the parts');

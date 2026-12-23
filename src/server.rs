@@ -813,7 +813,7 @@ async fn create_space(State(s): S, h: HeaderMap, Json(r): Json<NameReq>) -> R {
     c.execute("INSERT INTO channels(space_id, parent_id, name, kind, position) VALUES(?1,?2,'Hangout','voice',1)", params![id, cat]).map_err(dberr)?;
     c.execute(
         "INSERT INTO wiki(space_id, slug, title, body, position, updated_by, updated) VALUES(?1,'welcome','Welcome',?2,0,?3,?4)",
-        params![id, format!("# Welcome to {name}\n\nUse the wiki for rules, guides and answers that should not get lost in chat.\n\nTo learn how comms works, open **How to use comms** at the top of this list.\n"), u.id, now],
+        params![id, format!("# Welcome to {name}\n\nUse these notes for rules, guides and answers that should not get lost in chat.\n\nTo learn how comms works, open **How to use comms** at the top of this list.\n"), u.id, now],
     )
     .map_err(dberr)?;
     Ok(Json(db::space_json(&c, id, u.id).unwrap_or_default()))
@@ -922,7 +922,7 @@ async fn delete_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
 async fn leave_space(State(s): S, h: HeaderMap, Path(id): Path<i64>) -> R {
     let u = s.auth(&h)?;
     if need_role(&s, id, u.id, false)? == "owner" {
-        return Err(bad("the owner cannot leave; delete the space instead"));
+        return Err(bad("the owner cannot leave; delete the group instead"));
     }
     s.db.lock().unwrap().execute("DELETE FROM members WHERE space_id=?1 AND user_id=?2", params![id, u.id]).map_err(dberr)?;
     s.push(&[u.id], &json!({"t": "space_removed", "space": id}));
@@ -1069,15 +1069,15 @@ fn check_parent(c: &Connection, space: i64, parent: Option<i64>, me: Option<i64>
     let mut depth = 0;
     while let Some(id) = p {
         if Some(id) == me {
-            return Err(bad("a channel cannot go inside itself"));
+            return Err(bad("a room cannot go inside itself"));
         }
         let (sp, next): (i64, Option<i64>) = c.query_row("SELECT space_id, parent_id FROM channels WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(dberr)?.ok_or_else(not_found)?;
         if sp != space {
-            return Err(bad("that channel is in another space"));
+            return Err(bad("that room is in another group"));
         }
         depth += 1;
         if depth > 6 {
-            return Err(bad("channels nest at most 6 deep"));
+            return Err(bad("rooms nest at most 6 deep"));
         }
         p = next;
     }
@@ -1089,7 +1089,7 @@ async fn create_channel(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r):
     need(&s, id, u.id, "manage_channels")?;
     let kind = r.kind.clone().unwrap_or("text".into());
     if !["text", "voice", "category", "forum", "stage"].contains(&kind.as_str()) {
-        return Err(bad("channels are text, forum, voice, stage or category"));
+        return Err(bad("rooms are text, forum, voice, stage or category"));
     }
     let tags = clean_tags(r.tags.as_deref().unwrap_or(&[]));
     let name = clean_name(&r.name.unwrap_or_default(), 60)?;
@@ -1319,7 +1319,7 @@ pub(crate) fn create_message(s: &AppState, u: &User, id: i64, r: PostReq, as_nam
         return Err(ApiErr(StatusCode::FORBIDDEN, "you can't mention @everyone here".into()));
     }
     if kind != "text" && kind != "forum" {
-        return Err(bad("messages go in text channels"));
+        return Err(bad("messages go in chat rooms"));
     }
     let (msg, audience) = {
         let c = s.db.lock().unwrap();
@@ -1524,7 +1524,7 @@ async fn pin_message(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): Js
         if r.pinned {
             let n: i64 = c.query_row("SELECT COUNT(*) FROM messages WHERE channel_id=?1 AND pinned_at IS NOT NULL", [channel], |r| r.get(0)).map_err(dberr)?;
             if n >= 50 {
-                return Err(bad("a channel can have 50 pinned messages; unpin one first"));
+                return Err(bad("a room can have 50 pinned messages; unpin one first"));
             }
             c.execute("UPDATE messages SET pinned_at=?1, pinned_by=?2 WHERE id=?3", params![db::now(), u.id, id]).map_err(dberr)?;
         } else {
@@ -1718,7 +1718,7 @@ async fn create_event(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r): J
     }
     let (_, kind, px) = need_in(&s, id, u.id, "send")?;
     if kind != "text" {
-        return Err(bad("events go in text channels"));
+        return Err(bad("events go in chat rooms"));
     }
     let (msg, members) = {
         let c = s.db.lock().unwrap();
@@ -1959,7 +1959,7 @@ async fn add_game_server(State(s): S, h: HeaderMap, Path(id): Path<i64>, Json(r)
         let c = s.db.lock().unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM game_servers WHERE space_id=?1", [id], |r| r.get(0)).map_err(dberr)?;
         if n >= 25 {
-            return Err(bad("a space can list 25 servers"));
+            return Err(bad("a group can list 25 servers"));
         }
         c.execute(
             "INSERT INTO game_servers(space_id, name, game, query, address, port, query_port, console, console_port, console_password, position, created, kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",

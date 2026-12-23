@@ -215,7 +215,7 @@ pub async fn add_to_space(State(s): S, h: HeaderMap, Path(space): Path<i64>, Jso
             return Err(ApiErr(StatusCode::FORBIDDEN, "you can't add this person".into()));
         }
         if c.query_row("SELECT 1 FROM members WHERE space_id=?1 AND user_id=?2", params![space, r.user_id], |_| Ok(())).is_ok() {
-            return Err(bad(&format!("{display} is already in this space")));
+            return Err(bad(&format!("{display} is already in this group")));
         }
         if c.query_row("SELECT 1 FROM bans WHERE space_id=?1 AND user_id=?2", params![space, r.user_id], |_| Ok(())).is_ok() {
             return Err(ApiErr(StatusCode::FORBIDDEN, format!("{display} is banned from this space")));
