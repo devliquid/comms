@@ -14,6 +14,9 @@ fn places() -> Option<(PathBuf, Option<PathBuf>)> {
     if std::env::var_os("COMMS_HEADLESS").is_some() {
         return None;
     }
+    if cfg!(target_os = "macos") {
+        return None; // a Mac program lives in Applications and the Dock
+    }
     let desktop = dirs::desktop_dir()?;
     #[cfg(windows)]
     let menu = dirs::data_dir().map(|d| d.join("Microsoft").join("Windows").join("Start Menu").join("Programs"));

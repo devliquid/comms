@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>comms</string>
+  <key>CFBundleDisplayName</key><string>comms</string>
+  <key>CFBundleIdentifier</key><string>com.devliquid.comms</string>
+  <key>CFBundleExecutable</key><string>comms</string>
+  <key>CFBundleIconFile</key><string>comms</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>NSHumanReadableCopyright</key><string>Free software; see LICENSE.txt</string>
+  <key>LSMinimumSystemVersion</key><string>11.3</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
+  <key>NSMicrophoneUsageDescription</key><string>So the people in your calls can hear you, and for voice messages and voice typing.</string>
+  <key>NSCameraUsageDescription</key><string>So the people in your calls can see you when you turn your camera on.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>comms saves the files you download here.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>To send the files you choose.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>To send the files you choose.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>To send the files you choose.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>To send the files you choose.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>To reach comms servers and the people in your calls on your own network.</string>
+</dict></plist>

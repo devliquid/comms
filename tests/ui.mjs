@@ -139,7 +139,7 @@ try {
     const v = await B.eval(`const p = [...Voice.call.peers.values()][0]; const s = await p.pc.getStats(); let r = null; s.forEach(x => { if (x.type === 'inbound-rtp' && x.kind === 'video') r = { w: x.frameWidth, h: x.frameHeight, fps: x.framesPerSecond }; }); return r;`);
     ok(v && v.w > 0, `video arrives (${v ? v.w + 'x' + v.h + ' @ ' + v.fps + ' fps' : 'none'})`);
     const enc = await A.eval(`const p = [...Voice.call.peers.values()][0]; const s = p.pc.getSenders().find(s => s.track && s.track.kind === 'video'); const e = s.getParameters().encodings[0]; return e.maxBitrate + '/' + e.maxFramerate;`);
-    ok(enc === '8000000/60', 'screen share sent at 1080p60 settings (8 Mbit/s, 60 fps)');
+    ok(enc === '8000000/60', 'screen share sent at 1080p60 settings (8 Mbit/s, 60 fps): ' + enc);
   } else console.log('  skip screen share in headless browser: ' + shared);
   await B.shot('06-call.png');
   await A.shot('06-call-ann.png');

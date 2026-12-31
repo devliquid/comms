@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>comms overlay</title>
 <style>
-  /* The game overlay (Windows app): who's in the call, who's talking, mute and deafen.
+  /* The game overlay (Windows and Mac app): who's in the call, who's talking, mute and deafen.
      Drag it anywhere by its top bar; it stays where it is left. */
-  html, body { margin: 0; background: transparent; overflow: hidden; font: 13px/1.3 "Segoe UI", system-ui, sans-serif; color: #e6edf3; user-select: none; }
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 13px/1.3 "Segoe UI", system-ui, sans-serif; color: #e6edf3; -webkit-user-select: none; user-select: none; }
   #box { display: inline-block; min-width: 190px; max-width: 280px; background: rgba(13, 17, 23, var(--alpha, 0.85)); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; overflow: hidden; }
   #grip { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: rgba(255, 255, 255, 0.06); cursor: move; }
   #grip .dots { opacity: 0.5; letter-spacing: -2px; font-size: 11px; }

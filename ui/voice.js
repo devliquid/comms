@@ -203,9 +203,11 @@ class Call {
     // addTrack fires negotiationneeded; the first offer goes out from there.
   }
 
-  tuneSender(sender, kind) {
+  tuneSender(sender, kind, left = 40) {
     const params = sender.getParameters();
-    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+    // Macs take this only once the two sides have agreed on the connection
+    const later = () => { if (left && !this.closed && sender.track) setTimeout(() => this.tuneSender(sender, kind, left - 1), 250); };
+    if (!params.encodings || !params.encodings.length) { if (/AppleWebKit(?!.*Chrom)/.test(navigator.userAgent)) return later(); params.encodings = [{}]; }
     if (kind === 'mic') params.encodings[0].maxBitrate = 128000;
     else if (kind === 'camera') params.encodings[0].maxBitrate = 2500000;
     else {
@@ -215,7 +217,7 @@ class Call {
       params.degradationPreference = this.screenMotion ? 'maintain-framerate' : 'balanced';
       if (kind === 'screen-audio') params.encodings[0].maxBitrate = 192000;
     }
-    sender.setParameters(params).catch(() => {});
+    sender.setParameters(params).catch(later);
   }
 
   kindMap() {

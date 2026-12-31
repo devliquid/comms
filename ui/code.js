@@ -80,7 +80,7 @@ const Code = (() => {
     const push = (cls, t) => { if (t) out.push([cls, t]); };
     if (L.plain) return [['', code]];
     if (L.diff) {
-      for (const line of code.split(/(?<=\n)/)) push(/^\+(?!\+\+)/.test(line) ? 'add' : /^-(?!--)/.test(line) ? 'del' : /^(@@|diff |index |\+\+\+|---)/.test(line) ? 'meta' : '', line);
+      for (const line of (code.match(/[^\n]*\n|[^\n]+$/g) || [])) push(/^\+(?!\+\+)/.test(line) ? 'add' : /^-(?!--)/.test(line) ? 'del' : /^(@@|diff |index |\+\+\+|---)/.test(line) ? 'meta' : '', line);
       return out;
     }
     if (L.markup) {

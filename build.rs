@@ -14,4 +14,18 @@ fn main() {
             println!("cargo:warning=the program icon could not be added: {e}");
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        // Mac: the window
+        println!("cargo:rerun-if-changed=src/mac.m");
+        let mut c = cc::Build::new();
+        c.file("src/mac.m").flag("-fobjc-arc").define("COMMS_VERSION", Some(format!("\"{}\"", env!("CARGO_PKG_VERSION")).as_str()));
+        if std::env::var_os("CARGO_FEATURE_DRIVE").is_some() {
+            c.define("COMMS_DRIVE", None);
+        }
+        c.compile("comms_mac");
+        for f in ["Cocoa", "WebKit", "UserNotifications", "CoreGraphics"] {
+            println!("cargo:rustc-link-lib=framework={f}");
+        }
+    }
 }

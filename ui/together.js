@@ -280,7 +280,7 @@ const Replay = {
   },
   start() {
     if (typeof MediaRecorder === 'undefined') return;
-    const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+    const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
     let rec;
     try { rec = new MediaRecorder(new MediaStream(Replay.stream.getTracks().filter((t) => t.readyState === 'live')), { mimeType: type, videoBitsPerSecond: 2500000 }); } catch (e) { return; }
     const r = { rec, chunks: [], started: Date.now(), type: type || 'video/webm' };
@@ -302,9 +302,10 @@ const Replay = {
     await done;
     Replay.start(); // keep going
     const secs = Math.round((now - r.started) / 1000);
-    const blob = new Blob(r.chunks, { type: 'video/webm' });
+    const kind = r.type.split(';')[0], ext = kind === 'video/mp4' ? 'mp4' : 'webm'; // WebKit (Mac) records mp4
+    const blob = new Blob(r.chunks, { type: kind });
     const stamp = new Date().toTimeString().slice(0, 5).replace(':', '.');
-    const file = new File([blob], `replay ${Replay.label.replace(/[^\w' -]/g, '')} ${stamp}.webm`, { type: 'video/webm' });
+    const file = new File([blob], `replay ${Replay.label.replace(/[^\w' -]/g, '')} ${stamp}.${ext}`, { type: kind });
     window.lastReplay = { size: blob.size, secs };
     const room = Voice.call ? Voice.call.room : '';
     view.stage = false;

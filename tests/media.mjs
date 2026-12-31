@@ -350,7 +350,7 @@ try {
   await sleep(5000);
   ok(await B.eval(`return commsReplay.recs.length <= 4 && commsReplay.recs.every(r => Date.now() - r.started <= commsReplay.life + 1500)`), 'old recordings are let go');
   await B.eval(`document.querySelector('.vtile [data-act=replay]').click(); return 1`);
-  ok(await B.until(`const f = (pending.main || []).find(f => /^replay Ann's screen/.test(f.name)); return f && f.size > 2000 && f.type === 'video/webm'`, 10000), '⏺ puts a clip of Ann\'s screen in Bob\'s message box');
+  ok(await B.until(`const f = (pending.main || []).find(f => /^replay Ann's screen/.test(f.name)); return f && f.size > 2000 && /^video.(webm|mp4)$/.test(f.type)`, 10000), '⏺ puts a clip of Ann\'s screen in Bob\'s message box');
   ok(await B.eval(`return window.lastReplay.secs >= 4 && window.lastReplay.secs <= 9`), 'it holds the last few seconds (' + await B.eval(`return window.lastReplay.secs`) + ' s here; 30 to 45 s normally)');
   await B.eval(`await send('main'); return 1`);
   ok(await B.until(`return [...document.querySelectorAll('#msgs .play-file[data-kind=video]')].some(l => /replay Ann/.test(l.textContent))`, 15000), 'sent, it shows in the chat with ▶');
@@ -385,9 +385,9 @@ try {
   await guesser.eval(`const c = document.querySelector('canvas.pg-board'); const r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + 50, clientY: r.top + 50, pointerId: 6, bubbles: true })); c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + 200, clientY: r.top + 80, pointerId: 6, bubbles: true })); c.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + 200, clientY: r.top + 80, pointerId: 6, bubbles: true })); return 1`);
   await sleep(400);
   ok(await drawer.eval(`return commsTogether.kept.gboard.list.every(s => s.p.length > 4)`), 'the guesser can\'t draw');
-  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = 'definitely wrong'; document.querySelector('.pg-guess').requestSubmit(); return 1`);
+  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = 'definitely wrong'; document.querySelector('.pg-guess').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return 1`);
   ok(await drawer.until(`return [...document.querySelectorAll('.pg-feed div')].some(d => d.textContent.includes('definitely wrong'))`), 'a wrong guess shows for everyone');
-  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = ${JSON.stringify(sk.word.toUpperCase() + ' ')}; document.querySelector('.pg-guess').requestSubmit(); return 1`);
+  await guesser.eval(`const i = document.querySelector('.pg-guess input'); i.value = ${JSON.stringify(sk.word.toUpperCase() + ' ')}; document.querySelector('.pg-guess').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); return 1`);
   ok(await A.until(`const s = commsTogether.kept.game.state; return s.phase === 'reveal' && s.word === ${JSON.stringify(sk.word)}`, 6000), 'the right guess (any case) ends the round and shows the word');
   ok(await B.until(`const s = commsTogether.kept.game.state.scores; return s.length === 2 && s.every(x => x.pts > 0)`), 'both the guesser and the drawer score');
   await A.shot('party-sketch.png');

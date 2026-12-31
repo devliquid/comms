@@ -21,6 +21,8 @@ pub fn appimage() -> Option<PathBuf> {
 pub fn asset_name() -> &'static str {
     if cfg!(windows) {
         "comms-windows-x64.exe"
+    } else if cfg!(target_os = "macos") {
+        "comms-mac.dmg"
     } else if appimage().is_some() {
         if cfg!(target_arch = "aarch64") { "comms-aarch64.AppImage" } else { "comms-x86_64.AppImage" }
     } else if cfg!(target_arch = "aarch64") {
@@ -97,7 +99,96 @@ pub fn check() -> Result<UpdateInfo, String> {
     })
 }
 
+/// The .app this runs from, unless it is still on the disk it was downloaded as.
+#[cfg(target_os = "macos")]
+fn mac_app() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let a = me.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))?.to_path_buf();
+    (!a.starts_with("/Volumes") && !a.components().any(|c| c.as_os_str() == "AppTranslocation")).then_some(a)
+}
+
+/// On a Mac everything happens before comms closes, so a problem can still be shown: the new
+/// comms must match its checksum, carry the same signature as this one and run on this Mac.
+/// Then it takes this one's place and opens as soon as this one has closed.
+#[cfg(target_os = "macos")]
+pub fn hand_over(info: &UpdateInfo) -> Result<(), String> {
+    use std::process::Stdio;
+    let url = info.url.clone().ok_or("this release has no build for this system")?;
+    let sha = info.sha256_url.clone().ok_or("this release has no checksum")?;
+    let v = info.latest.clone().unwrap_or_default();
+    let me = mac_app().ok_or("comms is still running from the download. Quit it, move it into Applications, and open it from there.")?;
+    let run = |c: &mut Command| c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+    let home = crate::home();
+    let dir = home.join("update");
+    let (dmg, disk) = (dir.join("comms-mac.dmg"), dir.join("disk"));
+    let close = || {
+        for i in 0..8 {
+            if !disk.exists() || std::fs::remove_dir(&disk).is_ok() {
+                break;
+            }
+            let mut c = Command::new("/usr/bin/hdiutil");
+            c.arg("detach").arg(&disk);
+            if i > 3 {
+                c.arg("-force");
+            }
+            if !run(&mut c) {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        }
+        // never through a disk that is still open
+        if !disk.exists() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    };
+    close(); // left by a try that was cut off
+    std::fs::create_dir_all(&disk).map_err(|e| format!("could not save the update: {e}"))?;
+    let (new, old) = (me.with_file_name(".comms.new.app"), me.with_file_name(".comms.old.app"));
+    let r = (|| -> Result<(), String> {
+        log(&home, &format!("update: downloading {url}"));
+        curl(&["-o", &dmg.display().to_string(), &url])?;
+        let want = String::from_utf8_lossy(&curl(&[&sha])?).split_whitespace().next().unwrap_or("").to_lowercase();
+        let got = hex::encode(Sha256::digest(std::fs::read(&dmg).map_err(|e| e.to_string())?));
+        if want != got {
+            return Err("the download was damaged; nothing was changed".into());
+        }
+        if !run(Command::new("/usr/bin/hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(&disk).arg(&dmg)) {
+            return Err("the download could not be opened; nothing was changed".into());
+        }
+        let _ = (std::fs::remove_dir_all(&new), std::fs::remove_dir_all(&old));
+        if !run(Command::new("/usr/bin/ditto").arg(disk.join("comms.app")).arg(&new)) {
+            return Err(format!("could not save the update in {}: is there enough room, and may you change that folder?", me.parent().unwrap_or(&me).display()));
+        }
+        let mine = Command::new("/usr/bin/codesign").args(["-d", "-r-"]).arg(&me).output().map_err(|e| e.to_string())?;
+        let mine = String::from_utf8_lossy(&mine.stdout).lines().find_map(|l| l.split_once("designated => ").map(|d| d.1.to_string())).ok_or("this copy of comms has no signature to compare with; get the new version from the releases page")?;
+        if !run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict", "-R", &format!("={mine}")]).arg(&new)) {
+            return Err("the download does not carry our signature; nothing was changed".into());
+        }
+        let o = Command::new(new.join("Contents/MacOS/comms")).arg("--version").output();
+        if !o.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == format!("comms {v}")) {
+            return Err("the new version does not run on this Mac; nothing was changed".into());
+        }
+        let put = |e: std::io::Error| if e.kind() == std::io::ErrorKind::PermissionDenied { "the Mac did not allow the update. Allow comms in the system settings under Privacy & Security, App Management, then try again.".to_string() } else { format!("could not put the new version in place: {e}") };
+        std::fs::rename(&me, &old).map_err(put)?;
+        std::fs::rename(&new, &me).map_err(|e| {
+            let _ = std::fs::rename(&old, &me);
+            put(e)
+        })
+    })();
+    close();
+    let _ = std::fs::remove_dir_all(if r.is_err() { &new } else { &old });
+    if let Err(e) = r {
+        log(&home, &format!("update failed: {e}"));
+        return Err(e);
+    }
+    log(&home, "update: installed; comms opens again");
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.2; n=$((n+1)); done; exec /usr/bin/open \"$2\"", "comms", &std::process::id().to_string()]).arg(&me);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn().map(|_| ()).map_err(|e| format!("the new version is in place; open comms again yourself: {e}"))
+}
+
 /// Starts the updater from a temp copy of this program. The caller then shuts down.
+#[cfg(not(target_os = "macos"))]
 pub fn hand_over(info: &UpdateInfo) -> Result<(), String> {
     let url = info.url.clone().ok_or("this release has no build for this system")?;
     let sha = info.sha256_url.clone().ok_or("this release has no checksum")?;

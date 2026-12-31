@@ -46,8 +46,8 @@ struct Local {
     overlay_cmds: tokio::sync::broadcast::Sender<String>,
 }
 
-/// What the page asks of the app's windows (Windows; elsewhere there are none).
-#[cfg_attr(not(windows), allow(dead_code))]
+/// What the page asks of the app's windows (Windows and Mac; elsewhere there are none).
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub enum UiCmd {
     Show,
     Overlay(bool),
@@ -116,8 +116,9 @@ async fn info(State(l): State<Arc<Local>>) -> Json<Value> {
     let running = l.hosting.lock().unwrap().as_ref().map(|(h, a)| (!h.is_finished(), a.clone()));
     Json(json!({
         "app": true, "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
-        "dictation": crate::dictate::available(), "global_ptt": cfg!(windows),
-        "overlay": cfg!(windows) && l.show.lock().unwrap().is_some(),
+        "dictation": crate::dictate::available(), "global_ptt": cfg!(any(windows, target_os = "macos")),
+        "native_notify": cfg!(target_os = "macos") && l.show.lock().unwrap().is_some(),
+        "overlay": cfg!(any(windows, target_os = "macos")) && l.show.lock().unwrap().is_some(),
         "hosting": {"on": s.host_on, "port": s.host_port.unwrap_or(8740), "name": s.host_name, "address": s.host_address,
                     "running": running.as_ref().map(|r| r.0).unwrap_or(false), "url": running.map(|r| crate::server::host_url(&r.1)),
                     "error": l.host_error.lock().unwrap().clone(), "lan_ip": lan_ip(),
@@ -219,6 +220,9 @@ async fn install_update() -> Json<Value> {
         Ok(()) => {
             tokio::spawn(async {
                 tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                #[cfg(target_os = "macos")]
+                crate::window_mac::quit();
+                #[cfg(not(target_os = "macos"))]
                 std::process::exit(0);
             });
             Json(json!({"ok": true}))
@@ -234,7 +238,14 @@ async fn show(State(l): State<Arc<Local>>) -> Json<Value> {
     Json(json!({"ok": true}))
 }
 
-// ---------- the game overlay (Windows) ----------
+/// The Mac's web view has no notifications of its own, so the page asks the app to show them.
+#[cfg(target_os = "macos")]
+async fn notify(Json(v): Json<Value>) -> Json<Value> {
+    crate::window_mac::notify(v["title"].as_str().unwrap_or("comms"), v["body"].as_str().unwrap_or(""));
+    Json(json!({"ok": true}))
+}
+
+// ---------- the game overlay (Windows and Mac) ----------
 // A small always-on-top window over games while you're in a call. The page sends the call's
 // state here; the overlay listens, and its buttons come back to the page the same way.
 
@@ -293,27 +304,43 @@ async fn overlay_show(State(l): State<Arc<Local>>, Json(v): Json<Value>) -> Json
     Json(json!({"ok": shown}))
 }
 
-/// Push-to-talk that works while another window is in front (Windows): streams "1" while the
-/// key (a Windows virtual-key code, e.g. 192 for the ` key) is held and "0" when it is let go.
+/// Push-to-talk that works while another window is in front (Windows and Mac): streams "1" while the
+/// key is held and "0" when it is let go. Windows goes by the virtual-key code (e.g. 192 for the
+/// ` key), a Mac by the key's place on the keyboard (KeyboardEvent.code, e.g. Backquote).
 #[derive(Deserialize)]
 struct PttQ {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     vk: i32,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[serde(default)]
+    code: String,
 }
 async fn ptt(axum::extract::Query(q): axum::extract::Query<PttQ>) -> axum::response::Response {
     use axum::response::IntoResponse;
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     {
         use axum::response::sse::{Event, KeepAlive, Sse};
-        if !(1..=254).contains(&q.vk) {
-            return axum::http::StatusCode::BAD_REQUEST.into_response();
-        }
-        let vk = q.vk;
+        #[cfg(windows)]
+        let is_down = {
+            if !(1..=254).contains(&q.vk) {
+                return axum::http::StatusCode::BAD_REQUEST.into_response();
+            }
+            let vk = q.vk;
+            // SAFETY: GetAsyncKeyState only reads the key's state.
+            move || (unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000) != 0
+        };
+        #[cfg(target_os = "macos")]
+        let is_down = {
+            let Some(key) = crate::window_mac::key_number(&q.code) else {
+                return axum::http::StatusCode::BAD_REQUEST.into_response();
+            };
+            move || crate::window_mac::is_down(key)
+        };
         let tick = tokio::time::interval(std::time::Duration::from_millis(10));
         let stream = futures_util::stream::unfold((None::<bool>, tick), move |(last, mut tick)| async move {
             loop {
                 tick.tick().await;
-                // SAFETY: GetAsyncKeyState only reads the key's state.
-                let down = (unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) } as u16 & 0x8000) != 0;
+                let down = is_down();
                 if Some(down) != last {
                     let ev = Event::default().data(if down { "1" } else { "0" });
                     return Some((Ok::<_, std::convert::Infallible>(ev), (Some(down), tick)));
@@ -322,7 +349,7 @@ async fn ptt(axum::extract::Query(q): axum::extract::Query<PttQ>) -> axum::respo
         });
         Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = q.vk;
         axum::http::StatusCode::NOT_FOUND.into_response()
@@ -387,7 +414,11 @@ pub fn open_external(url: &str) {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
@@ -415,6 +446,7 @@ fn add_menu_entry() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Linux (and Windows without WebView2): an installed browser in app mode. Returns the
 /// browser process when it is one comms can wait on (its own profile, so its own process).
 fn open_app_window(url: &str, profile: &std::path::Path) -> Option<std::process::Child> {
@@ -513,7 +545,10 @@ pub fn run() {
                 .route("/local/dictation/download", post(crate::dictate::download))
                 .route("/local/dictate", post(crate::dictate::dictate).layer(axum::extract::DefaultBodyLimit::max(24 * 1024 * 1024)))
                 .with_state(crate::dictate::Dictation::new(&home)),
-        )
+        );
+    #[cfg(target_os = "macos")]
+    let app = app.route("/local/notify", post(notify));
+    let app = app
         .layer(axum::middleware::from_fn(same_origin));
     rt.spawn(async move {
         let _ = axum::serve(listener, app).await;
@@ -553,13 +588,22 @@ pub fn run() {
             Err(e) => eprintln!("comms: {e}; using a browser window"),
         }
     }
-    // comms ends with its window, unless it is hosting a server for friends.
-    if let Some(mut child) = open_app_window(&url, &home.join("browser-profile")) {
-        let _ = child.wait();
-        if !local.settings.lock().unwrap().host_on {
-            let _ = std::fs::remove_file(home.join("app.port"));
-            std::process::exit(0);
-        }
+    #[cfg(target_os = "macos")]
+    {
+        let l = local.clone();
+        crate::window_mac::run(&url, &home, move |f| *l.show.lock().unwrap() = Some(f));
+        std::process::exit(0);
     }
-    rt.block_on(std::future::pending::<()>());
+    #[cfg(not(target_os = "macos"))]
+    {
+        // comms ends with its window, unless it is hosting a server for friends.
+        if let Some(mut child) = open_app_window(&url, &home.join("browser-profile")) {
+            let _ = child.wait();
+            if !local.settings.lock().unwrap().host_on {
+                let _ = std::fs::remove_file(home.join("app.port"));
+                std::process::exit(0);
+            }
+        }
+        rt.block_on(std::future::pending::<()>());
+    }
 }

@@ -35,6 +35,8 @@ whisper-rs = { version = "0.16", optional = true }
 [features]
 default = ["dictation"]
 dictation = ["dep:whisper-rs"]
+# Mac tests only: the window runs JavaScript it finds in its data folder.
+drive = []
 
 [target.'cfg(windows)'.dependencies]
 wry = "0.58"
@@ -53,3 +55,7 @@ opt-level = "s"
 
 [build-dependencies]
 winresource = "0.1"
+
+# Mac: the window (src/mac.m) uses the system's own web view, so no extra libraries.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

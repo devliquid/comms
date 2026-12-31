@@ -3,7 +3,7 @@
 Chat, voice and screen sharing for friends and communities. One small program (about 6.5 MB)
 is both the desktop app and a server ("host") that anyone can run. No paid tiers, no ads, no tracking.
 
-**Download:** ready-to-run builds for Windows, Linux and Android are on the [releases page](https://github.com/devliquid/comms-releases/releases/latest) and on [Free Apps](https://devliquid.github.io/games/#apps). The free public host is `comms.kb3dprints.com`.
+**Download:** ready-to-run builds for Windows, Linux, Mac and Android are on the [releases page](https://github.com/devliquid/comms-releases/releases/latest) and on [Free Apps](https://devliquid.github.io/games/#apps). The free public host is `comms.kb3dprints.com`.
 
 **License:** comms is free for everyone. It may be shared for free, but never sold or bundled with anything that is sold. You may fork it, change your fork and build it for yourself, but not hand out programs built from a changed version. The terms are in [LICENSE.txt](LICENSE.txt). The open-source parts it is built with are listed, with their licenses, in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
@@ -11,7 +11,7 @@ is both the desktop app and a server ("host") that anyone can run. No paid tiers
 
 | | |
 |---|---|
-| **Light app** | Rust program. On Windows, the window uses WebView2, which is part of Windows, so no browser ships inside the app. On Linux it opens an installed Chromium/Chrome/Edge/Brave in app mode (or Firefox). |
+| **Light app** | Rust program. On Windows, the window uses WebView2, which is part of Windows, so no browser ships inside the app. On a Mac it uses the web view that is part of macOS. On Linux it opens an installed Chromium/Chrome/Edge/Brave in app mode (or Firefox). |
 | **Free high-quality streaming** | Screen sharing at 720p30 up to 4K60 (1080p60 by default, 8 Mbit/s per viewer). Voice uses Opus at up to 128 kbit/s stereo, and stream sound at up to 192 kbit/s. Media goes directly between people (WebRTC mesh), so the host pays nothing for it. |
 | **Big uploads** | 500 MB per file by default (`--max-upload-mb`). Videos can be scrubbed (byte ranges). |
 | **End-to-end encryption** | Private conversations (✉) are sealed on the device: ECDH P-256 per account, a fresh AES-256-GCM key per message, wrapped per member with HKDF. Files in conversations are encrypted before upload. Calls are encrypted by WebRTC (DTLS-SRTP) and never pass through the host. Safety numbers let people check that nobody is in between. |
@@ -35,7 +35,7 @@ is both the desktop app and a server ("host") that anyone can run. No paid tiers
 | **Watch together** | In a call, 🎬 starts a shared player for a video from the chat, a link, or everyone's own copy of a file. Play, pause, skipping and speed stay in step for everyone (the host's clock keeps them within a fraction of a second); people who join later land at the same moment. |
 | **Servers** | Each space has a Servers tab: live status (players and their names, the map, the version, ping) of Minecraft servers and of every game that answers the Steam server query (Valheim, 7 Days to Die, ARK, Rust, Counter-Strike, Garry's Mod, Project Zomboid, Palworld and more). Any other game can be typed in (then comms checks whether its port answers), and servers that aren't games (a website, a NAS, Home Assistant) can be listed too. Admins get a console for RCON and the 7 Days to Die telnet console. Console passwords stay on the host. A host on the internet only reaches public addresses unless started with `--allow-private-game-servers`; a host run from the app is on a home network and allows them. |
 | **Sounds** | Sounds for messages, mentions, people joining or leaving calls, mute and unmute, each with its own switch and a volume. |
-| **Push to talk** | Settings → Voice & audio: voice activity (the noise gate) or push to talk on any key or mouse side button. In the Windows app the key works even while another window is in front. Calls also get a "Hold to talk" button, which is how it works on phones. |
+| **Push to talk** | Settings → Voice & audio: voice activity (the noise gate) or push to talk on any key or mouse side button. In the Windows and Mac apps the key works even while another window is in front. Calls also get a "Hold to talk" button, which is how it works on phones. |
 
 Space channels can be read by the host, like a forum, so new members can see the history. Private conversations are end-to-end encrypted.
 
@@ -82,11 +82,17 @@ Every host also serves the web client at `/`.
 
 ## The app
 
-`comms` with no arguments opens the app. Settings live in `%APPDATA%\comms` on Windows and `~/.config/comms` on Linux; set `COMMS_HOME` to use another folder. **Icon and shortcuts:** the Windows program carries `packaging/windows/comms.ico` and its version info (added by `build.rs`). The first start makes a desktop shortcut (and a Start menu one on Windows; on Linux the AppImage adds an app-menu entry and `~/Desktop/comms.desktop`). Shortcuts follow the program when it moves; one the user deleted is not made again. Headless runs (`COMMS_HEADLESS`) make none unless `COMMS_SHORTCUT_DIR` says where. **Updates:** Settings → Updates checks `devliquid/comms-releases`. A new build is checked against its SHA-256, swapped in, and the app restarts. If anything fails, the old build is put back.
+`comms` with no arguments opens the app. Settings live in `%APPDATA%\comms` on Windows, `~/Library/Application Support/comms` on a Mac and `~/.config/comms` on Linux; set `COMMS_HOME` to use another folder. **Icon and shortcuts:** the Windows program carries `packaging/windows/comms.ico` and its version info (added by `build.rs`). The first start makes a desktop shortcut (and a Start menu one on Windows; on Linux the AppImage adds an app-menu entry and `~/Desktop/comms.desktop`). Shortcuts follow the program when it moves; one the user deleted is not made again. Headless runs (`COMMS_HEADLESS`) make none unless `COMMS_SHORTCUT_DIR` says where. **Updates:** Settings → Updates checks `devliquid/comms-releases`. A new build is checked against its SHA-256, swapped in, and the app restarts. If anything fails, the old build is put back.
 
 ### Linux
 
 `comms-x86_64.AppImage` (and `comms-aarch64.AppImage`) runs on any distro: make it executable and open it. On first start it adds itself to the app menu. The window is an installed Chromium, Chrome, Edge or Brave in app mode, with its own profile; Firefox or the default browser is the fallback. Closing the window ends comms, unless it is hosting a server. An AppImage updates itself in place. Build every Linux file with `sh packaging/build-linux.sh` on Linux (it needs appimagetool; ARM needs the aarch64 Rust target and gcc-aarch64-linux-gnu).
+
+### Mac
+
+`comms-mac.dmg` holds one app for Intel Macs and Apple chips, for macOS 11.3 and newer. Open it, drag comms into Applications and open it there. Apple doesn't know who we are, so the first time the Mac refuses: open System Settings → Privacy & Security, scroll down, and click **Open Anyway** (on older versions: right-click comms and choose Open). The Mac asks once each for the microphone, the camera and screen recording when you first use them. Closing the window leaves comms in the Dock, so calls and messages keep coming in; Quit ends it. comms updates itself, but only to a build that carries the same signature.
+
+The window is `src/mac.m` (Objective-C, compiled by `build.rs`) with `src/window_mac.rs` beside it. `bash packaging/mac/to-mac.sh` copies the source to the build Mac (`ssh mac`), builds and signs there and brings `dist/comms-mac.dmg` back. The certificate must stay the same, or no installed comms accepts another update. `packaging/mac/test-build.sh` makes a build with remote control, `tests/mac-browser.mjs` lets the tests below run in it instead of Chrome, and `packaging/mac/test-update.sh` tries a real update.
 
 ### Android
 

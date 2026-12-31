@@ -33,6 +33,8 @@ function avatar(name, cls = '', extra = '', uid = null, acc = null) {
       pic = ` data-pic="${esc(acc.host + '|' + uid)}"`;
       const p = picOf(acc, +uid);
       if (p) { cls += ' has-pic'; style += `;background-image:url('${esc(acc.url + p)}')`; }
+  // drawn again while the person is talking: it stays lit
+  const sk = /data-speak="([^"]*)"/.exec(extra); if (sk && typeof Voice !== 'undefined' && Voice.call && Voice.call.speaking.has(sk[1])) cls += ' speaking';
     }
   }
   return `<div class="avatar ${cls}" style="${style}"${pic} ${extra}>${esc(letters)}</div>`;
@@ -394,6 +396,7 @@ function notify(acc, title, body, quietly) {
   }
 }
 
+  if (store.get('notify', true) && Local.info && Local.info.native_notify) { localPost('/local/notify', { title: String(title), body: String(body).slice(0, 140) }).catch(() => {}); return; } // Mac app
 // ---------- rendering ----------
 function render() {
   const root = $('#root');
@@ -1911,7 +1914,7 @@ async function joinCall(acc, room, label) {
 }
 function leaveCall() { if (typeof captionsStop === 'function') captionsStop(); watchTeardown(); if (Android) Android.callEnded(); if (Voice.call) { Voice.call.leave(); Voice.call = null; sfx('leave'); } syncPtt(); overlaySync(); view.stage = false; render(); }
 
-// ---------- the game overlay (Windows app) ----------
+// ---------- the game overlay (Windows and Mac app) ----------
 // While you're in a call, a small window over your game shows who's in it and who's talking.
 // The page sends it the call's state through the app; its buttons come back the same way.
 const Overlay = { last: '', shown: false, es: null };
@@ -1940,7 +1943,7 @@ function overlayCmd(cmd) {
 }
 
 // ---------- push to talk ----------
-// The key works while comms is the active window everywhere; in the Windows app it also works
+// The key works while comms is the active window everywhere; in the Windows and Mac apps it also works
 // while another window is in front (the app watches that one key for us).
 const Ptt = { es: null };
 function pttActive() { return !!(Voice.call && AudioPrefs.get().mode === 'ptt'); }
@@ -1954,8 +1957,8 @@ function syncPtt() {
   if (Ptt.es) { Ptt.es.close(); Ptt.es = null; }
   if (!pttActive()) return;
   const k = AudioPrefs.get().ptt;
-  if (Local.app && Local.info && Local.info.global_ptt && k.vk) {
-    Ptt.es = new EventSource('/local/ptt?vk=' + k.vk);
+  if (Local.app && Local.info && Local.info.global_ptt && (k.vk || k.code)) {
+    Ptt.es = new EventSource('/local/ptt?vk=' + (k.vk || 0) + '&code=' + encodeURIComponent(k.code || ''));
     Ptt.es.onmessage = (e) => { if (e.data === '1' && document.hasFocus() && typingWithKey()) return; setTalking(e.data === '1'); };
   }
 }
@@ -2548,7 +2551,7 @@ async function settingsDialog(section = 'account') {
     const ins = devs.filter((d) => d.kind === 'audioinput'), outs = devs.filter((d) => d.kind === 'audiooutput');
     const opt = (list, cur) => `<option value="default">System default</option>` + list.filter((d) => d.deviceId !== 'default').map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === cur ? 'selected' : ''}>${esc(d.label || 'Device ' + d.deviceId.slice(0, 6))}</option>`).join('');
     sec.innerHTML = `<label>Microphone</label><select id="a-in">${opt(ins, p.input)}</select>
-      <label>Speakers / headphones</label><select id="a-out">${opt(outs, p.output)}</select>
+      <label>Speakers / headphones</label><select id="a-out">${opt(outs, p.output)}</select>${Local.info && Local.info.os === 'macos' && !outs.length ? '<div class="small faint">On a Mac, choose them in the system settings under Sound.</div>' : ''}
       <label>Microphone volume <b id="a-gv">${Math.round(p.inputGain * 100)}%</b></label><input type="range" id="a-gain" min="0" max="300" step="5" value="${Math.round(p.inputGain * 100)}" style="width:100%">
       <label>Talking in calls</label><select id="a-mode"><option value="voice" ${p.mode !== 'ptt' ? 'selected' : ''}>Voice activity: the mic turns on when you speak</option><option value="ptt" ${p.mode === 'ptt' ? 'selected' : ''}>Push to talk: the mic is on only while you hold a key</option></select>
       <div class="row" id="a-pttrow" style="margin-top:8px;${p.mode === 'ptt' ? '' : 'display:none'}"><span>Push-to-talk key: <b id="a-pttkey">${esc(p.ptt.label)}</b></span><button id="a-pttset">Change key</button></div>
@@ -2774,7 +2777,7 @@ function keepPassword(host, name, pw) {
 }
 function renderAuth(root) {
   const last = store.get('signin', {});
-  // the app (Windows, Linux, Android) offers the public comms host; in a browser it is the host serving the page
+  // the app (Windows, Mac, Linux, Android) offers the public comms host; in a browser it is the host serving the page
   const defHost = authHost || last.host || store.get('lastHost', '') || (Local.app || Android ? PUBLIC_HOST : location.host);
   const defName = authMode === 'in' ? (authName || last.name || '') : '';
   const defPw = authMode === 'in' && defName ? savedPassword(defHost, defName) : '';
@@ -3035,7 +3038,7 @@ document.addEventListener('click', async (e) => {
     case 'show-stage': showMain(true); view.stage = true; renderMain(); break;
     case 'hide-stage': view.stage = false; renderMain(); afterNavigate(); break;
     case 'focus': view.focus = view.focus === el.dataset.key ? null : el.dataset.key; renderStage(); break;
-    case 'fullscreen': { const v = videoEls.get(el.dataset.key); if (v) v.requestFullscreen(); break; }
+    case 'fullscreen': { const v = videoEls.get(el.dataset.key); if (v) (v.requestFullscreen || v.webkitRequestFullscreen).call(v); break; }
     case 'user-menu': {
       e.stopPropagation();
       const peer = el.dataset.peer || (el.dataset.uid + ':' + el.dataset.conn);

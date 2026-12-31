@@ -1,5 +1,24 @@
 [
   {
+    "version": "0.1.24",
+    "date": null,
+    "groups": [
+      {
+        "title": "New",
+        "items": [
+          "comms for the Mac: one app for Intel and Apple chips, macOS 11.3 or newer"
+        ]
+      },
+      {
+        "title": "Fixed",
+        "items": [
+          "On the Podium and when a call goes through the server, sound from somebody who may only listen is never passed on",
+          "The light around someone's picture stays on while they talk, also when the list is redrawn"
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.23",
     "date": "2026-12-23",
     "groups": [

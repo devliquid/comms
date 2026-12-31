@@ -58,7 +58,7 @@ const View3D = (() => {
         if (id === 1) { let q = x + 4; if (usize === 0xffffffff) { usize = big(q); q += 8; } if (csize === 0xffffffff) { csize = big(q); q += 8; } if (off === 0xffffffff) off = big(q); }
         x += 4 + len;
       }
-      files.set(name.replace(/^\//, '').toLowerCase(), { method, csize, off });
+      files.set(name.replace(/^\//, '').toLowerCase(), { method, csize, usize, off });
       p += 46 + nlen + xlen + clen;
     }
     const bytes = async (name) => {
@@ -67,11 +67,42 @@ const View3D = (() => {
       const data = u8.subarray(start, start + e.csize);
       if (e.method === 0) return data;
       if (e.method !== 8) throw new Error('This 3MF file uses a compression comms can\'t read');
+      if (typeof DecompressionStream === 'undefined') return inflate(data, e.usize); // Macs before macOS 13
       const s = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       return new Uint8Array(await new Response(s).arrayBuffer());
     };
     const text = async (name) => { const b = await bytes(name); return b && new TextDecoder().decode(b); };
     return { text, bytes, names: () => [...files.keys()] };
+  }
+  // Unpacks "deflate" data (RFC 1951) where the browser has no DecompressionStream.
+  function inflate(src, size) {
+    let out = new Uint8Array(size || src.length * 4), n = 0, p = 0, hold = 0, have = 0;
+    const room = (k) => { if (n + k > out.length) { const b = new Uint8Array(Math.max(out.length * 2, n + k)); b.set(out.subarray(0, n)); out = b; } };
+    const bits = (k) => { while (have < k) { if (p >= src.length) throw new Error('This 3MF file is damaged'); hold |= src[p++] << have; have += 8; } const v = hold & ((1 << k) - 1); hold >>>= k; have -= k; return v; };
+    const tree = (lens) => { const count = new Uint16Array(16), at = new Uint16Array(16), sym = new Uint16Array(lens.length); for (const l of lens) count[l]++; count[0] = 0; for (let i = 1; i < 16; i++) at[i] = at[i - 1] + count[i - 1]; lens.forEach((l, i) => { if (l) sym[at[l]++] = i; }); return { count, sym }; };
+    const read = (t) => { let code = 0, first = 0, i = 0; for (let l = 1; l < 16; l++) { code |= bits(1); const c = t.count[l]; if (code - first < c) return t.sym[i + code - first]; i += c; first = (first + c) << 1; code <<= 1; } throw new Error('This 3MF file is damaged'); };
+    const LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258], LX = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    const DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577], DX = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+    for (let last = 0; !last;) {
+      last = bits(1); const kind = bits(2);
+      if (kind === 0) { hold = have = 0; const l = src[p] | (src[p + 1] << 8); p += 4; room(l); out.set(src.subarray(p, p + l), n); p += l; n += l; continue; }
+      if (kind === 3) throw new Error('This 3MF file is damaged');
+      let lit, dist;
+      if (kind === 1) { lit = tree(Array.from({ length: 288 }, (_, i) => (i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8))); dist = tree(Array(30).fill(5)); } else {
+        const nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4, cl = Array(19).fill(0);
+        for (let i = 0; i < nc; i++) cl[[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15][i]] = bits(3);
+        const ct = tree(cl), lens = [];
+        while (lens.length < nl + nd) { const s = read(ct); if (s < 16) lens.push(s); else { const v = s === 16 ? lens[lens.length - 1] : 0; for (let k = s === 16 ? 3 + bits(2) : s === 17 ? 3 + bits(3) : 11 + bits(7); k--;) lens.push(v); } }
+        lit = tree(lens.slice(0, nl)); dist = tree(lens.slice(nl, nl + nd));
+      }
+      for (;;) {
+        const s = read(lit); if (s === 256) break;
+        if (s < 256) { room(1); out[n++] = s; continue; }
+        const l = LB[s - 257] + bits(LX[s - 257]), d = read(dist), back = DB[d] + bits(DX[d]);
+        room(l); for (let k = 0; k < l; k++, n++) out[n] = out[n - back];
+      }
+    }
+    return out.subarray(0, n);
   }
   const hex = (s) => { const m = /^#?([0-9a-f]{6})/i.exec(s || ''); if (!m) return null; const n = parseInt(m[1], 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
   const attr = (a, name) => { const m = new RegExp('(?:^|\\s)(?:\\w+:)?' + name + '="([^"]*)"').exec(a); return m ? m[1] : null; };

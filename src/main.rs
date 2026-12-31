@@ -26,6 +26,8 @@ mod update;
 mod usage;
 #[cfg(windows)]
 mod window;
+#[cfg(target_os = "macos")]
+mod window_mac;
 
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;

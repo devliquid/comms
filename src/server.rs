@@ -257,12 +257,17 @@ impl AppState {
         let Some((space, _)) = db::channel_space(&self.db.lock().unwrap(), ch) else { return (false, false) };
         self.voice_held.lock().unwrap().get(&(space, user)).copied().unwrap_or((false, false))
     }
+    /// Tells the relay whose sound it must not pass on.
+    fn quiet_listeners(&self, r: &crate::relay::Relay, room: &str) {
+        let quiet = self.voice.lock().unwrap().get(room).map(|l| l.iter().filter(|u| !u.speaker).map(|u| (u.user_id, u.conn)).collect()).unwrap_or_default();
+        r.send(crate::relay::Cmd::Quiet { room: room.to_string(), quiet });
+    }
     pub(crate) fn broadcast_room(&self, room: &str) {
         let users = self.voice.lock().unwrap().get(room).cloned().unwrap_or_default();
         let relayed = self.relay_room(room, users.len());
         if relayed {
             if let Some(r) = &self.relay {
-                r.send(crate::relay::Cmd::Quiet { room: room.to_string(), quiet: users.iter().filter(|u| !u.speaker).map(|u| (u.user_id, u.conn)).collect() });
+                self.quiet_listeners(r, room);
             }
         }
         let audience = self.room_audience(room);
@@ -2642,7 +2647,9 @@ fn handle_client_event(s: &AppState, user: &User, conn: u64, v: Value) {
             let to = s.clients.lock().unwrap().get(&user.id).and_then(|l| l.iter().find(|(c, _)| *c == conn).map(|(_, tx)| tx.clone()));
             let sdp = v["sdp"].as_str().unwrap_or("");
             if let (true, Some(r), Some(to)) = (here && s.relay_rooms.lock().unwrap().contains(&room) && sdp.len() < 100_000, &s.relay, to) {
-                r.send(crate::relay::Cmd::Join { key: (user.id, conn), room, sdp: sdp.to_string(), kinds: crate::relay::kinds_from(&v["kinds"]), to });
+                r.send(crate::relay::Cmd::Join { key: (user.id, conn), room: room.clone(), sdp: sdp.to_string(), kinds: crate::relay::kinds_from(&v["kinds"]), to });
+                // who may only listen: again with each person, as the relay forgets it for a room nobody has reached yet
+                s.quiet_listeners(r, &room);
             }
         }
         // Two people in a small call can't reach each other directly (routers that allow no

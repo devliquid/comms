@@ -309,7 +309,7 @@ try {
   ok(await A.until(`const s = [...document.querySelectorAll('#msgs .spoiler')].pop(); return s && s.textContent === 'the butler did it' && getComputedStyle(s).color === 'rgba(0, 0, 0, 0)'`), 'spoilers are hidden');
   await A.eval(`[...document.querySelectorAll('#msgs .spoiler')].pop().click(); return 1`);
   ok(await A.eval(`return [...document.querySelectorAll('#msgs .spoiler')].pop().classList.contains('shown')`), 'until clicked');
-  await A.eval(`${set('textarea[data-draft=main]', '/sh')} return 1`);
+  await A.eval(`document.querySelector('textarea[data-draft=main]').focus(); ${set('textarea[data-draft=main]', '/sh')} return 1`);
   ok(await A.until(`return document.querySelector('#slash-pop')?.textContent.includes('/shrug')`), 'typing / suggests commands');
   await A.eval(`${key('textarea[data-draft=main]', 'Tab')} return 1`);
   ok(await A.eval(`return document.querySelector('textarea[data-draft=main]').value === '/shrug '`), 'Tab picks one');
