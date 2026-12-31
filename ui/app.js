@@ -20,6 +20,12 @@ const OLD_PUBLIC_HOSTS = ['comms-host.onrender.com', 'https://comms-host.onrende
   if (OLD_PUBLIC_HOSTS.includes(store.get('lastHost', ''))) store.set('lastHost', PUBLIC_HOST);
   const si = store.get('signin', null);
   if (si && OLD_PUBLIC_HOSTS.includes(si.host)) store.set('signin', { ...si, host: PUBLIC_HOST, name: '' });
+  // Accounts of the old host can never connect again: set them aside (not deleted, their keys are in them).
+  const all = store.get('accounts', []), gone = all.filter((a) => OLD_PUBLIC_HOSTS.includes(String(a.url || '').replace(/\/+$/, '')));
+  if (gone.length) {
+    store.set('oldAccounts', store.get('oldAccounts', []).concat(gone));
+    store.set('accounts', all.filter((a) => !gone.includes(a)));
+  }
 })();
 const UpdateNote = { latest: null }; // a newer comms, when one is available (see checkUpdateQuietly)
 // A round icon: the person's own picture when they chose one (uid given), otherwise their initials.
@@ -27,14 +33,14 @@ function avatar(name, cls = '', extra = '', uid = null, acc = null) {
   const n = String(name || '?');
   const letters = n.replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2).toUpperCase() || '?';
   let style = `background:hsl(${hue(n)} 45% 42%)`, pic = '';
+  // drawn again while the person is talking: it stays lit
+  const sk = /data-speak="([^"]*)"/.exec(extra); if (sk && typeof Voice !== 'undefined' && Voice.call && Voice.call.speaking.has(sk[1])) cls += ' speaking';
   if (uid) {
     acc = acc || (typeof curAcc === 'function' ? curAcc() : null);
     if (acc && acc.url) {
       pic = ` data-pic="${esc(acc.host + '|' + uid)}"`;
       const p = picOf(acc, +uid);
       if (p) { cls += ' has-pic'; style += `;background-image:url('${esc(acc.url + p)}')`; }
-  // drawn again while the person is talking: it stays lit
-  const sk = /data-speak="([^"]*)"/.exec(extra); if (sk && typeof Voice !== 'undefined' && Voice.call && Voice.call.speaking.has(sk[1])) cls += ' speaking';
     }
   }
   return `<div class="avatar ${cls}" style="${style}"${pic} ${extra}>${esc(letters)}</div>`;
@@ -390,17 +396,21 @@ function notify(acc, title, body, quietly) {
     return;
   }
   if (!document.hidden && document.hasFocus()) return;
+  if (store.get('notify', true) && Local.info && Local.info.native_notify) { localPost('/local/notify', { title: String(title), body: String(body).slice(0, 140) }).catch(() => {}); return; } // Mac app
   if (store.get('notify', true) && 'Notification' in window) {
     if (Notification.permission === 'granted') new Notification(title, { body: String(body).slice(0, 140), icon: 'icon.svg', silent: false });
     else if (Notification.permission === 'default') Notification.requestPermission();
   }
 }
 
-  if (store.get('notify', true) && Local.info && Local.info.native_notify) { localPost('/local/notify', { title: String(title), body: String(body).slice(0, 140) }).catch(() => {}); return; } // Mac app
 // ---------- rendering ----------
 function render() {
   const root = $('#root');
-  if (adding || !accounts.length) { renderAuth(root); return; }
+  if (adding || !accounts.length) {
+    // Accounts reconnecting in the background redraw the screen too: never over a form someone is filling in.
+    if (!$('.auth', root) || authShown !== authKey()) renderAuth(root);
+    return;
+  }
   if (!root.querySelector('.app')) {
     root.innerHTML = `<div class="app"><nav class="rail"></nav><header class="topbar"></header><aside class="side"></aside><main class="main"></main><div id="right"></div></div>`;
   }
@@ -2775,7 +2785,13 @@ function keepPassword(host, name, pw) {
   if (pw) all[k] = pw; else delete all[k];
   store.set('passwords', all);
 }
+let authShown = null; // what the sign-in form on screen was drawn for (see render)
+const authKey = () => JSON.stringify([authMode, authHost, authName]);
 function renderAuth(root) {
+  authShown = authKey();
+  // what was typed so far stays when the form is drawn again (switching between the three choices)
+  const typed = {};
+  for (const id of ['au-name', 'au-display', 'au-pw', 'au-pw2']) { const el = $('#' + id, root); if (el && el.value && (el.dataset.typed || el.value !== el.defaultValue)) typed[id] = el.value; }
   const last = store.get('signin', {});
   // the app (Windows, Mac, Linux, Android) offers the public comms host; in a browser it is the host serving the page
   const defHost = authHost || last.host || store.get('lastHost', '') || (Local.app || Android ? PUBLIC_HOST : location.host);
@@ -2785,6 +2801,7 @@ function renderAuth(root) {
   const invText = pendingInvite ? (pendingInvite.url ? pendingInvite.url + '/#join=' + pendingInvite.code : pendingInvite.code) : '';
   const choice = (mode, big, title, sub) => `<button class="choice ${authMode === mode ? 'on' : ''}" data-mode="${mode}"><span class="big">${big}</span><span><b>${title}</b><span>${sub}</span></span></button>`;
   root.innerHTML = `<div class="auth"><div class="card"><h1><img src="icon.svg" alt="">comms</h1><div class="dim">Chat, talk and share your screen with your people. Free, no ads, private by default.</div>
+    ${!accounts.length && store.get('oldAccounts', []).length ? '<div class="warnbox small" id="au-moved">comms moved to a new server. Accounts from the old one don\'t work here: make a new account, or sign in if you already have one on the new server.</div>' : ''}
     <div class="choices">${choice('invite', '🔗', 'A friend sent me an invite', 'Paste it, and you land right in their group.')}${choice('up', '✨', "I'm new and starting something", 'Make an account, then a group for your people.')}${choice('in', '👤', 'I already have an account', 'Sign in.')}</div>
     ${authMode === 'invite' ? `<label>Invite link</label><input id="au-invite" value="${esc(invText)}" placeholder="https://…/#join=… (or just the code)" spellcheck="false"><div class="small faint" id="au-invinfo"></div>` : authMode === 'in' && pendingInvite ? '<div class="small ok-t" style="margin-top:10px">🔗 You join the group from your invite right after signing in.</div>' : ''}
     <label>${isUp ? 'Choose a sign-in name' : 'Your sign-in name'}</label><input id="au-name" value="${esc(defName)}" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${isUp ? 'e.g. ann_85' : 'your-name'}">
@@ -2798,6 +2815,7 @@ function renderAuth(root) {
       ${Local.app ? '<div class="small faint" style="margin-top:8px">No server yet? Turn on hosting in Settings after signing in to one, or <a href="#" id="au-self">run one on this computer</a>.</div>' : ''}</details>
     <div class="err" id="au-err"></div><div class="row" style="margin-top:10px"><button class="primary grow" id="au-go">${authMode === 'invite' ? 'Make my account and join' : isUp ? 'Make my account' : pendingInvite ? 'Sign in and join' : 'Sign in'}</button>${accounts.length ? '<button id="au-cancel">Cancel</button>' : ''}</div></div></div>`;
   root.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => { authMode = b.dataset.mode; authHost = $('#au-host').value; renderAuth(root); }));
+  for (const id in typed) { const el = $('#' + id); if (el) { el.value = typed[id]; el.dataset.typed = '1'; } }
   const hostInput = $('#au-host');
   // Host and name are kept as they are typed; a saved password fills in for the matching pair.
   let filled = defPw;
@@ -3164,6 +3182,7 @@ window.commsBack = () => {
     history.replaceState(null, '', location.pathname + location.search);
     if (!accountFor(location.origin)) { adding = true; authMode = 'invite'; authHost = location.host; }
   }
+  saveAccounts(); // the phone's alert service follows the same list (accounts set aside above leave it)
   render();
   whatsNewOnce().then(renderRail);
   await Promise.all(accounts.map((a) => a.start()));

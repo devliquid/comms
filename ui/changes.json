@@ -1,7 +1,7 @@
 [
   {
     "version": "0.1.24",
-    "date": null,
+    "date": "2026-12-31",
     "groups": [
       {
         "title": "New",
@@ -12,6 +12,9 @@
       {
         "title": "Fixed",
         "items": [
+          "The sign-in screen no longer empties itself while you type. It happened when comms still had an account on a server that couldn't be reached",
+          "Switching between I'm new and I already have an account keeps what you typed",
+          "Accounts from the old public server are set aside, and the sign-in screen says comms moved to a new one",
           "On the Podium and when a call goes through the server, sound from somebody who may only listen is never passed on",
           "The light around someone's picture stays on while they talk, also when the list is redrawn"
         ]
